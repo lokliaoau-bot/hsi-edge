@@ -15,7 +15,7 @@
 - `python build_site.py --mode demo` / `--mode live` 生成成功（live 1.86 MB，gzip 约 320 KB）；375×812 手机尺寸检查雷达/个股 `#stock-0700`/回测页，无 null/undefined 文字。
 
 ## 未验证
-- GitHub Actions 实际运行、Pages 上线、Codex/Claude 自动审查（需要仓库和用户一次性授权）。
+- 仓库 `lokliaoau-bot/hsi-edge`（公开）与 Pages 已于 2026-12-12 建好；PR #1 的 CI 结果见 PR 页面。Pages 首次上线（要先 Merge）、云端能否下载 Yahoo、Codex/Claude 自动审查（需用户一次性授权）尚未验证。
 - Streamlit 旧入口（未安装）；pandas 3（requirements 仍锁 <3）。
 
 ## 未完成（按 CLAUDE.md backlog）

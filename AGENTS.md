@@ -32,7 +32,7 @@ python webapp.py                                    # 电脑版本地网页 http
 - 价格用分红复权（`dividend_adjusted_v1`），成交额用未复权 `close_raw`。
 - yfinance 返回 float32 噪音，价格四舍五入到 4 位。
 
-## Review guidelines
+## Code Review Rules
 审查时按优先级只报真正的问题：
 - **P0**：用到未来数据；回测假设被悄悄改变；真实数据缺失时回退旧数据/合成数据；可能泄露密钥；会让每日上线失败或上线错误数据。
 - **P1**：会算错的逻辑（给出具体输入 → 错误输出）；外部数据变化会让任务中断；修 bug 没有回归测试；测试被删除或放宽。

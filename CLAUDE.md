@@ -3,12 +3,12 @@
 
 ## v0.3 已完成（第三轮，Claude Code）
 - 真实 Yahoo 行情首次验收：92/95 覆盖；电脑版真实 HTTP 验收通过。
-- 修复：半日市占位 K 线定时炸弹（2026-12-24 起会全部排除）、分红复权、排除原因、PENDING、港交所名称/每手/可卖空。40 tests。
+- 修复：半日市占位 K 线定时炸弹（2026-12-24 起会全部排除）、分红复权、排除原因、PENDING、港交所名称/每手/可卖空。43 tests。
 - 全池回测 + 随机对照：现行规则**无择时优势、扣成本后每笔约 −0.27R（t −3.6）**。手机版首屏照实显示。
 - 手机版 `build_site.py` → `site/index.html`（PWA 单文件）；GitHub Actions：`tests.yml` / `deploy.yml` / `claude.yml`。
 
 ## 下一步（需要用户决定的先问）
-1. 建 GitHub 仓库并开 Pages（公开仓库才能免费用 Pages；需用户同意）。用户一次性授权 Codex 和 Claude（见 docs/AI_WORKFLOW.md）。
+1. ✅ 2026-12-12 用户同意后已建公开仓库 `lokliaoau-bot/hsi-edge`、开 Pages（GitHub Actions），第一个 PR #1（Claude 作者，待 Codex 审查、用户 Merge）。手机网址 https://lokliaoau-bot.github.io/hsi-edge/ 。用户还需一次性授权 Codex 和 Claude（见 docs/AI_WORKFLOW.md）。
 2. 策略改进必须先开 Issue：写下假设、改哪条规则、通过门槛（例如全池比随机进场 t ≥ 2 且扣成本后均值 > 0），**再**跑 `research/pooled_backtest.py`。不要看完结果再挑参数。
 3. 2028 年起的半日市靠 exchange_calendars 推算，每年底检查 `half_days()` 是否含下一年的日期。
 
