@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.env
+*.sqlite
+scan.csv
+live_scan.csv

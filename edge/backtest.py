@@ -1,0 +1,78 @@
+"""Conservative daily-bar execution research. No broker orders."""
+import numpy as np
+import pandas as pd
+from .strategy import Config
+from .calendar import sessions
+
+COLS=['signal_date','entry_date','exit_date','side','score','entry','stop','target','exit','reason','net_r','net_return','days']
+AUDIT=['signal_date','side','status','reason','entry_date']
+
+def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., annual_carry=0.05, max_gap_pct=.03, start=None, session_index=None):
+    """T+1 scheduled session; audit every READY. Missing in-position bar blocks subsequent trades.
+    Known zero volume is suspension: do not fill; expiry queues next tradable open.
+    Unresolved trades are not counted as completed, never silently discarded.
+    """
+    vals=[fee_bps,slippage_bps,annual_carry,max_gap_pct]
+    if not isinstance(horizon,int) or horizon<1 or not all(np.isfinite(vals)) or min(vals)<0 or slippage_bps>=10000: raise ValueError('Invalid execution parameters')
+    rows=[]; audit=[]; free_at=pd.Timestamp.min; blocked=False
+    if not f.index.is_monotonic_increasing or not f.index.is_unique: raise ValueError('Invalid bar index')
+    cal=pd.DatetimeIndex(session_index) if session_index is not None else (sessions(f.index[0],f.index[-1]) if len(f) else pd.DatetimeIndex([]))
+    if not cal.is_unique or not cal.is_monotonic_increasing: raise ValueError('Invalid session index')
+    ready=sig.loc[sig.state.eq('READY')].sort_values(['date','score'],ascending=[True,False])
+    for r in ready.itertuples():
+        d=pd.Timestamp(r.date); side={'LONG':1,'SHORT':-1}.get(r.side)
+        def record(status,reason,entry_date=pd.NaT):
+            audit.append(dict(signal_date=d,side=r.side,status=status,reason=reason,entry_date=entry_date))
+        if start is not None and d<pd.Timestamp(start): record('SKIPPED','BEFORE_START'); continue
+        if blocked: record('SKIPPED','UNRESOLVED_POSITION'); continue
+        if side is None or d not in cal or d not in f.index: record('SKIPPED','INVALID_SIGNAL'); continue
+        j=cal.get_loc(d)+1
+        if j>=len(cal): record('SKIPPED','NO_NEXT_SESSION'); continue
+        entry_date=cal[j]
+        if entry_date<=free_at: record('SKIPPED','OVERLAP',entry_date); continue
+        if entry_date not in f.index: record('SKIPPED','MISSING_ENTRY_BAR',entry_date); continue
+        bar=f.loc[entry_date]; raw=float(bar.open); slip=slippage_bps/10000
+        if bar.volume<=0: record('SKIPPED','SUSPENDED_ENTRY',entry_date); continue
+        if not np.isfinite([raw,r.close,r.stop]).all() or min(raw,r.close,r.stop)<=0: record('SKIPPED','INVALID_PRICE',entry_date); continue
+        if abs(raw/r.close-1)>max_gap_pct: record('SKIPPED','ENTRY_GAP',entry_date); continue
+        entry=raw*(1+side*slip); stop=float(r.stop); risk=side*(entry-stop)
+        if not cfg.min_stop_pct<=risk/entry<=cfg.max_stop_pct: record('SKIPPED','STOP_DISTANCE',entry_date); continue
+        target=entry+side*cfg.reward_r*risk
+        if target<=0: record('SKIPPED','INVALID_TARGET',entry_date); continue
+        expiry=j+horizon-1; exit_raw=None; reason='END_OF_DATA'
+        for k in range(j,len(cal)):
+            day=cal[k]
+            if day not in f.index: reason='MISSING_HELD_BAR'; break
+            bar=f.loc[day]
+            if bar.volume<=0: continue
+            if side*(bar.open-stop)<=0: exit_raw=bar.open; reason='STOP_GAP'; break
+            if side*(bar.open-target)>=0: exit_raw=target; reason='TARGET'; break
+            if k>expiry: exit_raw=bar.open; reason='DEFERRED_TIME'; break
+            stop_hit=bar.low<=stop if side==1 else bar.high>=stop
+            target_hit=bar.high>=target if side==1 else bar.low<=target
+            if stop_hit: exit_raw=stop; reason='STOP'; break
+            if target_hit: exit_raw=target; reason='TARGET'; break
+            if k==expiry: exit_raw=bar.close; reason='TIME'; break
+        if exit_raw is None:
+            record('UNRESOLVED',reason,entry_date); blocked=True; continue
+        exit_price=exit_raw*(1-side*slip); exit_date=cal[k]
+        days=(exit_date-entry_date).days+1
+        cost=(entry+exit_price)*fee_bps/10000+entry*annual_carry*days/365
+        pnl=side*(exit_price-entry)-cost
+        rows.append(dict(signal_date=d,entry_date=entry_date,exit_date=exit_date,side=r.side,score=r.score,entry=entry,stop=stop,target=target,exit=exit_price,reason=reason,net_r=pnl/risk,net_return=pnl/entry,days=days))
+        free_at=exit_date; record('CLOSED',reason,entry_date)
+    out=pd.DataFrame(rows,columns=COLS); out.attrs['audit']=pd.DataFrame(audit,columns=AUDIT); return out
+
+def metrics(trades):
+    audit=trades.attrs.get('audit',pd.DataFrame(columns=AUDIT)); unresolved=int(audit.status.eq('UNRESOLVED').sum())
+    result=dict(trades=len(trades),skipped=int(audit.status.eq('SKIPPED').sum()),unresolved=unresolved,win_rate=None,mean_r=None,profit_factor=None,small_sample=len(trades)<30)
+    if not trades.empty:
+        x=trades.net_r; loss=-x[x<0].sum()
+        result.update(win_rate=float((x>0).mean()),mean_r=float(x.mean()),profit_factor=float(x[x>0].sum()/loss) if loss else None)
+    return result
+
+def size_position(equity,entry,stop,risk_fraction=.003,lot=1,max_notional_fraction=1.,fee_bps=0.,slippage_bps=0.):
+    vals=[equity,entry,stop,risk_fraction,lot,max_notional_fraction,fee_bps,slippage_bps]
+    if not np.isfinite(vals).all() or min(vals[:6])<=0 or entry==stop or risk_fraction>1 or int(lot)!=lot or min(fee_bps,slippage_bps)<0: return 0
+    per_unit=abs(entry-stop)+(entry+stop)*(fee_bps+slippage_bps)/10000
+    return int(min(equity*risk_fraction/per_unit,equity*max_notional_fraction/entry)//lot)*int(lot)

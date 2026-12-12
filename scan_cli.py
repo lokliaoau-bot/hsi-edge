@@ -1,0 +1,15 @@
+"""Offline-compatible scanner: python scan_cli.py --mode demo --out scan.csv"""
+import argparse
+from pathlib import Path
+import json
+from edge.scanner import scan_market
+
+def main():
+    p=argparse.ArgumentParser(); p.add_argument('--mode',choices=['demo','live'],default='demo'); p.add_argument('--refresh',action='store_true'); p.add_argument('--out',default='scan.csv'); a=p.parse_args()
+    result=scan_market(a.mode,refresh=a.refresh)
+    result.ranking.to_csv(a.out,index=False,encoding='utf-8-sig')
+    report={'mode':a.mode,'date':str(result.date.date()),'requested':len(result.requested),'covered':len(result.features),'errors':result.errors}
+    Path(a.out+'.quality.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+    print(f'{a.mode.upper()} | {result.date.date()} | {len(result.features)}/{len(result.requested)} covered | {a.out}')
+    return 2 if result.errors else 0
+if __name__=='__main__': raise SystemExit(main())

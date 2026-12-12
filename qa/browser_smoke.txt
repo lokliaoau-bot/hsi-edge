@@ -1,0 +1,2 @@
+Browser DOM + in-process API bridge: PASS (2 stocks; scan/chart/backtest/audit; no page errors)
+Direct HTTP navigation blocked by environment; not a network E2E pass.
