@@ -1,4 +1,4 @@
-# HSI Edge v0.2 — 双轮工程审查版
+# HSI Edge v0.3 — 手机版 + 第三轮审查
 独立、中文、本地港股研究工具。受 J Law 公开理念启发，非官方系统、非投资建议，不自动下单。沿用原始95只成分股快照（标记2026-12-07），尚未重新独立验证官方名单。默认合成数据。
 
 ## 推荐启动方式（Windows/macOS/Linux，Python 3.11–3.13）
@@ -16,8 +16,20 @@ python webapp.py
 
 CLI：`python scan_cli.py --mode demo --out scan.csv`。同时生成 `scan.csv.quality.json`；部分失败返回退出码2。真实模式 `--mode live --refresh`，缺失最新已收盘日拒绝旧行情。Yahoo 日线可能在收盘后延迟可用，届时明确报错，稍后手动重试。
 
+## 手机版（v0.3）
+```bash
+python -m pip install -r requirements-core.txt "yfinance>=0.2.54,<2"
+python build_site.py --mode live --refresh      # 真实行情 → site/index.html
+python build_site.py --mode demo                # 离线合成数据
+```
+`site/index.html` 是单个文件：放到 GitHub Pages 上手机打开并“添加到主屏幕”即可当 App 用；直接丢进云盘双击也能看。
+上线流程（Claude↔Codex 互审、用户按 Merge 即自动上线、交易日自动刷新）见 `docs/AI_WORKFLOW.md`。
+
+**重要：** 全池回测（`python research/pooled_backtest.py --mode live`）显示现行规则没有择时优势，扣成本后亏钱。工具目前只适合观察，不适合当买卖信号。
+
 ## 文档
-- `ENGINEERING_REVIEW.md`：双轮问题、修复、QA及发布验收。
+- `ENGINEERING_REVIEW.md`：三轮问题、修复、QA及发布验收（第三轮含真实行情）。
+- `AGENTS.md` / `docs/AI_WORKFLOW.md`：所有 AI 的规则与互审上线流程。
 - `CLAUDE.md`：Claude Code 当前版本交接与后续优先级。
 - `STRATEGY.md`：策略规范（v0.2 覆盖旧版差异）。
 - `IMPLEMENTATION_STATUS.md`：完成与未完成事项。
