@@ -35,6 +35,11 @@ BARS = 120
 HORIZONS = (5, 10, 20)
 REWARDS = (3.0, 5.0)
 OUT = ROOT / 'site'
+# Live release gate: at most this many stocks may lack the latest bar. In the 1,710 cached sessions
+# (2020-01-02..2026-12-11) Yahoo never supplied a bar for 1 stock on 120 days and for 2 stocks on 3 days,
+# and never for more; those gaps are still missing months later, so a retry does not fill them.
+# More than this means the source has not updated yet: fail and keep yesterday's site.
+MAX_STALE = 2
 TEMPLATE = ROOT / 'web' / 'mobile.html'
 JOURNAL_DIR = ROOT / 'journal'                 # `journal` branch checkout (deploy workflow); optional
 JOURNAL_INPUT = ROOT / 'build' / 'journal_input.json'
@@ -148,7 +153,8 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                   hkex_asof=str(names.as_of.iloc[0]), costs=COSTS,
                   strategy=dict(id=STRATEGY_ID, version=STRATEGY_VERSION, name_zh=STRATEGY_NAME_ZH),
                   journal=journal.summary(JOURNAL_DIR) if mode == 'live' else None),
-        quality=dict(requested=len(scan.requested), covered=len(scan.features), errors=scan.errors, upcoming_half_days=upcoming),
+        quality=dict(requested=len(scan.requested), covered=len(scan.features), errors=scan.errors,
+                     stale=list(scan.stale), upcoming_half_days=upcoming),
         rank=rows,
         sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
         stocks={t: stock_payload(f, scan.signals[t]) for t, f in scan.features.items()},
@@ -156,9 +162,28 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
     return clean_json(payload)
 
 
+def release_problem(payload: dict) -> str | None:
+    """Why a live payload must not be published (None = publish). Demo builds are never deployed."""
+    if payload['meta']['mode'] != 'live':
+        return None
+    q = payload['quality']
+    if not q['covered']:
+        return '没有任何股票有可用行情'
+    if len(q.get('stale', [])) > MAX_STALE:
+        return (f"{len(q['stale'])} 只股票缺 {payload['meta']['data_date']} 的行情（最多容许 {MAX_STALE} 只），"
+                '数据源可能还没更新完，本次不上线，保留上一版')
+    return None
+
+
+def page_json(payload: dict) -> str:
+    """JSON safe inside <script type="application/json">: every '<' becomes the JSON escape \\u003c,
+    so neither '</script' nor '<!--' can appear, and JSON.parse returns the original text."""
+    return json.dumps(payload, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
+
+
 def write_site(payload: dict) -> Path:
     OUT.mkdir(exist_ok=True)
-    data = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/').replace('<!--', '<\\!--')
+    data = page_json(payload)
     html = TEMPLATE.read_text(encoding='utf-8')
     assert html.count('__HSI_DATA__') == 1, 'template must contain exactly one __HSI_DATA__ placeholder'
     stamp = payload['meta']['built_utc']
@@ -185,10 +210,16 @@ def main() -> int:
     p.add_argument('--reps', type=int, default=5, help='random-control replicates per trade (0 = skip)')
     a = p.parse_args()
     payload = build(a.mode, a.refresh, a.reps)
+    q = payload['quality']
+    problem = release_problem(payload)
+    if problem:                                # no site, no journal input: the deploy and journal jobs stop
+        print(f"NOT PUBLISHED | {payload['meta']['data_date']} | {q['covered']}/{q['requested']} covered | {problem}")
+        for t in q.get('stale', []):
+            print(f'  stale: {t}: {q["errors"].get(t, "")}')
+        return 1
     out = write_site(payload)
     if a.mode == 'live':                       # synthetic data never goes into the journal
-        write_journal_input(payload)
-    q = payload['quality']
+        write_journal_input(payload, JOURNAL_INPUT)
     print(f"{a.mode.upper()} | {payload['meta']['data_date']} | {q['covered']}/{q['requested']} covered | {out} ({out.stat().st_size/1e6:.2f} MB)")
     return 0 if q['covered'] else 1
 

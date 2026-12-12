@@ -5,13 +5,16 @@
 - ChatGPT 方法论 v1.0 入库（`METHODOLOGY.md`，正文一字未改、有哈希测试）；Claude 核对附注 `docs/METHODOLOGY_REVIEW.md`（来源和 A01–A14 审计基本属实；J Law 官方术语表没有任何数字）。
 - `RULE_REGISTRY.yaml` 登记基线 B3 的 22 条规则；`research/PREREGISTRATION.md` 写好 H01–H09 状态和 **H07 趋势离场**的完整门槛（第 2 步执行）；`research/TRIALS.csv` 试验记录。
 - 手机版不再说“可进场”，改为“技术条件满足 · 基线规则 B3”，并写明不是 J Law 的规则。
-- 每日前瞻记录：`edge/journal.py` + `deploy.yml` 的 journal 步骤 → `journal` 分支（只追加，同一交易日只记第一次，拒绝合成数据）。59 tests。
+- 每日前瞻记录：`edge/journal.py` + `deploy.yml` 的 journal 步骤 → `journal` 分支（只追加，同一交易日只记第一次，拒绝合成数据；缺最新行情不上线时也不记）。84 tests。
 
 ## 路线图（用户 2026-12-12 同意先做 0、1；之后每步一个 PR）
 2. H07：同一批进场，固定 3R/20 天 vs 沿 MA10/MA20 离场 vs 5R/60 天。**严格按预注册的门槛和期间**，先开发期、通过再跑一次锁定检验期。
 3. 历史成分股（恒指季检公告重建）、未了结交易不阻断、用户实际券商/CFD 成本（**先问用户用哪家**）、基准改总收益。
 4. 重写形态识别（S01 状态机），一次加一个因素做消融。
 5. 独立做空、事件和题材证据、组合层模拟。
+
+## PR #1 Codex 审查（2026-12-12）
+Codex 在 @04c6373 提 2 个 P0 + 4 个 P1，Claude 全部修复并补 24 个测试（67 passed），其中“任一只缺最新行情就不上线”改为“超过 2 只才不上线”，证据见 ENGINEERING_REVIEW.md。随机对照修正后已重算全池回测。
 
 ## v0.3 已完成（第三轮，Claude Code）
 - 真实 Yahoo 行情首次验收：92/95 覆盖；电脑版真实 HTTP 验收通过。

@@ -13,10 +13,10 @@
 strategy:
   id: B3
   version: B3-v0.2-r3
-  name_zh: v0.2 技术基线（ChatGPT 定的近似规则；第三轮修了数据缺陷，规则本身没改）
+  name_zh: v0.2 技术基线（ChatGPT 定的近似规则；第三轮和 Codex 审查修了数据缺陷，规则本身没改）
   status: baseline        # 基线：保留作对照，不是买卖信号
   methodology: METHODOLOGY.md 第 17 章实验矩阵 B3；第 19 章 A05–A14
-  real_data_result: research/results/pooled_round3_fixed.json（20 天/3R：551 笔，−0.27R，t −3.6；比随机进场 −0.10R，t −1.4）
+  real_data_result: research/results/pooled_round3_review.json（20 天/3R：551 笔，−0.27R，t −3.6；比随机进场 −0.13R，t −1.8，不显著。随机对照按 Codex 审查修正后重算）
 
 # params 里每个参数：value = 登记值；source = 去哪里核对（config = edge.strategy.Config 默认值，
 # costs = edge.research.COSTS，simulate = edge.backtest.simulate 的默认参数，const = 写死在代码里，测试不自动核对）
@@ -223,15 +223,16 @@ rules:
   - id: DATA02
     name_zh: 半日市 / 抽风日占位 K 线修复
     evidence: E
-    formula: 开高低收相同、成交量 0 的 K 线，若在半日市或收盘价有变动 → 用之前 20 根真实 K 线估计量和振幅并标为估计；收盘不变的全日 K 线仍当停牌
+    formula: 开高低收相同、成交量 0 的 K 线，若在半日市或收盘价有变动 → 用之前 20 根真实 K 线估计量和振幅并标为估计；收盘不变的全日 K 线仍当停牌。半日市上收盘不变的估计 K 线另标“不确定”（可能是停牌）：当天不扫描，回测持仓当天不出场
     params: {}
-    code: edge/strategy.py repair_volume_defects()
-    tests: [test_half_day_placeholder_is_repaired_not_suspension, test_unchanged_flat_bar_on_full_session_stays_suspension, test_repair_uses_only_past_bars, test_time_bomb_scan_after_christmas_eve_2026]
+    code: edge/strategy.py repair_volume_defects()；edge/scanner.py exclusion_reason()；edge/backtest.py simulate()
+    tests: [test_half_day_placeholder_is_repaired_not_suspension, test_unchanged_flat_bar_on_full_session_stays_suspension, test_repair_uses_only_past_bars, test_time_bomb_scan_after_christmas_eve_2026, test_unchanged_half_day_bar_is_flagged_uncertain, test_no_time_exit_on_an_uncertain_half_day, test_scan_skips_a_stock_with_an_uncertain_latest_bar]
 
   - id: DATA03
     name_zh: 缺数据不凑数
     evidence: E
-    formula: 缺最新交易日或近 61 日不完整 → 报错或排除并写明原因；不回退旧缓存、不用合成数据冒充
-    params: {}
-    code: edge/data.py get_prices()；edge/scanner.py exclusion_reason()
-    tests: [test_cache_no_stale_fallback, test_exclusion_reason_names_missing_days_not_suspension, test_benchmark_gap_fails]
+    formula: 缺最新交易日或近 61 日不完整 → 报错或排除并写明原因；不回退旧缓存、不用合成数据冒充。每日上线：缺最新交易日的股票超过 2 只就不上线，保留上一版（2020 年以来 Yahoo 永久缺口最多同时 2 只）
+    params:
+      MAX_STALE: {value: 2, source: const}
+    code: edge/data.py get_prices()；edge/scanner.py exclusion_reason()；build_site.py release_problem()
+    tests: [test_cache_no_stale_fallback, test_exclusion_reason_names_missing_days_not_suspension, test_benchmark_gap_fails, test_scan_reports_stocks_without_the_latest_bar_as_stale, test_release_gate_codex_case_one_of_95, test_main_exits_nonzero_and_writes_nothing_when_stale]

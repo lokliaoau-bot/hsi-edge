@@ -1,6 +1,7 @@
 """Phone app builder: payload shape, HTML injection safety, honest labels."""
 import json
 import re
+import sys
 
 import build_site
 from edge.scanner import scan_market as real_scan
@@ -12,7 +13,7 @@ def small_scan(mode, refresh=False):
 
 def extract(html):
     raw = re.search(r'<script id="hsi-data" type="application/json">(.*?)</script>', html, re.S).group(1)
-    return json.loads(raw.replace('<\\/', '</').replace('<\\!--', '<!--'))
+    return json.loads(raw)            # exactly what JSON.parse sees: no un-escaping first
 
 
 def test_demo_build_payload_and_html(monkeypatch, tmp_path):
@@ -56,6 +57,20 @@ def test_live_build_writes_journal_input(tmp_path):
     out = build_site.write_journal_input(payload, tmp_path / 'build' / 'journal_input.json')
     inp = json.loads(out.read_text(encoding='utf-8'))
     assert inp['data_date'] == '2026-12-11' and [c['ticker'] for c in inp['candidates']] == ['0700.HK']
+
+
+def test_blocked_release_writes_no_journal_input(monkeypatch, tmp_path):
+    """Stale data stops the deploy (Codex P0-1) and must not reach the append-only journal either."""
+    payload = {'meta': {'data_date': '2026-12-11', 'built_utc': 't', 'mode': 'live', 'code': 'abc',
+                        'strategy': {'version': build_site.STRATEGY_VERSION}},
+               'quality': {'requested': 95, 'covered': 1, 'stale': [f'S{i}' for i in range(94)], 'errors': {}},
+               'rank': [{'ticker': '0700.HK', 'state': 'READY', 'gates': []}]}
+    monkeypatch.setattr(build_site, 'build', lambda *a, **k: payload)
+    monkeypatch.setattr(build_site, 'OUT', tmp_path / 'site')
+    monkeypatch.setattr(build_site, 'JOURNAL_INPUT', tmp_path / 'build' / 'journal_input.json')
+    monkeypatch.setattr(sys, 'argv', ['build_site.py', '--mode', 'live'])
+    assert build_site.main() == 1
+    assert not (tmp_path / 'site').exists() and not (tmp_path / 'build').exists()
 
 
 def test_template_wording_is_honest():
