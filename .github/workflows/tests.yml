@@ -16,8 +16,31 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-          cache-dependency-path: requirements-core.txt
+          cache-dependency-path: requirements-lock.txt
       - run: pip install -r requirements-lock.txt
       - run: python -m pytest -q
       - name: 合成数据生成手机版（冒烟测试）
         run: python build_site.py --mode demo --reps 2
+  yahoo:
+    # 合并后“上线手机版”要在 GitHub 云端下载 Yahoo 行情；数据中心 IP 有时会被 Yahoo 限流。
+    # 这里提前试 2 只，只做提示：失败不挡合并，但说明上线那一步很可能也会失败。
+    name: 云端能否下载 Yahoo 行情（只提示）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+      - run: pip install -r requirements-lock.txt
+      - name: 下载恒指和腾讯
+        run: |
+          python - <<'PY'
+          from edge.data import get_prices
+          for t in ['^HSI', '0700.HK']:
+              f = get_prices(t, mode='live', refresh=True)
+              print(t, len(f), 'bars, last', f.index[-1].date(), 'close', round(float(f['close'].iloc[-1]), 2))
+          PY
