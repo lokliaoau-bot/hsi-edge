@@ -1,0 +1,183 @@
+"""Build the phone app: one self-contained HTML file with today's scan embedded.
+
+    python build_site.py --mode live --refresh      # real Yahoo data (GitHub Actions does this)
+    python build_site.py --mode demo                # synthetic, offline
+
+Output in site/: index.html (works from a URL, or double-clicked from a cloud drive),
+manifest.webmanifest, sw.js and icons, so the page can be added to the phone home screen.
+Read-only research display: no orders, no broker connection.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import shutil
+import subprocess
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+import pandas as pd
+
+from edge.backtest import metrics, simulate
+from edge.calendar import half_days
+from edge.data import BASIS, ROOT
+from edge.research import CAVEATS, COSTS, pooled, verdict
+from edge.scanner import scan_market
+from edge.strategy import Config
+
+APP_VERSION = '0.3'
+BARS = 120
+HORIZONS = (5, 10, 20)
+REWARDS = (3.0, 5.0)
+OUT = ROOT / 'site'
+TEMPLATE = ROOT / 'web' / 'mobile.html'
+GATES_ZH = {
+    'retrace': '回调幅度不够（离突破后的高/低点不到 0.5 个 ATR）',
+    'quiet': '回调时没有缩量（近 3 日均量超过突破日的 70%）',
+    'ma_near': '离 10/20 日均线太远',
+    'anchor_near': '离突破位太远',
+    'structure': '回调时收盘穿回突破位太多',
+    'trend': '20 日均线方向或 20/50 日均线排列不对',
+    'rs20': '20 日相对恒指的强弱方向不对',
+    'trigger': '今天没有出现确认 K 线（阳线且收高 / 阴线且收低）',
+    'liquid_calendar': '成交额不足 2000 万港元或近 61 日行情不完整',
+    'stop_range': '止损距离不在 1.5%–6% 之间',
+    'score': '总分不足 70',
+    'waiting_pullback': '刚突破，按规则先等 3 天回调',
+    'no active setup': '近期没有放量突破/跌破',
+}
+
+
+def num(v, nd=4):
+    """JSON-safe rounded float (NaN/inf -> None)."""
+    if v is None:
+        return None
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return round(x, nd) if math.isfinite(x) else None
+
+
+def day(v):
+    return None if v is None or pd.isna(v) else str(pd.Timestamp(v).date())
+
+
+def git_sha() -> str:
+    try:
+        return subprocess.run(['git', 'rev-parse', '--short', 'HEAD'], cwd=ROOT, capture_output=True, text=True, timeout=10).stdout.strip() or 'unknown'
+    except Exception:
+        return 'unknown'
+
+
+def stock_payload(f: pd.DataFrame, sig: pd.DataFrame) -> dict:
+    t = f.tail(BARS)
+    p3 = lambda col: [num(x, 3) for x in col]
+    bars = dict(d=[day(x) for x in t.index], o=p3(t.open), h=p3(t.high), l=p3(t.low), c=p3(t.close),
+                v=[num(x / 1000, 0) for x in t.volume],  # thousand shares (chart only)
+                ma10=p3(t.ma10), ma20=p3(t.ma20), ma50=p3(t.ma50),
+                est=[int(bool(x)) for x in t.get('est_bar', pd.Series(False, index=t.index))],
+                raw=p3(t.close_raw if 'close_raw' in t else t.close))
+    signals = [dict(date=day(r.date), side=r.side, state=r.state, score=int(r.score),
+                    stop=num(r.stop, 3), target=num(r.target, 3), gates=r.failed_gates or '')
+               for r in sig.tail(30).itertuples()]
+    bt = {}
+    for h in HORIZONS:
+        for rr in REWARDS:
+            tr = simulate(f, sig, replace(Config(), reward_r=rr), h, **COSTS)
+            audit = tr.attrs['audit']
+            bt[f'h{h}_r{int(rr)}'] = dict(
+                metrics={k: (num(v) if isinstance(v, float) else v) for k, v in metrics(tr).items()},
+                # only what the phone UI shows; full detail: research/pooled_backtest.py or webapp.py
+                trades=[dict(entry_date=day(r.entry_date), exit_date=day(r.exit_date), side=r.side, reason=r.reason,
+                             net_r=num(r.net_r, 3)) for r in tr.itertuples()],
+                audit=[dict(signal=day(r.signal_date), status=r.status, reason=r.reason)
+                       for r in audit.itertuples() if r.status != 'CLOSED'])
+    return dict(bars=bars, signals=signals, bt=bt, est_recent=[day(d) for d in f.index[f.get('est_bar', pd.Series(False, index=f.index))][-6:]])
+
+
+def clean_json(obj):
+    if isinstance(obj, dict):
+        return {str(k): clean_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [clean_json(v) for v in obj]
+    if isinstance(obj, float):
+        return num(obj)
+    if isinstance(obj, (pd.Timestamp,)):
+        return day(obj)
+    if hasattr(obj, 'item'):
+        return clean_json(obj.item())
+    return obj
+
+
+def build(mode: str, refresh: bool, reps: int) -> dict:
+    scan = scan_market(mode, refresh=refresh)
+    names = pd.read_csv(ROOT / 'data' / 'hkex_securities.csv', dtype={'code': str}).set_index('code')
+    rank = scan.ranking.copy()
+    rows = []
+    for r in rank.itertuples():
+        info = names.loc[r.code] if r.code in names.index else None
+        gates = [g.strip() for g in str(r.failed_gates or '').split(';') if g.strip()]
+        rows.append(dict(ticker=r.ticker, code=r.code, name=None if info is None else info.name_zh, sector=r.sector,
+                         side=r.side, state=r.state, score=int(r.score), close=num(r.close), rs20=num(getattr(r, 'rs20', None)),
+                         rs60=num(getattr(r, 'rs60', None)), stop=num(getattr(r, 'stop', None)), target=num(getattr(r, 'target', None)),
+                         anchor=num(getattr(r, 'anchor', None)), stop_pct=num(getattr(r, 'stop_pct', None)),
+                         break_date=day(getattr(r, 'break_date', None)), gates=gates,
+                         board_lot=None if info is None else int(info.board_lot),
+                         short_designated=None if info is None else info.short_designated))
+    research = {}
+    for h in HORIZONS:
+        for rr in REWARDS:
+            res = pooled(scan, h, rr, reps)
+            res['verdict'] = verdict(res)
+            research[f'h{h}_r{int(rr)}'] = res
+    now = pd.Timestamp.now(tz='UTC')
+    upcoming = [day(d) for d in half_days() if scan.date < d <= scan.date + pd.Timedelta(days=120)]
+    payload = dict(
+        meta=dict(app=APP_VERSION, mode=mode, data_date=day(scan.date), built_utc=now.isoformat(timespec='seconds'),
+                  built_hkt=now.tz_convert('Asia/Hong_Kong').strftime('%Y-%m-%d %H:%M'), code=git_sha(),
+                  source='Yahoo Finance（yfinance，非官方接口）' if mode == 'live' else '合成模拟行情（非真实）',
+                  basis=BASIS if mode == 'live' else 'synthetic', universe_asof='2026-12-07',
+                  hkex_asof=str(names.as_of.iloc[0]), costs=COSTS),
+        quality=dict(requested=len(scan.requested), covered=len(scan.features), errors=scan.errors, upcoming_half_days=upcoming),
+        rank=rows,
+        sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
+        stocks={t: stock_payload(f, scan.signals[t]) for t, f in scan.features.items()},
+        research=research, caveats=CAVEATS, gates_zh=GATES_ZH)
+    return clean_json(payload)
+
+
+def write_site(payload: dict) -> Path:
+    OUT.mkdir(exist_ok=True)
+    data = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).replace('</', '<\\/').replace('<!--', '<\\!--')
+    html = TEMPLATE.read_text(encoding='utf-8')
+    assert html.count('__HSI_DATA__') == 1, 'template must contain exactly one __HSI_DATA__ placeholder'
+    stamp = payload['meta']['built_utc']
+    (OUT / 'index.html').write_text(html.replace('__HSI_DATA__', data).replace('__BUILD_STAMP__', stamp), encoding='utf-8')
+    for name in ('manifest.webmanifest', 'sw.js'):
+        text = (ROOT / 'web' / name).read_text(encoding='utf-8').replace('__BUILD_STAMP__', stamp)
+        (OUT / name).write_text(text, encoding='utf-8')
+    for icon in (ROOT / 'web' / 'icons').glob('*.png'):
+        shutil.copy2(icon, OUT / icon.name)
+    (OUT / '.nojekyll').write_text('', encoding='utf-8')
+    return OUT / 'index.html'
+
+
+def main() -> int:
+    p = argparse.ArgumentParser()
+    p.add_argument('--mode', choices=['demo', 'live'], default='live')
+    p.add_argument('--refresh', action='store_true')
+    p.add_argument('--reps', type=int, default=5, help='random-control replicates per trade (0 = skip)')
+    a = p.parse_args()
+    payload = build(a.mode, a.refresh, a.reps)
+    out = write_site(payload)
+    q = payload['quality']
+    print(f"{a.mode.upper()} | {payload['meta']['data_date']} | {q['covered']}/{q['requested']} covered | {out} ({out.stat().st_size/1e6:.2f} MB)")
+    return 0 if q['covered'] else 1
+
+
+if __name__ == '__main__':
+    sys.path.insert(0, str(ROOT))
+    raise SystemExit(main())

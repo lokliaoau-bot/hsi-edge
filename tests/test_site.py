@@ -1,0 +1,46 @@
+"""Phone app builder: payload shape, HTML injection safety, honest labels."""
+import json
+import re
+
+import build_site
+from edge.scanner import scan_market as real_scan
+
+
+def small_scan(mode, refresh=False):
+    return real_scan(mode, tickers=['0700.HK', '9988.HK', '1088.HK'], refresh=refresh)
+
+
+def extract(html):
+    raw = re.search(r'<script id="hsi-data" type="application/json">(.*?)</script>', html, re.S).group(1)
+    return json.loads(raw.replace('<\\/', '</').replace('<\\!--', '<!--'))
+
+
+def test_demo_build_payload_and_html(monkeypatch, tmp_path):
+    monkeypatch.setattr(build_site, 'scan_market', small_scan)
+    monkeypatch.setattr(build_site, 'OUT', tmp_path)
+    payload = build_site.build('demo', False, reps=1)
+    assert payload['meta']['mode'] == 'demo' and payload['quality']['covered'] == 3
+    assert {r['code'] for r in payload['rank']} == {'00700', '09988', '01088'}
+    assert all(r['name'] for r in payload['rank'])                       # HKEX names attached
+    assert set(payload['research']) == {f'h{h}_r{r}' for h in (5, 10, 20) for r in (3, 5)}
+    st = payload['stocks']['0700.HK']
+    assert len(st['bars']['d']) == build_site.BARS and set(st['bt']) == set(payload['research'])
+    out = build_site.write_site(payload)
+    html = out.read_text(encoding='utf-8')
+    assert '__HSI_DATA__' not in html and '__BUILD_STAMP__' not in html
+    assert extract(html)['meta']['data_date'] == payload['meta']['data_date']
+    for f in ('manifest.webmanifest', 'sw.js', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'):
+        assert (tmp_path / f).exists()
+
+
+def test_script_breakout_is_escaped(monkeypatch, tmp_path):
+    monkeypatch.setattr(build_site, 'OUT', tmp_path)
+    payload = {'meta': {'built_utc': 'x', 'note': '</script><script>alert(1)</script><!--'}}
+    html = build_site.write_site(payload).read_text(encoding='utf-8')
+    body = html.split('<script id="hsi-data" type="application/json">', 1)[1].split('</script>', 1)[0]
+    assert '</script' not in body and '<!--' not in body
+    assert extract(html)['meta']['note'].startswith('</script>')
+
+
+def test_json_has_no_nan():
+    assert build_site.clean_json({'a': float('nan'), 'b': [float('inf'), 1.23456789]}) == {'a': None, 'b': [None, 1.2346]}
