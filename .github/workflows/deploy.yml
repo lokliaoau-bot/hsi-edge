@@ -1,0 +1,45 @@
+# 上线手机版：合并到 main（= 你在 PR 页面按 Merge）后自动运行；每个港股交易日收盘后自动刷新行情；
+# 也可以在 Actions 页面按 “Run workflow” 立即刷新。测试不过或真实行情缺最新交易日 -> 不上线，旧版本继续可用。
+name: 上线手机版
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "40 10 * * 1-5"   # 香港 18:40（Yahoo 日线通常已更新）
+    - cron: "40 13 * * 1-5"   # 香港 21:40 再试一次
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-core.txt
+      - run: pip install -r requirements-core.txt "yfinance>=0.2.54,<2"
+      - name: 测试（不过就不上线）
+        run: python -m pytest -q
+      - name: 下载真实行情并生成手机版
+        run: python build_site.py --mode live --refresh --reps 5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

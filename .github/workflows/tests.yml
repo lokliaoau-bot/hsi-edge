@@ -1,0 +1,23 @@
+# 每个 PR 和每次推送都跑：全部单元测试 + 用合成数据完整生成一次手机版（不联网）。
+name: tests
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]   # main 由“上线手机版”自己先跑测试
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-core.txt
+      - run: pip install -r requirements-core.txt
+      - run: python -m pytest -q
+      - name: 合成数据生成手机版（冒烟测试）
+        run: python build_site.py --mode demo --reps 2
