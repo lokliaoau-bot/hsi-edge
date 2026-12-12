@@ -4,10 +4,12 @@
 - v0.2 全部内容（两轮修复、交易日历、缓存元数据、回测审计、共享扫描、行业覆盖、WATCH、失败门槛、本地网页/API、CLI）。
 - 第三轮：半日市/抽风日占位 K 线修复（`repair_volume_defects`）、分红复权（`dividend_adjusted_v1`）、排除原因、PENDING 状态、全池研究与随机对照（`edge/research.py`、`research/pooled_backtest.py`）、港交所名称/每手/可卖空（`data/hkex_securities.csv`）。
 - 手机版：`build_site.py` → `site/index.html` 单文件（数据内嵌，云盘双击也能开）+ PWA（可加到主屏幕、离线显示上次结果）。
+- Codex 审查 PR #1（@04c6373）6 条全部处理（`tests/test_codex_review_pr1.py`，见 ENGINEERING_REVIEW.md“Codex 审查 PR #1”）：缺最新行情超过 2 只就不上线（`MAX_STALE`，按 1,710 天真实缓存定）；短历史不再让随机对照报错；半日市收盘没变的 K 线可能是停牌，不扫描也不在当天平仓（`est_uncertain`）；随机对照按自己的成交价放止损；网页数据里的 `<` 一律写成 `\u003c`；只有 1 个月份时不给 t 值。
 - GitHub 流程：`tests.yml`（PR 测试）、`deploy.yml`（合并 main 即测试 + 真实行情生成 + 上线；交易日自动刷新）、`claude.yml`（Claude 审查 Codex 的 PR / @claude / 一键改进）、`AGENTS.md`（Codex 规则）、`docs/AI_WORKFLOW.md`。
 
 ## 已验证（真实命令）
-- `python -m pytest -q` → 43 passed（原 25 + 第三轮 15 + 手机版 3）。
+- `python -m pytest -q` → 67 passed（原 25 + 第三轮 15 + 手机版 3 + Codex 审查 24）。每条修复都做了反向检查：把修复拿掉，对应测试会失败。
+- 内置浏览器：数据里含 `<!-- … --> </script><b>` 的手机页能正常读出数据，原样显示为文字，不会变成 HTML。
 - 依赖锁定：`requirements-lock.txt` = 本机验证通过的精确版本（Python 3.13.14），CI 和每日上线都装它。已知：pandas 2.3.3 + NumPy 2.5 会报 `generic unit` DeprecationWarning（来自 pandas 内部，不是本项目代码），锁定版本后不会变成报错；升级 pandas/NumPy 要单独开 PR 验证。
 - `python scan_cli.py --mode demo` → 95/95；`--mode live --refresh` → 92/95（3 只 Yahoo 漏数据，原因写明）。
 - `python research/pooled_backtest.py --mode live` → 见 ENGINEERING_REVIEW.md 第三轮表格。

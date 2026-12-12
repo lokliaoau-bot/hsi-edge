@@ -47,6 +47,8 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
             if day not in f.index: reason='MISSING_HELD_BAR'; break
             bar=f.loc[day]
             if bar.volume<=0: continue
+            # Unchanged half-day bar may be a suspension: assume no exit that day (as for volume 0).
+            if bool(bar.get('est_uncertain',False)): continue
             # Estimated half-day bar: only the close is real; never trade on the estimated range.
             o,h,l=(bar.close,)*3 if bool(bar.get('est_bar',False)) else (bar.open,bar.high,bar.low)
             if side*(o-stop)<=0: exit_raw=o; reason='STOP_GAP'; break

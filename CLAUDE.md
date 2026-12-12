@@ -1,6 +1,9 @@
 # Claude Code 接手 — v0.3 当前入口（2026-12-12 更新）
 **先读** `AGENTS.md`（所有 AI 共用规则）→ `docs/AI_WORKFLOW.md`（Claude↔Codex 互审、用户只按 Merge、合并即上线）→ `ENGINEERING_REVIEW.md` 第三轮 → `IMPLEMENTATION_STATUS.md`。
 
+## PR #1 Codex 审查（2026-12-12）
+Codex 在 @04c6373 提 2 个 P0 + 4 个 P1，Claude 全部修复并补 24 个测试（67 passed），其中“任一只缺最新行情就不上线”改为“超过 2 只才不上线”，证据见 ENGINEERING_REVIEW.md。随机对照修正后已重算全池回测。
+
 ## v0.3 已完成（第三轮，Claude Code）
 - 真实 Yahoo 行情首次验收：92/95 覆盖；电脑版真实 HTTP 验收通过。
 - 修复：半日市占位 K 线定时炸弹（2026-12-24 起会全部排除）、分红复权、排除原因、PENDING、港交所名称/每手/可卖空。43 tests。

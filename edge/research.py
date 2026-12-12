@@ -1,8 +1,8 @@
 """Pooled research statistics shared by research/pooled_backtest.py and build_site.py.
 
 Question answered: do READY signals beat random entries in the same stock, same side, same
-stop distance, same target R, same horizon and same costs? The random control keeps the payoff
-shape fixed and removes only the signal's timing.
+realized stop % at the fill, same target R, same horizon and same costs? The random control keeps
+the payoff shape fixed and removes only the signal's timing.
 
 Limits: current constituents applied to past data (survivorship bias); single-stock,
 non-overlapping trades (not a portfolio); cross-stock trades overlap in time, so standard
@@ -26,16 +26,22 @@ CAVEATS = ['用今天的成分股回推 2020 年起的历史，有幸存者偏�
 
 
 def cluster_stats(values: pd.Series, clusters: pd.Series) -> dict:
-    """Mean with a cluster-robust standard error."""
+    """Mean with a cluster-robust standard error.
+
+    With fewer than two clusters there is no between-cluster variance to estimate, and a standard
+    error that is zero up to rounding is not evidence: in both cases se, t and ci95 are None."""
     x = np.asarray(values, float)
     n = len(x)
     k = int(pd.Series(clusters).nunique())
-    if n < 2:
-        return dict(n=n, mean=float(x.mean()) if n else None, se=None, t=None, ci95=None, clusters=k)
-    g = pd.Series(x - x.mean()).groupby(np.asarray(clusters)).sum().to_numpy()
-    se = float(np.sqrt((g ** 2).sum() * len(g) / max(len(g) - 1, 1)) / n)
-    m = float(x.mean())
-    return dict(n=n, mean=m, se=se, t=m / se if se > 0 else None, ci95=[m - 1.96 * se, m + 1.96 * se], clusters=k)
+    m = float(x.mean()) if n else None
+    none = dict(n=n, mean=m, se=None, t=None, ci95=None, clusters=k)
+    if n < 2 or k < 2:
+        return none
+    g = pd.Series(x - m).groupby(np.asarray(clusters)).sum().to_numpy()
+    se = float(np.sqrt((g ** 2).sum() * len(g) / (len(g) - 1)) / n)
+    if not np.isfinite(se) or se <= 1e-12 * max(1.0, abs(m)):
+        return none
+    return dict(n=n, mean=m, se=se, t=m / se, ci95=[m - 1.96 * se, m + 1.96 * se], clusters=k)
 
 
 def summarize(tr: pd.DataFrame) -> dict:
@@ -67,8 +73,26 @@ def all_trades(scan, horizon: int, cfg: Config, **costs):
     return trades, unresolved, skipped
 
 
+def control_signal(f: pd.DataFrame, cal: pd.DatetimeIndex, d, side_label: str, stop_pct: float,
+                   slippage_bps: float = COSTS['slippage_bps']):
+    """A random-entry READY signal on day d whose stop sits `stop_pct` from the control's own fill
+    (next session open plus slippage, exactly as simulate() fills), so the realized stop %, the
+    target R and the costs match the real trade and only the timing differs.
+    The control is a research comparison, not a tradable rule, so placing the stop from the known
+    next open is allowed. None when there is no next-session bar to fill on."""
+    side = 1 if side_label == 'LONG' else -1
+    j = int(cal.searchsorted(d)) + 1
+    if j >= len(cal) or cal[j] not in f.index:
+        return None
+    entry = float(f.at[cal[j], 'open']) * (1 + side * slippage_bps / 10000)
+    return pd.DataFrame([dict(date=d, side=side_label, score=0, state='READY', close=float(f.at[d, 'close']),
+                              stop=entry * (1 - side * stop_pct))])
+
+
 def random_control(scan, trades: pd.DataFrame, horizon: int, cfg: Config, reps: int, seed: int) -> pd.DataFrame:
-    """For each real trade: `reps` random entry days in the same stock, same side and stop %."""
+    """For each real trade: `reps` random entry days in the same stock, same side and realized stop %.
+    A trade whose stock has no room for a random entry (short history, early exit) gets no control
+    rows; pooled() reports how many, instead of failing the whole build."""
     rng = np.random.default_rng(seed)
     rows, cal_cache = [], {}
     for tr in trades.itertuples():
@@ -77,14 +101,15 @@ def random_control(scan, trades: pd.DataFrame, horizon: int, cfg: Config, reps: 
         side = 1 if tr.side == 'LONG' else -1
         stop_pct = side * (tr.entry - tr.stop) / tr.entry
         pool = f.index[60:-horizon - 1]
+        if len(pool) == 0:
+            continue
         got = 0
         for _ in range(reps * 3):
             if got >= reps:
                 break
-            d = pool[rng.integers(len(pool))]
-            close = float(f.at[d, 'close'])
-            sig = pd.DataFrame([dict(date=d, side=tr.side, score=0, state='READY', close=close,
-                                     stop=close * (1 - side * stop_pct))])
+            sig = control_signal(f, cal, pool[rng.integers(len(pool))], tr.side, stop_pct)
+            if sig is None:
+                continue
             out = simulate(f, sig, cfg, horizon, session_index=cal, **COSTS)
             if len(out):
                 rows.append(dict(trade_id=tr.Index, ticker=tr.ticker, side=tr.side,
@@ -106,10 +131,12 @@ def pooled(scan, horizon: int, reward: float, reps: int = 20, cfg: Config = Conf
     res['by_year'] = {str(y): summarize(g) for y, g in trades.groupby(trades.entry_date.dt.year)}
     if reps > 0:
         ctrl = random_control(scan, trades, horizon, cfg, reps, seed=horizon * 10 + int(reward))
+        res['random_control_missing'] = len(trades)
         if not ctrl.empty:
             res['random_control'] = summarize(ctrl)
             paired = trades.net_r - ctrl.groupby('trade_id').net_r.mean().reindex(trades.index)
             ok = paired.notna()
+            res['random_control_missing'] = int((~ok).sum())   # trades with no room for a random entry
             res['signal_minus_random'] = cluster_stats(paired[ok], trades.entry_date[ok].dt.to_period('M').astype(str))
     return res
 
@@ -123,6 +150,8 @@ def verdict(res: dict) -> dict:
         return dict(level='none', text='历史上没有完成的交易，无法评估。')
     if n < 30:
         return dict(level='none', text=f'只有 {n} 笔历史交易，样本太少，不下结论。')
+    if t is None:   # fewer than two entry months: no independent variation to judge by
+        return dict(level='none', text=f'{n} 笔交易只分布在 {a.get("clusters") or 0} 个月里，独立的月份太少，不下结论（平均每笔 {mean:+.2f} 倍风险）。')
     beats_random = gt is not None and gt >= 2
     profitable = t is not None and t >= 2 and mean > 0
     if profitable and beats_random:

@@ -44,15 +44,22 @@ def repair_volume_defects(f, half_days=()):
     the previous close traded that day; on a scheduled half-day it traded even if unchanged.
     Keep the close, estimate volume and range as HALF the median of the previous 20 real bars,
     and flag est_bar=True. Estimates are not data. Flat zero-volume bars with an unchanged close
-    on a full session stay as suspensions. Uses only the bar itself and earlier bars."""
+    on a full session stay as suspensions. Uses only the bar itself and earlier bars.
+
+    An unchanged flat bar on a half-day is ambiguous: the stock may have traded flat, or been
+    suspended (an open exchange does not prove a stock traded). It is still estimated so rolling
+    windows stay usable, but flagged est_uncertain: the scan skips the stock that day and the
+    backtest assumes no fill and no exit on it, exactly as for a suspension."""
     f = f.copy()
     f['est_bar'] = False
+    f['est_uncertain'] = False
     flat0 = (f.volume <= 0) & (f.open == f.high) & (f.high == f.low) & (f.low == f.close)
     if not flat0.any():
         return f
     prev_close = f.close.shift()
     on_half_day = f.index.isin(pd.DatetimeIndex(half_days))
-    cand = flat0 & ((prev_close.notna() & (f.close != prev_close)) | on_half_day)
+    moved = prev_close.notna() & (f.close != prev_close)        # price moved: it traded
+    cand = flat0 & (moved | on_half_day)
     real = ~flat0
     vol_med = f.volume[real].rolling(20, min_periods=5).median().reindex(f.index).ffill()
     rng_med = (f.high - f.low)[real].rolling(20, min_periods=5).median().reindex(f.index).ffill()
@@ -62,6 +69,7 @@ def repair_volume_defects(f, half_days=()):
     f.loc[ok, 'high'] = f.close[ok] + half
     f.loc[ok, 'low'] = (f.close[ok] - half).clip(lower=f.close[ok] * .5)
     f.loc[ok, 'est_bar'] = True
+    f.loc[ok & ~moved, 'est_uncertain'] = True
     return f
 
 

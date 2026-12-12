@@ -12,7 +12,7 @@ def small_scan(mode, refresh=False):
 
 def extract(html):
     raw = re.search(r'<script id="hsi-data" type="application/json">(.*?)</script>', html, re.S).group(1)
-    return json.loads(raw.replace('<\\/', '</').replace('<\\!--', '<!--'))
+    return json.loads(raw)            # exactly what JSON.parse sees: no un-escaping first
 
 
 def test_demo_build_payload_and_html(monkeypatch, tmp_path):

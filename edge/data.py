@@ -9,6 +9,10 @@ ROOT=Path(__file__).resolve().parents[1]
 BENCHMARK='^HSI'
 DB=ROOT/'data'/'prices.sqlite'
 
+class StaleDataError(ValueError):
+    """The source has no bar for the latest completed session (never filled from old data)."""
+
+
 def universe():
     u=pd.read_csv(ROOT/'data/hsi_constituents.csv',dtype={'code':str})
     if len(u)!=95 or u.ticker.nunique()!=95 or u.code.nunique()!=95 or u.isna().any().any() or not u.code.str.fullmatch(r'\d{5}').all(): raise ValueError('Invalid bundled universe snapshot')
@@ -80,7 +84,7 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
         end=(expected+pd.Timedelta(days=1)).date().isoformat()
         raw=_normalize(yf.Ticker(ticker).history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15))
         f=clean(adjust_dividends(raw)).loc[:expected]
-        if f.empty or f.index[-1]!=expected: raise ValueError(f'{ticker}: missing latest completed session {expected.date()} (no stale fallback)')
+        if f.empty or f.index[-1]!=expected: raise StaleDataError(f'{ticker}：数据源还没有 {expected.date()} 的行情，不用旧数据代替（missing latest completed session）')
         if not f.index.isin(sessions(f.index[0],expected)).all(): raise ValueError('Unexpected non-session bar')
         store=raw.loc[f.index]  # unadjusted values of exactly the validated rows
         fetched=pd.Timestamp.now(tz='UTC').isoformat()
