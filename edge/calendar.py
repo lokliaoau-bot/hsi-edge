@@ -11,6 +11,10 @@ def sessions(start,end):
     if pd.Timestamp(start)>pd.Timestamp(end): return pd.DatetimeIndex([])
     return calendar().sessions_in_range(pd.Timestamp(start).normalize(),pd.Timestamp(end).normalize())
 
+def half_days():
+    """Scheduled HKEX half-day sessions (Christmas Eve, New Year's Eve, Lunar New Year's Eve)."""
+    return calendar().early_closes
+
 def last_completed(now=None):
     now=pd.Timestamp.now(tz='UTC') if now is None else pd.Timestamp(now)
     if now.tzinfo is None: raise ValueError('now must be timezone-aware')

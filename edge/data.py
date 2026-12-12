@@ -22,28 +22,70 @@ def demo(ticker):
     v=rng.integers(800_000,4_000_000,len(idx))
     return pd.DataFrame({'open':o,'high':h,'low':l,'close':c,'volume':v},index=idx)
 
+BASIS='dividend_adjusted_v1'  # OHLC x (Adj Close / Close); close_raw kept unadjusted
+PRICE_DECIMALS=4  # yfinance returns float32 noise (24.450001); HK ticks are >= 0.001
+
+
+def _normalize(raw):
+    """Lower-case columns; Hong Kong calendar dates as a naive, sorted, unique index."""
+    f=raw.copy(); f.columns=[str(c).lower() for c in f.columns]
+    f.index=pd.to_datetime(f.index,errors='raise')
+    if f.index.tz is not None: f.index=f.index.tz_convert('Asia/Hong_Kong').tz_localize(None)
+    f.index=f.index.normalize().rename(None)
+    return f.sort_index().loc[lambda x: ~x.index.duplicated(keep='last')]
+
+
+def adjust_dividends(raw):
+    """Back-adjust OHLC for cash dividends with Yahoo's Adj Close / Close ratio.
+
+    Unadjusted prices turn every ex-dividend drop into a fake breakdown, stop out longs and
+    credit shorts with a dividend they would in fact pay. The ratio only rescales bars BEFORE
+    an ex-date (the latest bar keeps factor 1), so price ratios inside any window that does
+    not cross an ex-date are unchanged. Turnover keeps using close_raw.
+    """
+    f=_normalize(raw)
+    if 'adj close' not in f: raise ValueError('行情缺少 Adj Close，无法做分红复权')
+    close=pd.to_numeric(f.close,errors='coerce'); adj=pd.to_numeric(f['adj close'],errors='coerce')
+    usable=np.isfinite(close)&np.isfinite(adj)&(close>0)
+    f=f.loc[usable]; factor=adj[usable]/close[usable]
+    if (factor<=0).any() or (factor>1.0001).any(): raise ValueError('复权因子异常（不在 0–1 之间）')
+    out=f[['open','high','low','close','volume']].apply(pd.to_numeric,errors='coerce')
+    out['close_raw']=out.close.round(PRICE_DECIMALS)
+    for c in ('open','high','low','close'): out[c]=(out[c]*factor).round(PRICE_DECIMALS)
+    return out
+
+
+def _ensure_schema(conn):
+    conn.execute('CREATE TABLE IF NOT EXISTS bars (ticker TEXT, date TEXT, open REAL, high REAL, low REAL, close REAL, volume REAL, PRIMARY KEY(ticker,date))')
+    conn.execute('CREATE TABLE IF NOT EXISTS cache_metadata (ticker TEXT PRIMARY KEY, fetched_at TEXT NOT NULL, source TEXT NOT NULL, basis TEXT NOT NULL)')
+    cols={r[1] for r in conn.execute('PRAGMA table_info(bars)')}
+    if 'adj_close' not in cols: conn.execute('ALTER TABLE bars ADD COLUMN adj_close REAL')  # v0.2 caches are refetched (basis mismatch)
+
+
 def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
     if mode=='demo': return demo(ticker)
     if mode!='live': raise ValueError('Unknown data mode')
     if ticker not in set(universe().ticker)|{BENCHMARK}: raise ValueError('Ticker outside universe')
     expected=last_completed(now); db=DB if db_path is None else db_path
     with sqlite3.connect(db,timeout=15) as conn:
-        conn.execute('CREATE TABLE IF NOT EXISTS bars (ticker TEXT, date TEXT, open REAL, high REAL, low REAL, close REAL, volume REAL, PRIMARY KEY(ticker,date))')
-        conn.execute('CREATE TABLE IF NOT EXISTS cache_metadata (ticker TEXT PRIMARY KEY, fetched_at TEXT NOT NULL, source TEXT NOT NULL, basis TEXT NOT NULL)')
+        _ensure_schema(conn)
         meta=conn.execute('SELECT fetched_at,source,basis FROM cache_metadata WHERE ticker=?',(ticker,)).fetchone()
-        cached=pd.read_sql_query('SELECT date,open,high,low,close,volume FROM bars WHERE ticker=? ORDER BY date',conn,params=(ticker,),parse_dates=['date'])
-        if not refresh and meta and not cached.empty:
-            f=clean(cached.set_index('date')).loc[:expected]
-            if not f.empty and f.index[-1]==expected and meta[1:] == ('yfinance','unadjusted_dividends'):
-                f.attrs.update(fetched_at=meta[0],source=meta[1],basis=meta[2]); return f
+        if not refresh and meta and meta[1:]==('yfinance',BASIS):
+            cached=pd.read_sql_query('SELECT date,open,high,low,close,adj_close AS "adj close",volume FROM bars WHERE ticker=? ORDER BY date',conn,params=(ticker,),parse_dates=['date']).set_index('date')
+            if not cached.empty:
+                f=clean(adjust_dividends(cached)).loc[:expected]
+                if not f.empty and f.index[-1]==expected:
+                    f.attrs.update(fetched_at=meta[0],source=meta[1],basis=meta[2]); return f
         import yfinance as yf
         end=(expected+pd.Timedelta(days=1)).date().isoformat()
-        raw=yf.Ticker(ticker).history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15)
-        f=clean(raw).loc[:expected]
+        raw=_normalize(yf.Ticker(ticker).history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15))
+        f=clean(adjust_dividends(raw)).loc[:expected]
         if f.empty or f.index[-1]!=expected: raise ValueError(f'{ticker}: missing latest completed session {expected.date()} (no stale fallback)')
         if not f.index.isin(sessions(f.index[0],expected)).all(): raise ValueError('Unexpected non-session bar')
+        store=raw.loc[f.index]  # unadjusted values of exactly the validated rows
         fetched=pd.Timestamp.now(tz='UTC').isoformat()
         conn.execute('DELETE FROM bars WHERE ticker=?',(ticker,))
-        conn.executemany('INSERT INTO bars VALUES (?,?,?,?,?,?,?)',[(ticker,d.date().isoformat(),*map(float,r)) for d,r in zip(f.index,f.itertuples(index=False,name=None))])
-        conn.execute('INSERT OR REPLACE INTO cache_metadata VALUES (?,?,?,?)',(ticker,fetched,'yfinance','unadjusted_dividends'))
-        f.attrs.update(fetched_at=fetched,source='yfinance',basis='unadjusted_dividends'); return f
+        conn.executemany('INSERT INTO bars (ticker,date,open,high,low,close,volume,adj_close) VALUES (?,?,?,?,?,?,?,?)',
+                         [(ticker,d.date().isoformat(),float(r['open']),float(r['high']),float(r['low']),float(r['close']),float(r['volume']),float(r['adj close'])) for d,r in store.iterrows()])
+        conn.execute('INSERT OR REPLACE INTO cache_metadata VALUES (?,?,?,?)',(ticker,fetched,'yfinance',BASIS))
+        f.attrs.update(fetched_at=fetched,source='yfinance',basis=BASIS); return f
