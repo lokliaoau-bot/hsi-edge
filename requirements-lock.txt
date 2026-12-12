@@ -36,6 +36,7 @@ pyluach==2.3.0
 pytest==9.2.0
 python-dateutil==4.0.0
 pytz==2026.6
+PyYAML==6.0.4
 requests==2.34.2
 soupsieve==4.1.4
 starlette==1.10.0

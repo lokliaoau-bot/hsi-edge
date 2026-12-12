@@ -7,3 +7,5 @@ scan.csv
 live_scan.csv
 site/
 *.quality.json
+build/
+journal/

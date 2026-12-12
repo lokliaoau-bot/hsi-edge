@@ -20,6 +20,8 @@ def test_demo_build_payload_and_html(monkeypatch, tmp_path):
     monkeypatch.setattr(build_site, 'OUT', tmp_path)
     payload = build_site.build('demo', False, reps=1)
     assert payload['meta']['mode'] == 'demo' and payload['quality']['covered'] == 3
+    assert payload['meta']['strategy']['version'] == build_site.STRATEGY_VERSION
+    assert payload['meta']['journal'] is None                            # demo never reads or writes the journal
     assert {r['code'] for r in payload['rank']} == {'00700', '09988', '01088'}
     assert all(r['name'] for r in payload['rank'])                       # HKEX names attached
     assert set(payload['research']) == {f'h{h}_r{r}' for h in (5, 10, 20) for r in (3, 5)}
@@ -44,3 +46,19 @@ def test_script_breakout_is_escaped(monkeypatch, tmp_path):
 
 def test_json_has_no_nan():
     assert build_site.clean_json({'a': float('nan'), 'b': [float('inf'), 1.23456789]}) == {'a': None, 'b': [None, 1.2346]}
+
+
+def test_live_build_writes_journal_input(tmp_path):
+    payload = {'meta': {'data_date': '2026-12-11', 'built_utc': 't', 'mode': 'live', 'code': 'abc',
+                        'strategy': {'version': build_site.STRATEGY_VERSION}},
+               'quality': {'requested': 95, 'covered': 92},
+               'rank': [{'ticker': '0700.HK', 'state': 'READY', 'gates': []}, {'ticker': '0005.HK', 'state': 'NO_SETUP', 'gates': []}]}
+    out = build_site.write_journal_input(payload, tmp_path / 'build' / 'journal_input.json')
+    inp = json.loads(out.read_text(encoding='utf-8'))
+    assert inp['data_date'] == '2026-12-11' and [c['ticker'] for c in inp['candidates']] == ['0700.HK']
+
+
+def test_template_wording_is_honest():
+    html = build_site.TEMPLATE.read_text(encoding='utf-8')
+    assert '可进场' not in html                      # baseline B3 is not an entry signal
+    assert '技术条件满足' in html and 'B3' in html

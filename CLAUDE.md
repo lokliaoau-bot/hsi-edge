@@ -1,5 +1,17 @@
-# Claude Code 接手 — v0.3 当前入口（2026-12-12 更新）
-**先读** `AGENTS.md`（所有 AI 共用规则）→ `docs/AI_WORKFLOW.md`（Claude↔Codex 互审、用户只按 Merge、合并即上线）→ `ENGINEERING_REVIEW.md` 第三轮 → `IMPLEMENTATION_STATUS.md`。
+# Claude Code 接手 — v0.4 当前入口（2026-12-12 更新）
+**先读** `AGENTS.md`（所有 AI 共用规则）→ `docs/AI_WORKFLOW.md`（Claude↔Codex 互审、用户只按 Merge、合并即上线）→ `METHODOLOGY.md` + `docs/METHODOLOGY_REVIEW.md`（研发基准和核对结论）→ `research/PREREGISTRATION.md` → `ENGINEERING_REVIEW.md` 第三轮 → `IMPLEMENTATION_STATUS.md`。
+
+## v0.4 已完成（路线图第 0、1 步，PR #2，叠在 PR #1 上）
+- ChatGPT 方法论 v1.0 入库（`METHODOLOGY.md`，正文一字未改、有哈希测试）；Claude 核对附注 `docs/METHODOLOGY_REVIEW.md`（来源和 A01–A14 审计基本属实；J Law 官方术语表没有任何数字）。
+- `RULE_REGISTRY.yaml` 登记基线 B3 的 22 条规则；`research/PREREGISTRATION.md` 写好 H01–H09 状态和 **H07 趋势离场**的完整门槛（第 2 步执行）；`research/TRIALS.csv` 试验记录。
+- 手机版不再说“可进场”，改为“技术条件满足 · 基线规则 B3”，并写明不是 J Law 的规则。
+- 每日前瞻记录：`edge/journal.py` + `deploy.yml` 的 journal 步骤 → `journal` 分支（只追加，同一交易日只记第一次，拒绝合成数据）。59 tests。
+
+## 路线图（用户 2026-12-12 同意先做 0、1；之后每步一个 PR）
+2. H07：同一批进场，固定 3R/20 天 vs 沿 MA10/MA20 离场 vs 5R/60 天。**严格按预注册的门槛和期间**，先开发期、通过再跑一次锁定检验期。
+3. 历史成分股（恒指季检公告重建）、未了结交易不阻断、用户实际券商/CFD 成本（**先问用户用哪家**）、基准改总收益。
+4. 重写形态识别（S01 状态机），一次加一个因素做消融。
+5. 独立做空、事件和题材证据、组合层模拟。
 
 ## v0.3 已完成（第三轮，Claude Code）
 - 真实 Yahoo 行情首次验收：92/95 覆盖；电脑版真实 HTTP 验收通过。
@@ -9,7 +21,7 @@
 
 ## 下一步（需要用户决定的先问）
 1. ✅ 2026-12-12 用户同意后已建公开仓库 `lokliaoau-bot/hsi-edge`、开 Pages（GitHub Actions），第一个 PR #1（Claude 作者，待 Codex 审查、用户 Merge）。手机网址 https://lokliaoau-bot.github.io/hsi-edge/ 。用户还需一次性授权 Codex 和 Claude（见 docs/AI_WORKFLOW.md）。
-2. 策略改进必须先开 Issue：写下假设、改哪条规则、通过门槛（例如全池比随机进场 t ≥ 2 且扣成本后均值 > 0），**再**跑 `research/pooled_backtest.py`。不要看完结果再挑参数。
+2. 策略改进必须先在 `research/PREREGISTRATION.md` 写下假设、变体和通过门槛并合并，**再**跑数据。不要看完结果再挑参数。
 3. 2028 年起的半日市靠 exchange_calendars 推算，每年底检查 `half_days()` 是否含下一年的日期。
 
 ---

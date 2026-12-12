@@ -1,13 +1,17 @@
-# 实施状态（v0.3，2026-12-12，Claude Code 第三轮）
+# 实施状态（v0.4，2026-12-12，Claude Code）
 
 ## 完成
+- v0.4（路线图第 0、1 步）：方法论入库与核对附注、`RULE_REGISTRY.yaml`（22 条，参数与代码一致由测试保证）、`research/PREREGISTRATION.md`（H01–H09，H07 完整门槛）、`research/TRIALS.csv`；手机版改称“技术条件满足 · 基线规则 B3”；每日前瞻记录 `edge/journal.py` → `journal` 分支。
 - v0.2 全部内容（两轮修复、交易日历、缓存元数据、回测审计、共享扫描、行业覆盖、WATCH、失败门槛、本地网页/API、CLI）。
 - 第三轮：半日市/抽风日占位 K 线修复（`repair_volume_defects`）、分红复权（`dividend_adjusted_v1`）、排除原因、PENDING 状态、全池研究与随机对照（`edge/research.py`、`research/pooled_backtest.py`）、港交所名称/每手/可卖空（`data/hkex_securities.csv`）。
 - 手机版：`build_site.py` → `site/index.html` 单文件（数据内嵌，云盘双击也能开）+ PWA（可加到主屏幕、离线显示上次结果）。
 - GitHub 流程：`tests.yml`（PR 测试）、`deploy.yml`（合并 main 即测试 + 真实行情生成 + 上线；交易日自动刷新）、`claude.yml`（Claude 审查 Codex 的 PR / @claude / 一键改进）、`AGENTS.md`（Codex 规则）、`docs/AI_WORKFLOW.md`。
 
 ## 已验证（真实命令）
-- `python -m pytest -q` → 43 passed（原 25 + 第三轮 15 + 手机版 3）。
+- `python -m pytest -q` → 59 passed（原 25 + 第三轮 15 + 手机版 5 + 前瞻记录 7 + 规则登记册 7）。登记册测试另做了“改错一个数会不会被抓到”的反向检查。
+- `python build_site.py --mode demo --reps 2` → 95/95，不生成前瞻记录输入；手机尺寸检查说明页、个股页（人为注入一只“技术条件满足”的股票看参考计划）和前瞻记录文字，无 null/undefined、无“可进场”。
+- 前瞻记录的 GitHub 步骤尚未在云端实际运行（要等 PR 合并后的第一次上线）。
+- 以下为 v0.3 记录：
 - 依赖锁定：`requirements-lock.txt` = 本机验证通过的精确版本（Python 3.13.14），CI 和每日上线都装它。已知：pandas 2.3.3 + NumPy 2.5 会报 `generic unit` DeprecationWarning（来自 pandas 内部，不是本项目代码），锁定版本后不会变成报错；升级 pandas/NumPy 要单独开 PR 验证。
 - `python scan_cli.py --mode demo` → 95/95；`--mode live --refresh` → 92/95（3 只 Yahoo 漏数据，原因写明）。
 - `python research/pooled_backtest.py --mode live` → 见 ENGINEERING_REVIEW.md 第三轮表格。
