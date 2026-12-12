@@ -7,11 +7,12 @@
 - GitHub 流程：`tests.yml`（PR 测试）、`deploy.yml`（合并 main 即测试 + 真实行情生成 + 上线；交易日自动刷新）、`claude.yml`（Claude 审查 Codex 的 PR / @claude / 一键改进）、`AGENTS.md`（Codex 规则）、`docs/AI_WORKFLOW.md`。
 
 ## 已验证（真实命令）
-- `python -m pytest -q` → 40 passed（原 25 + 第三轮 15）。
+- `python -m pytest -q` → 43 passed（原 25 + 第三轮 15 + 手机版 3）。
+- 依赖锁定：`requirements-lock.txt` = 本机验证通过的精确版本（Python 3.13.14），CI 和每日上线都装它。已知：pandas 2.3.3 + NumPy 2.5 会报 `generic unit` DeprecationWarning（来自 pandas 内部，不是本项目代码），锁定版本后不会变成报错；升级 pandas/NumPy 要单独开 PR 验证。
 - `python scan_cli.py --mode demo` → 95/95；`--mode live --refresh` → 92/95（3 只 Yahoo 漏数据，原因写明）。
 - `python research/pooled_backtest.py --mode live` → 见 ENGINEERING_REVIEW.md 第三轮表格。
 - `python webapp.py` 真实 HTTP 浏览器验收通过。
-- `python build_site.py --mode demo` / `--mode live` 生成成功，手机尺寸浏览器检查见 ENGINEERING_REVIEW.md。
+- `python build_site.py --mode demo` / `--mode live` 生成成功（live 1.86 MB，gzip 约 320 KB）；375×812 手机尺寸检查雷达/个股 `#stock-0700`/回测页，无 null/undefined 文字。
 
 ## 未验证
 - GitHub Actions 实际运行、Pages 上线、Codex/Claude 自动审查（需要仓库和用户一次性授权）。

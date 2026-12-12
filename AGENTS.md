@@ -8,7 +8,7 @@
 
 ## 怎么跑
 ```bash
-python -m pip install -r requirements-core.txt      # 真实行情另装 yfinance>=0.2.54,<2
+python -m pip install -r requirements-lock.txt      # 与 CI/每日上线完全相同的版本（含 yfinance）；升级版本要单独开 PR
 python -m pytest -q                                 # 必须全过
 python build_site.py --mode demo --reps 2           # 合成数据生成手机版，离线可跑
 python build_site.py --mode live --refresh          # 真实 Yahoo 行情（需要网络）

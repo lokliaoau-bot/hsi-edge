@@ -12,6 +12,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <title>HSI Edge 港股多空雷达</title>
+<meta name="claude:search" content="Phone app that scans the 95 Hang Seng Index stocks every trading day for long and short breakout-pullback setups, in Chinese. Shows a plain-language conclusion, a radar list, candlestick charts, sector strength, backtests compared with random entry, and a position size calculator. Dark mobile layout with bottom tabs; also called HSI Edge or 港股多空雷达.">
 <style>
 :root{color-scheme:dark;--bg:#0f1724;--panel:#172235;--panel2:#1e2c44;--line:#2d3d57;--text:#e8eef8;--muted:#9aa9bf;--accent:#6fb1ff;--up:#3fc48f;--down:#f2707a;--warn:#ffcf7a;--gray:#7d8aa0}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -178,7 +179,7 @@ function list(){const q=S.q.trim();let rows=D.rank.filter(r=>(S.state==='all'||(
  const box=$('list');if(!rows.length){put(box,h('div',{class:'empty'},S.state==='READY'?'今天没有股票达到全部进场条件。这很正常——规则很严格，大多数日子都没有。':'没有符合筛选条件的股票。'));return}
  put(box,...rows.map(r=>{const side=r.side==='LONG'?'long':r.side==='SHORT'?'short':'none';
   const why=r.state==='READY'?`明天开盘进场参考：止损 ${fmt(r.stop)}（${pct(r.stop_pct)}），目标 ${fmt(r.target)}`:r.gates.length?'还差：'+r.gates.map(g=>(D.gates_zh[g]||g).replace(/（.*?）/g,'')).join('、'):'';
-  return h('a',{class:'stock',href:'#stock/'+encodeURIComponent(r.ticker)},
+  return h('a',{class:'stock',href:'#stock-'+r.ticker.replace('.HK','')},
    h('div',{class:'top'},h('div',{},h('span',{class:'nm'},nameOf(r)),h('span',{class:'cd'},r.code+' · '+r.sector)),
     h('div',{},r.side in SIDE?h('span',{class:'tag '+side},SIDE[r.side]):null,' ',h('span',{class:'tag '+(r.state==='READY'?'ready':r.state==='WATCH'?'watch':'none')},STATE[r.state]))),
    h('div',{class:'bar'},h('i',{style:`width:${Math.max(0,Math.min(100,r.score))}%`})),
@@ -284,7 +285,8 @@ function about(){const m=D.meta;
   errs.length?h('div',{},h('h3',{},'今天没法扫描的股票'),h('ul',{class:'small'},errs.map(([t,e])=>{const r=D.rank.find(x=>x.ticker===t);return h('li',{},`${t}：${e}`)}))):h('p',{class:'small muted'},'今天所有股票都扫描成功。'));
  put($('caveats'),...D.caveats.map(c=>h('li',{},c)),h('li',{},'没有接入新闻、行业主题和券商的实际做空/借券数据，这些都显示为“未核实”。'),h('li',{},'Yahoo 行情是非官方接口，可能延迟、缺失或被修正；缺数据时宁可不扫描，也不拿旧数据凑。'))}
 
-function route(){let [v,arg]=(location.hash.slice(1)||'radar').split('/');if(!['radar','sector','stock','research','about'].includes(v))v='radar';
+function route(){const hs=location.hash.slice(1)||'radar';let [v,arg]=hs.startsWith('stock-')?['stock',hs.slice(6)+'.HK']:hs.split('/');  // #stock-0700 (old #stock/0700.HK still works)
+ if(!['radar','sector','stock','research','about'].includes(v))v='radar';
  if(v==='stock'&&arg)S.ticker=decodeURIComponent(arg);
  document.querySelectorAll('section.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v));document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));
  if(v==='stock')stock();if(v==='research'){pooledView();stockBtView()}scrollTo(0,0)}
@@ -292,7 +294,7 @@ function route(){let [v,arg]=(location.hash.slice(1)||'radar').split('/');if(!['
 function init(){if(!D){put(document.querySelector('main'),h('div',{class:'card'},h('h2',{},'还没有数据'),h('p',{},'这是模板文件。运行 python build_site.py 生成带数据的 site/index.html。')));return}
  header();headline();chips();list();sectors();stockOptions();about();tipSetup();
  $('search').addEventListener('input',e=>{S.q=e.target.value;list()});
- $('stockSearch').addEventListener('change',e=>{const t=findTicker(e.target.value);if(t)location.hash='#stock/'+encodeURIComponent(t)});
+ $('stockSearch').addEventListener('change',e=>{const t=findTicker(e.target.value);if(t)location.hash='#stock-'+t.replace('.HK','')});
  $('horizon').value=S.horizon;$('reward').value=S.reward;
  for(const id of['horizon','reward'])$(id).addEventListener('change',e=>{S[id]=e.target.value;save();pooledView();stockBtView()});
  $('costLine').textContent=`成本：单边 ${D.meta.costs.fee_bps}bp 手续费 + ${D.meta.costs.slippage_bps}bp 滑点 + 年化 ${D.meta.costs.annual_carry*100}% 持仓成本。T 日收盘出信号，T+1 开盘进场。`;
