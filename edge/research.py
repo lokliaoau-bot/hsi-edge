@@ -152,6 +152,10 @@ def verdict(res: dict) -> dict:
         return dict(level='none', text=f'只有 {n} 笔历史交易，样本太少，不下结论。')
     if t is None:   # fewer than two entry months: no independent variation to judge by
         return dict(level='none', text=f'{n} 笔交易只分布在 {a.get("clusters") or 0} 个月里，独立的月份太少，不下结论（平均每笔 {mean:+.2f} 倍风险）。')
+    pairs = gap.get('n', 0)
+    if gt is not None and pairs < 30:   # too few matched random controls to claim any timing edge
+        return dict(level='none', text=f'历史上平均每笔 {mean:+.2f} 倍风险，但能和随机进场配对的只有 {pairs} 笔'
+                    f'（{res.get("random_control_missing", 0)} 笔没有对照），样本不足，不下“好于随机”的结论。')
     beats_random = gt is not None and gt >= 2
     profitable = t is not None and t >= 2 and mean > 0
     if profitable and beats_random:

@@ -16,6 +16,7 @@ class Scan:
     ranking:pd.DataFrame
     sectors:pd.DataFrame
     stale:list=field(default_factory=list)   # stocks with no bar for the scan date (source not updated)
+    failed:list=field(default_factory=list)  # loader raised (timeout, rate limit, unparsable): latest bar could not be verified
 
 def exclusion_reason(f, date, bench_index):
     """Plain-language reason a stock cannot be scanned today; None when it can.
@@ -43,10 +44,13 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=get_
     if bench.empty or len(bench)<61: raise ValueError('Benchmark history insufficient')
     date=bench.index[-1]; expected=sessions(bench.index[0],date)
     if not expected.equals(bench.index): raise ValueError('Benchmark has missing/non-session bars')
-    fs={}; ss={}; errors={}; stale=[]; rows=[]
+    fs={}; ss={}; errors={}; stale=[]; failed=[]; rows=[]
     for i,t in enumerate(selected):
         try:
-            f=features(loader(t,mode,refresh).loc[:date],bench,cfg)
+            try: raw=loader(t,mode,refresh)
+            except StaleDataError: raise
+            except Exception: failed.append(t); raise
+            f=features(raw.loc[:date],bench,cfg)
             reason=exclusion_reason(f,date,bench.index) if len(f) else '没有行情数据'
             if reason: raise ValueError(reason)
             s=signals(f,cfg); fs[t]=f; ss[t]=s; latest=s.loc[s.date.eq(date)]
@@ -58,4 +62,4 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=get_
         if progress: progress((i+1)/len(selected))
     rank=pd.DataFrame(rows) if rows else pd.DataFrame(columns=['ticker','date','side','score','state','close','catalyst','failed_gates'])
     rank=rank.merge(u,on='ticker').assign(data_mode=mode,short_availability='UNVERIFIED').sort_values(['score','ticker','side'],ascending=[False,True,True]).reset_index(drop=True)
-    return Scan(mode,date,selected,fs,ss,errors,rank,sector_context(fs,u,date),stale)
+    return Scan(mode,date,selected,fs,ss,errors,rank,sector_context(fs,u,date),stale,failed)
