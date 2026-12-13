@@ -15,7 +15,8 @@ class Scan:
     errors:dict
     ranking:pd.DataFrame
     sectors:pd.DataFrame
-    stale:list=field(default_factory=list)   # stocks with no bar for the scan date (source not updated)
+    stale:list=field(default_factory=list)   # latest bar cannot be confirmed
+    failed:list=field(default_factory=list)  # unexpected processing errors
 
 def exclusion_reason(f, date, bench_index):
     """Plain-language reason a stock cannot be scanned today; None when it can.
@@ -43,19 +44,40 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=get_
     if bench.empty or len(bench)<61: raise ValueError('Benchmark history insufficient')
     date=bench.index[-1]; expected=sessions(bench.index[0],date)
     if not expected.equals(bench.index): raise ValueError('Benchmark has missing/non-session bars')
-    fs={}; ss={}; errors={}; stale=[]; rows=[]
+    fs={}; ss={}; errors={}; stale=[]; failed=[]; rows=[]
     for i,t in enumerate(selected):
         try:
-            f=features(loader(t,mode,refresh).loc[:date],bench,cfg)
-            reason=exclusion_reason(f,date,bench.index) if len(f) else '没有行情数据'
-            if reason: raise ValueError(reason)
-            s=signals(f,cfg); fs[t]=f; ss[t]=s; latest=s.loc[s.date.eq(date)]
-            if latest.empty: rows.append(dict(ticker=t,date=date,side='—',score=0,state='NO_SETUP',close=f.close.iloc[-1],rs20=f.rs20.iloc[-1],rs60=f.rs60.iloc[-1],catalyst='UNVERIFIED',failed_gates='no active setup'))
-            else: rows.extend(latest.assign(ticker=t).to_dict('records'))
-        except Exception as e:
+            # Missing data and ordinary exclusions are different release conditions.
+            try:
+                bars=loader(t,mode,refresh).loc[:date]
+                if bars.empty or bars.index[-1]!=date:
+                    raise StaleDataError(f'{t}：无法确认 {date.date()} 的最新行情')
+            except Exception as e:
+                errors[t]=str(e) or type(e).__name__
+                stale.append(t)
+                continue
+            f=features(bars,bench,cfg)
+            if f.empty:
+                raise StaleDataError(f'{t}：清洗后无可用行情')
+            reason=exclusion_reason(f,date,bench.index)
+            if reason:
+                errors[t]=reason
+                continue
+            s=signals(f,cfg)
+            latest=s.loc[s.date.eq(date)]
+            if latest.empty:
+                stock_rows=[dict(ticker=t,date=date,side='—',score=0,state='NO_SETUP',close=f.close.iloc[-1],rs20=f.rs20.iloc[-1],rs60=f.rs60.iloc[-1],catalyst='UNVERIFIED',failed_gates='no active setup')]
+            else:
+                stock_rows=latest.assign(ticker=t).to_dict('records')
+            fs[t]=f; ss[t]=s; rows.extend(stock_rows)
+        except StaleDataError as e:
             errors[t]=str(e)
-            if isinstance(e,StaleDataError): stale.append(t)
-        if progress: progress((i+1)/len(selected))
+            stale.append(t)
+        except Exception as e:
+            errors[t]=str(e) or type(e).__name__
+            failed.append(t)
+        finally:
+            if progress: progress((i+1)/len(selected))
     rank=pd.DataFrame(rows) if rows else pd.DataFrame(columns=['ticker','date','side','score','state','close','catalyst','failed_gates'])
     rank=rank.merge(u,on='ticker').assign(data_mode=mode,short_availability='UNVERIFIED').sort_values(['score','ticker','side'],ascending=[False,True,True]).reset_index(drop=True)
-    return Scan(mode,date,selected,fs,ss,errors,rank,sector_context(fs,u,date),stale)
+    return Scan(mode,date,selected,fs,ss,errors,rank,sector_context(fs,u,date),stale,failed)
