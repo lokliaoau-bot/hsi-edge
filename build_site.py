@@ -23,7 +23,7 @@ from pathlib import Path
 import pandas as pd
 
 from edge.backtest import metrics, simulate
-from edge.calendar import half_days
+from edge.calendar import half_days, journal_window
 from edge.data import BASIS, ROOT
 from edge.research import CAVEATS, COSTS, pooled, verdict
 from edge import journal
@@ -201,7 +201,9 @@ def write_site(payload: dict) -> Path:
 
 def write_journal_input(payload: dict, path: Path = JOURNAL_INPUT) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(journal.make_input(payload), ensure_ascii=False, indent=1), encoding='utf-8')
+    inp = journal.make_input(payload)
+    inp.update(journal_window(inp['data_date']))
+    path.write_text(json.dumps(inp, ensure_ascii=False, indent=1), encoding='utf-8')
     return path
 
 
