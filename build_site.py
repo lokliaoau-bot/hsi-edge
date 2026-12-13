@@ -23,7 +23,7 @@ from pathlib import Path
 import pandas as pd
 
 from edge.backtest import metrics, simulate
-from edge.calendar import half_days
+from edge.calendar import half_days, journal_window, snapshot_window
 from edge.data import BASIS, ROOT
 from edge.research import CAVEATS, COSTS, pooled, verdict
 from edge import journal
@@ -152,7 +152,8 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                   basis=BASIS if mode == 'live' else 'synthetic', universe_asof='2026-12-07',
                   hkex_asof=str(names.as_of.iloc[0]), costs=COSTS,
                   strategy=dict(id=STRATEGY_ID, version=STRATEGY_VERSION, name_zh=STRATEGY_NAME_ZH),
-                  journal=journal.summary(JOURNAL_DIR) if mode == 'live' else None),
+                  journal=journal.summary(JOURNAL_DIR) if mode == 'live' else None,
+                  snapshot=snapshot_window(scan.date)),
         quality=dict(requested=len(scan.requested), covered=len(scan.features), errors=scan.errors,
                      stale=list(scan.stale), failed=list(scan.failed), upcoming_half_days=upcoming),
         rank=rows,
@@ -169,9 +170,10 @@ def release_problem(payload: dict) -> str | None:
     q = payload['quality']
     if not q['covered']:
         return '没有任何股票有可用行情'
-    bad = len(q.get('stale', [])) + len(q.get('failed', []))
-    if bad > MAX_STALE:
-        return (f"{bad} 只股票缺 {payload['meta']['data_date']} 的行情或下载失败（最多容许 {MAX_STALE} 只），"
+    if q.get('failed'):
+        return f"{len(q['failed'])} 只股票处理异常，本次不上线，保留上一版"
+    if len(q.get('stale', [])) > MAX_STALE:
+        return (f"{len(q['stale'])} 只股票无法确认 {payload['meta']['data_date']} 的最新行情（最多容许 {MAX_STALE} 只），"
                 '数据源可能还没更新完，本次不上线，保留上一版')
     return None
 
@@ -200,7 +202,9 @@ def write_site(payload: dict) -> Path:
 
 def write_journal_input(payload: dict, path: Path = JOURNAL_INPUT) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(journal.make_input(payload), ensure_ascii=False, indent=1), encoding='utf-8')
+    inp = journal.make_input(payload)
+    inp.update(journal_window(inp['data_date']))
+    path.write_text(json.dumps(inp, ensure_ascii=False, indent=1), encoding='utf-8')
     return path
 
 

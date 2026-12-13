@@ -7,6 +7,16 @@ from .calendar import sessions
 COLS=['signal_date','entry_date','exit_date','side','score','entry','stop','target','exit','reason','net_r','net_return','days']
 AUDIT=['signal_date','side','status','reason','entry_date']
 
+def _valid_bar(bar):
+    """Data-integrity check, not an advance prediction of intraday prices."""
+    try:
+        o,h,l,c,v = (float(bar[k]) for k in ('open','high','low','close','volume'))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+    return bool(np.isfinite([o,h,l,c,v]).all() and min(o,h,l,c)>0 and v>=0
+                and h>=max(o,l,c) and l<=min(o,h,c))
+
+
 EXIT_RULES=('fixed','ma10','ma20')
 
 def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., annual_carry=0.05, max_gap_pct=.03, start=None, session_index=None, exit_rule='fixed'):
@@ -41,7 +51,9 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
         entry_date=cal[j]
         if entry_date<=free_at: record('SKIPPED','OVERLAP',entry_date); continue
         if entry_date not in f.index: record('SKIPPED','MISSING_ENTRY_BAR',entry_date); continue
-        bar=f.loc[entry_date]; raw=float(bar.open); slip=slippage_bps/10000
+        bar=f.loc[entry_date]
+        if not _valid_bar(bar): record('SKIPPED','INVALID_ENTRY_BAR',entry_date); continue
+        raw=float(bar.open); slip=slippage_bps/10000
         if bar.volume<=0: record('SKIPPED','SUSPENDED_ENTRY',entry_date); continue
         # Repaired half-day placeholder: the real open is unknown, so no fill is assumed.
         if bool(bar.get('est_bar',False)): record('SKIPPED','ESTIMATED_ENTRY_BAR',entry_date); continue
@@ -49,13 +61,14 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
         if abs(raw/r.close-1)>max_gap_pct: record('SKIPPED','ENTRY_GAP',entry_date); continue
         entry=raw*(1+side*slip); stop=float(r.stop); risk=side*(entry-stop)
         if not cfg.min_stop_pct<=risk/entry<=cfg.max_stop_pct: record('SKIPPED','STOP_DISTANCE',entry_date); continue
-        target=entry+side*cfg.reward_r*risk if trail is None else np.nan
-        if target<=0: record('SKIPPED','INVALID_TARGET',entry_date); continue
+        target=entry+side*cfg.reward_r*risk if trail is None else np.nan   # trend exits have no target
+        if trail is None and (not np.isfinite(target) or target<=0): record('SKIPPED','INVALID_TARGET',entry_date); continue
         expiry=j+horizon-1; exit_raw=None; reason='END_OF_DATA'; trend_exit=False
         for k in range(j,len(cal)):
             day=cal[k]
             if day not in f.index: reason='MISSING_HELD_BAR'; break
             bar=f.loc[day]
+            if not _valid_bar(bar): reason='INVALID_HELD_BAR'; break
             if bar.volume<=0: continue
             # Unchanged half-day bar may be a suspension: assume no exit that day (as for volume 0).
             if bool(bar.get('est_uncertain',False)): continue
@@ -92,7 +105,28 @@ def metrics(trades):
     return result
 
 def size_position(equity,entry,stop,risk_fraction=.003,lot=1,max_notional_fraction=1.,fee_bps=0.,slippage_bps=0.):
+    """Illustrative cash-position sizing; entry/stop are quoted prices, not guaranteed fills.
+
+    Use the same adverse slippage and fee-on-fill convention as simulate(). Cap both
+    quoted and estimated filled entry notional. No leverage, financing or gap guarantee.
+    """
+    try:
+        equity,entry,stop,risk_fraction,lot,max_notional_fraction,fee_bps,slippage_bps = map(float, (equity,entry,stop,risk_fraction,lot,max_notional_fraction,fee_bps,slippage_bps))
+    except (TypeError, ValueError, OverflowError):
+        return 0
     vals=[equity,entry,stop,risk_fraction,lot,max_notional_fraction,fee_bps,slippage_bps]
-    if not np.isfinite(vals).all() or min(vals[:6])<=0 or entry==stop or risk_fraction>1 or int(lot)!=lot or min(fee_bps,slippage_bps)<0: return 0
-    per_unit=abs(entry-stop)+(entry+stop)*(fee_bps+slippage_bps)/10000
-    return int(min(equity*risk_fraction/per_unit,equity*max_notional_fraction/entry)//lot)*int(lot)
+    if not np.isfinite(vals).all() or min(vals[:6])<=0 or entry==stop or risk_fraction>1 or int(lot)!=lot or min(fee_bps,slippage_bps)<0 or slippage_bps>=10000: return 0
+    side=1 if stop<entry else -1
+    slip=slippage_bps/10000; fee=fee_bps/10000
+    entry_fill=entry*(1+side*slip); stop_fill=stop*(1-side*slip)
+    per_unit=side*(entry_fill-stop_fill)+(entry_fill+stop_fill)*fee
+    risk_budget=equity*risk_fraction; notional_budget=equity*max_notional_fraction
+    notional_per_unit=max(entry,entry_fill)
+    if not np.isfinite([per_unit,risk_budget,notional_budget,notional_per_unit]).all() or per_unit<=0: return 0
+    count=min(risk_budget/per_unit,notional_budget/notional_per_unit)
+    if not np.isfinite(count) or count>2**53-1: return 0  # safe integer parity with the mobile calculator
+    units=int(count//lot)*int(lot)
+    # Protect against floating-point rounding at a board-lot boundary.
+    if units*per_unit>risk_budget or units*notional_per_unit>notional_budget:
+        units-=int(lot)
+    return max(0,units)
