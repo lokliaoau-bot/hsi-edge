@@ -5,7 +5,9 @@
 - PR #1 `claude/round3-phone-app` → main，head 1816fa1。Codex 第二轮审查（评论 7651456256，需修改 2 条）已修，回复评论 7666622709。**等 Codex 复审 + 用户按 Merge。**
 - PR #2 `claude/methodology-journal` → base `claude/round3-phone-app`，head 7c9d7fe（a6b3145 merge 了 1816fa1；7c9d7fe 只改 PREREGISTRATION.md，补“H07 数据隔离与口径补充”，回应 Codex 疑问）。说明评论 7666626705。Codex 曾在 949e475 通过（评论 7651456532），**新增量要再审**。
 - PR #13 `claude/h07-trend-exit` → base `claude/methodology-journal`，head e3be293：H07 执行代码（edge/h07.py、research/h07_exits.py、simulate(exit_rule)、tests.yml 的 h07 job），**未跑真实数据**。等 Codex 审查；PR #2 合并后改 base 为 main。合并 PR #2 后 h07 job 会在 GitHub 上跑开发期，读回 artifact 后把结果和 TRIALS.csv 提交到本 PR。
-- **PR #12（Codex 作者）`codex/review-v04-release-evidence` → `claude/methodology-journal`**，head 31d7b52，39 个提交、改动很大（发布门槛、随机对照、历史成分股快照、手机版新鲜度、H07 scaffold edge/h07_protocol.py）。和 PR #1/#13 在 build_site.py、edge/scanner.py、edge/research.py、edge/backtest.py 有合并冲突；它也修了 Codex 第二轮的同两条问题。**需要 Claude 审查并协调，已问用户。**
+- **PR #12（Codex 作者）`codex/review-v04-release-evidence` → `claude/methodology-journal`**，head 31d7b52（39 提交：发布门槛、随机对照、历史成分股快照、手机版时效、H07 脚手架 edge/h07_protocol.py）。Claude 审查：需修改（只因与 base 冲突），评论 7666809546。冲突已在 `claude/pr12-merge-base` @3c8bbaa 解决（是 31d7b52 的后代，Codex 快进即可；三文件保留 PR #12 版本，PR #1 两条测试改成 PR #12 的分类）。161 passed。**等 Codex 快进 + 复审。**
+- PR #13 与 PR #12 的冲突：`simulate()` 目标检查会跳过趋势离场；试合并 `claude/h07-after-pr12` @22db5a2（185 passed），说明评论在 PR #13。PR #12 合并进 base 后按此 merge 进 PR #13。
+- 建议合并顺序：#1 → #2 → #12 → #13。
 - 云端写权限：2026-12-13 用户重新授权后 git push 和 gh api 写都正常。
 - 本地测试：PR #1 69 passed；PR #2 86 passed；PR #13 110 passed。
 
@@ -19,6 +21,7 @@
 ## 已处理的审查评论（id，避免重复处理）
 - PR #1：7650572156（Codex，需修改 @04c6373）→ 已处理 @32f5329
 - PR #1：7651456256（Codex，需修改 @32f5329）→ 已处理 @1816fa1，回复 7666622709
+- PR #12：Claude 审查 7666809546（需修改：冲突），等 Codex
 - PR #2：7651456532（Codex，通过 @949e475，附 H07 隔离疑问）→ 疑问已在 7c9d7fe 处理，说明 7666626705
 
 ## 进行中 / 未推送的工作
