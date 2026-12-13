@@ -66,10 +66,7 @@ def _ensure_schema(conn):
     if 'adj_close' not in cols: conn.execute('ALTER TABLE bars ADD COLUMN adj_close REAL')  # v0.2 caches are refetched (basis mismatch)
 
 
-def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None, require_latest=True):
-    """require_latest=False is for history research only (H07): a stock whose source lacks the latest
-    session still returns its validated history, so a missing 2026 bar cannot remove it from a 2020–2023
-    sample. That incomplete download is never written to the cache and never used by the scanner."""
+def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
     if mode=='demo': return demo(ticker)
     if mode!='live': raise ValueError('Unknown data mode')
     if ticker not in set(universe().ticker)|{BENCHMARK}: raise ValueError('Ticker outside universe')
@@ -98,12 +95,8 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None, re
         if len(raw) and raw.index[-1]>expected:
             raise ValueError(f'{ticker}：数据源返回晚于 {expected.date()} 的行情，拒绝混用不同时点快照')
         f=clean(adjust_dividends(raw))
-        if f.empty: raise StaleDataError(f'{ticker}：数据源没有可用行情')
+        if f.empty or f.index[-1]!=expected: raise StaleDataError(f'{ticker}：数据源还没有 {expected.date()} 的行情，不用旧数据代替（missing latest completed session）')
         if not f.index.isin(sessions(f.index[0],expected)).all(): raise ValueError('Unexpected non-session bar')
-        if f.index[-1]!=expected:
-            if require_latest: raise StaleDataError(f'{ticker}：数据源还没有 {expected.date()} 的行情，不用旧数据代替（missing latest completed session）')
-            f.attrs.update(fetched_at=pd.Timestamp.now(tz='UTC').isoformat(),source='yfinance',basis=BASIS,incomplete_latest=True)
-            return f   # history only: not cached, never presented as current data
         store=raw.loc[f.index]  # unadjusted values of exactly the validated rows
         fetched=pd.Timestamp.now(tz='UTC').isoformat()
         # Re-check under the write lock: another scan may have saved a newer session
@@ -117,3 +110,40 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None, re
                          [(ticker,d.date().isoformat(),float(r['open']),float(r['high']),float(r['low']),float(r['close']),float(r['volume']),float(r['adj close'])) for d,r in store.iterrows()])
         conn.execute('INSERT OR REPLACE INTO cache_metadata VALUES (?,?,?,?)',(ticker,fetched,'yfinance',BASIS))
         f.attrs.update(fetched_at=fetched,source='yfinance',basis=BASIS); return f
+
+
+def get_history(ticker, cutoff, mode='live', refresh=False, *, db_path=None):
+    """Price history for research (H07 and later pre-registered studies), cut at `cutoff` BEFORE
+    any adjustment, cleaning or validation.
+
+    The scanner path (get_prices) validates the whole history, so one bad row after the cutoff
+    (e.g. a 2026 adjustment factor outside 0-1, a non-session bar) would reject the whole stock and
+    change a 2020-2023 sample. Here the download asks Yahoo only for rows up to the cutoff, any row
+    after it is dropped anyway, and only then are dividends adjusted, rows cleaned and sessions
+    checked; errors can come only from pre-cutoff rows. Nothing is written to the cache. Known limit:
+    Yahoo computes Adj Close as of the request date, so pre-cutoff levels still carry later dividends.
+    """
+    cutoff=pd.Timestamp(cutoff).normalize()
+    if mode=='demo': return demo(ticker).loc[:cutoff]
+    if mode!='live': raise ValueError('Unknown data mode')
+    if ticker not in set(universe().ticker)|{BENCHMARK}: raise ValueError('Ticker outside universe')
+    raw=None
+    if not refresh:
+        db=DB if db_path is None else db_path
+        if Path(db).exists():
+            with sqlite3.connect(db,timeout=15) as conn:
+                _ensure_schema(conn)
+                meta=conn.execute('SELECT source,basis FROM cache_metadata WHERE ticker=?',(ticker,)).fetchone()
+                if meta==('yfinance',BASIS):
+                    raw=pd.read_sql_query('SELECT date,open,high,low,close,adj_close AS "adj close",volume FROM bars WHERE ticker=? AND date<=? ORDER BY date',
+                                          conn,params=(ticker,cutoff.date().isoformat()),parse_dates=['date']).set_index('date')
+    if raw is None or raw.empty:
+        import yfinance as yf
+        end=(cutoff+pd.Timedelta(days=1)).date().isoformat()
+        raw=yf.Ticker(ticker).history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15)
+    raw=_normalize(raw).loc[:cutoff]                  # cut first: later rows never reach any check
+    if raw.empty: raise StaleDataError(f'{ticker}：{cutoff.date()} 以前没有行情')
+    f=clean(adjust_dividends(raw))
+    if f.empty: raise StaleDataError(f'{ticker}：{cutoff.date()} 以前没有可用行情')
+    if not f.index.isin(sessions(f.index[0],cutoff)).all(): raise ValueError(f'{ticker}：{cutoff.date()} 以前有非交易日的 K 线')
+    f.attrs.update(source='yfinance',basis=BASIS,cutoff=str(cutoff.date())); return f

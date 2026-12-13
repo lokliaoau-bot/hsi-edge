@@ -112,26 +112,29 @@ def trusted_dev(ledger: Ledger, run_id: str, meta: dict) -> tuple[str, dict]:
     return selected, recomputed
 
 
-def load_prefix(mode: str, period: str, refresh: bool = False, loader=None, tickers=None, cfg=None):
+def load_prefix(mode: str, period: str, refresh: bool = False, loader=None, tickers=None, cfg=None, db_path=None):
     """Features and signals of every stock computed on prices cut at the period's last usable session.
 
-    The benchmark is loaded first; its last bar is the data date. Each stock's history (latest bar not
-    required, so a 2026 gap cannot drop a stock from a 2020–2023 sample) is cut at the period end before
-    features() sees it. Failures are recorded per stock; nothing is filtered by today's scan."""
-    from edge.data import BENCHMARK, get_prices, universe
+    The period end is fixed from the calendar first (development: the last session of 2023; test: the
+    latest completed session), and the default loader (`edge.data.get_history`) asks Yahoo only for
+    rows up to it and cuts before adjusting, cleaning or validating, so no later row can reject a
+    stock. The benchmark is cut the same way; the data date is its last bar. Rows are cut again here
+    before features() (defence in depth for custom loaders). Failures are recorded per stock; nothing
+    is filtered by today's scan."""
+    from edge.calendar import last_completed
+    from edge.data import BENCHMARK, get_history, universe
     from edge.strategy import Config, features, signals
     cfg = cfg or Config()
+    _, end = h07.period_bounds(period, last_completed(pd.Timestamp.now(tz='UTC')))
     if loader is None:
-        asof = pd.Timestamp.now(tz='UTC')
-
         def loader(t, m, r):
-            return get_prices(t, m, r, now=asof, require_latest=False)
-    bench_full = loader(BENCHMARK, mode, refresh)
-    if bench_full.empty:
+            return get_history(t, end, m, r, db_path=db_path)
+    bench = loader(BENCHMARK, mode, refresh).loc[:end]
+    if bench.empty:
         raise ValueError('恒指没有行情')
-    data_date = bench_full.index[-1]
-    start, end = h07.period_bounds(period, data_date)
-    bench = bench_full.loc[:end]
+    data_date = bench.index[-1]
+    _, end = h07.period_bounds(period, data_date)
+    bench = bench.loc[:end]
     feats, sigs, failures = {}, {}, {}
     for t in (tickers if tickers is not None else universe().ticker.tolist()):
         try:

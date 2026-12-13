@@ -305,7 +305,74 @@ def test_benchmark_is_cut_before_features():
             seen['bench_last'] = f.index[-1]
         return f
     feats, _, _, data_date = runner.load_prefix('live', 'dev', loader=load, tickers=['0700.HK'])
-    assert data_date == seen['bench_last'] and feats['0700.HK'].index[-1] == pd.Timestamp('2023-12-29')
+    assert seen['bench_last'] > pd.Timestamp('2024-01-01')          # the loader returned 2026 rows ...
+    assert data_date == pd.Timestamp('2023-12-29') == feats['0700.HK'].index[-1]   # ... none were used
+
+
+# ---------- the real Yahoo read path (only yfinance is faked) ----------
+
+class FakeYahoo:
+    """Stands in for the yfinance module. `ignore_end` returns rows after the requested end too."""
+    def __init__(self, anomaly=None, ignore_end=True):
+        self.anomaly, self.ignore_end, self.calls = anomaly, ignore_end, []
+
+    def Ticker(self, ticker):
+        fake = self
+
+        class T:
+            def history(self, start, end, **kw):
+                fake.calls.append((ticker, end))
+                f = synth(ticker)
+                out = pd.DataFrame({'Open': f.open.to_numpy(), 'High': f.high.to_numpy(), 'Low': f.low.to_numpy(),
+                                    'Close': f.close.to_numpy(), 'Adj Close': f.close.to_numpy(),
+                                    'Volume': f.volume.to_numpy()}, index=f.index.tz_localize('Asia/Hong_Kong'))
+                d = pd.Timestamp('2026-06-01', tz='Asia/Hong_Kong')
+                if fake.anomaly == 'bad_factor':
+                    out.loc[d, 'Adj Close'] = out.loc[d, 'Close'] * 2      # factor 2: adjust_dividends would refuse
+                elif fake.anomaly == 'non_session':
+                    out.loc[pd.Timestamp('2026-06-06', tz='Asia/Hong_Kong')] = out.loc[d]   # a Saturday bar
+                    out = out.sort_index()
+                elif fake.anomaly == 'nan_2026':
+                    out.loc[d, ['Open', 'Close', 'Adj Close']] = np.nan
+                if not fake.ignore_end:
+                    out = out.loc[:pd.Timestamp(end, tz='Asia/Hong_Kong') - pd.Timedelta(days=1)]
+                return out
+        return T()
+
+
+@pytest.mark.parametrize('anomaly', ['bad_factor', 'non_session', 'nan_2026'])
+def test_real_read_path_ignores_bad_2026_rows(monkeypatch, tmp_path, anomaly):
+    import sys
+    from edge.data import get_history
+    monkeypatch.setitem(sys.modules, 'yfinance', FakeYahoo())
+    clean_hist = get_history('9988.HK', '2023-12-29', refresh=True, db_path=tmp_path / 'p.sqlite')
+    monkeypatch.setitem(sys.modules, 'yfinance', FakeYahoo(anomaly))
+    bad_hist = get_history('9988.HK', '2023-12-29', refresh=True, db_path=tmp_path / 'p.sqlite')
+    pd.testing.assert_frame_equal(clean_hist, bad_hist)
+    assert bad_hist.index[-1] == pd.Timestamp('2023-12-29')
+    # the scanner path still refuses the same source: the protection is specific to research reads
+    from edge.data import get_prices
+    if anomaly == 'bad_factor':
+        with pytest.raises(ValueError):
+            get_prices('9988.HK', 'live', True, now=pd.Timestamp('2026-12-12', tz='UTC'), db_path=tmp_path / 'q.sqlite')
+
+
+def test_research_download_asks_only_up_to_the_cutoff_and_writes_no_cache(monkeypatch, tmp_path):
+    import sys
+    from edge.data import get_history
+    fake = FakeYahoo(ignore_end=False)
+    monkeypatch.setitem(sys.modules, 'yfinance', fake)
+    db = tmp_path / 'p.sqlite'
+    get_history('0700.HK', '2023-12-29', refresh=True, db_path=db)
+    assert fake.calls == [('0700.HK', '2023-12-30')] and not db.exists()
+
+
+def test_load_prefix_default_path_uses_research_reads(monkeypatch, tmp_path):
+    import sys
+    monkeypatch.setitem(sys.modules, 'yfinance', FakeYahoo('bad_factor'))
+    feats, sigs, failures, data_date = runner.load_prefix('live', 'dev', True, tickers=['0700.HK', '9988.HK'],
+                                                          db_path=tmp_path / 'p.sqlite')
+    assert failures == {} and sorted(feats) == ['0700.HK', '9988.HK'] and data_date == pd.Timestamp('2023-12-29')
 
 
 def test_code_hash_covers_costs_data_list_and_ledger():
