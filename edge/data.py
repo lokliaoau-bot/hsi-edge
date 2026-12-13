@@ -99,6 +99,12 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
         if not f.index.isin(sessions(f.index[0],expected)).all(): raise ValueError('Unexpected non-session bar')
         store=raw.loc[f.index]  # unadjusted values of exactly the validated rows
         fetched=pd.Timestamp.now(tz='UTC').isoformat()
+        # Re-check under the write lock: another scan may have saved a newer session
+        # while this request was downloading. Never overwrite it with an older snapshot.
+        conn.execute('BEGIN IMMEDIATE')
+        newest=conn.execute('SELECT MAX(date) FROM bars WHERE ticker=?',(ticker,)).fetchone()[0]
+        if newest is not None and pd.Timestamp(newest)>expected:
+            raise ValueError(f'{ticker}：下载期间已有更新快照，拒绝覆盖较新缓存')
         conn.execute('DELETE FROM bars WHERE ticker=?',(ticker,))
         conn.executemany('INSERT INTO bars (ticker,date,open,high,low,close,volume,adj_close) VALUES (?,?,?,?,?,?,?,?)',
                          [(ticker,d.date().isoformat(),float(r['open']),float(r['high']),float(r['low']),float(r['close']),float(r['volume']),float(r['adj close'])) for d,r in store.iterrows()])
