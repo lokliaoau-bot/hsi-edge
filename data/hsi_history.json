@@ -1,0 +1,693 @@
+{
+  "schema": 1,
+  "index": "HSI",
+  "snapshots": [
+    {
+      "effective_date": "2023-12-04",
+      "verified_through": "2023-12-04",
+      "published_date": "2023-11-17",
+      "source_url": "https://www.hsi.com.hk/static/uploads/contents/en/news/pressRelease/20231117T180000.pdf",
+      "source_pages": [
+        4
+      ],
+      "expected_count": 82,
+      "coverage_note": "Official Appendix 1 text extraction, 82 unique codes including 02015 and 02359; screenshot unavailable, visual independent verification pending. Effective date only. Original four HSI sub-index groups; not comparable to later seven-group classifications.",
+      "members": [
+        {
+          "code": "00005",
+          "sector": "金融"
+        },
+        {
+          "code": "01299",
+          "sector": "金融"
+        },
+        {
+          "code": "00939",
+          "sector": "金融"
+        },
+        {
+          "code": "00388",
+          "sector": "金融"
+        },
+        {
+          "code": "01398",
+          "sector": "金融"
+        },
+        {
+          "code": "02318",
+          "sector": "金融"
+        },
+        {
+          "code": "03988",
+          "sector": "金融"
+        },
+        {
+          "code": "03968",
+          "sector": "金融"
+        },
+        {
+          "code": "02628",
+          "sector": "金融"
+        },
+        {
+          "code": "02388",
+          "sector": "金融"
+        },
+        {
+          "code": "00011",
+          "sector": "金融"
+        },
+        {
+          "code": "00002",
+          "sector": "公用事业"
+        },
+        {
+          "code": "00003",
+          "sector": "公用事业"
+        },
+        {
+          "code": "00006",
+          "sector": "公用事业"
+        },
+        {
+          "code": "02688",
+          "sector": "公用事业"
+        },
+        {
+          "code": "00836",
+          "sector": "公用事业"
+        },
+        {
+          "code": "01038",
+          "sector": "公用事业"
+        },
+        {
+          "code": "00016",
+          "sector": "地产"
+        },
+        {
+          "code": "00823",
+          "sector": "地产"
+        },
+        {
+          "code": "01109",
+          "sector": "地产"
+        },
+        {
+          "code": "01113",
+          "sector": "地产"
+        },
+        {
+          "code": "00688",
+          "sector": "地产"
+        },
+        {
+          "code": "01997",
+          "sector": "地产"
+        },
+        {
+          "code": "00012",
+          "sector": "地产"
+        },
+        {
+          "code": "00960",
+          "sector": "地产"
+        },
+        {
+          "code": "00017",
+          "sector": "地产"
+        },
+        {
+          "code": "01209",
+          "sector": "地产"
+        },
+        {
+          "code": "00101",
+          "sector": "地产"
+        },
+        {
+          "code": "06098",
+          "sector": "地产"
+        },
+        {
+          "code": "00700",
+          "sector": "工商"
+        },
+        {
+          "code": "09988",
+          "sector": "工商"
+        },
+        {
+          "code": "03690",
+          "sector": "工商"
+        },
+        {
+          "code": "00941",
+          "sector": "工商"
+        },
+        {
+          "code": "01810",
+          "sector": "工商"
+        },
+        {
+          "code": "01211",
+          "sector": "工商"
+        },
+        {
+          "code": "02015",
+          "sector": "工商"
+        },
+        {
+          "code": "00883",
+          "sector": "工商"
+        },
+        {
+          "code": "02269",
+          "sector": "工商"
+        },
+        {
+          "code": "09618",
+          "sector": "工商"
+        },
+        {
+          "code": "00669",
+          "sector": "工商"
+        },
+        {
+          "code": "02020",
+          "sector": "工商"
+        },
+        {
+          "code": "09999",
+          "sector": "工商"
+        },
+        {
+          "code": "00857",
+          "sector": "工商"
+        },
+        {
+          "code": "00001",
+          "sector": "工商"
+        },
+        {
+          "code": "00386",
+          "sector": "工商"
+        },
+        {
+          "code": "00027",
+          "sector": "工商"
+        },
+        {
+          "code": "00981",
+          "sector": "工商"
+        },
+        {
+          "code": "09633",
+          "sector": "工商"
+        },
+        {
+          "code": "01088",
+          "sector": "工商"
+        },
+        {
+          "code": "02319",
+          "sector": "工商"
+        },
+        {
+          "code": "00992",
+          "sector": "工商"
+        },
+        {
+          "code": "09888",
+          "sector": "工商"
+        },
+        {
+          "code": "02313",
+          "sector": "工商"
+        },
+        {
+          "code": "00291",
+          "sector": "工商"
+        },
+        {
+          "code": "02899",
+          "sector": "工商"
+        },
+        {
+          "code": "01093",
+          "sector": "工商"
+        },
+        {
+          "code": "01928",
+          "sector": "工商"
+        },
+        {
+          "code": "02331",
+          "sector": "工商"
+        },
+        {
+          "code": "00175",
+          "sector": "工商"
+        },
+        {
+          "code": "00066",
+          "sector": "工商"
+        },
+        {
+          "code": "06690",
+          "sector": "工商"
+        },
+        {
+          "code": "02382",
+          "sector": "工商"
+        },
+        {
+          "code": "00267",
+          "sector": "工商"
+        },
+        {
+          "code": "06618",
+          "sector": "工商"
+        },
+        {
+          "code": "01177",
+          "sector": "工商"
+        },
+        {
+          "code": "00288",
+          "sector": "工商"
+        },
+        {
+          "code": "09961",
+          "sector": "工商"
+        },
+        {
+          "code": "02359",
+          "sector": "工商"
+        },
+        {
+          "code": "01876",
+          "sector": "工商"
+        },
+        {
+          "code": "00762",
+          "sector": "工商"
+        },
+        {
+          "code": "06862",
+          "sector": "工商"
+        },
+        {
+          "code": "00241",
+          "sector": "工商"
+        },
+        {
+          "code": "01099",
+          "sector": "工商"
+        },
+        {
+          "code": "00968",
+          "sector": "工商"
+        },
+        {
+          "code": "01929",
+          "sector": "工商"
+        },
+        {
+          "code": "01378",
+          "sector": "工商"
+        },
+        {
+          "code": "00322",
+          "sector": "工商"
+        },
+        {
+          "code": "00868",
+          "sector": "工商"
+        },
+        {
+          "code": "01044",
+          "sector": "工商"
+        },
+        {
+          "code": "00881",
+          "sector": "工商"
+        },
+        {
+          "code": "03692",
+          "sector": "工商"
+        },
+        {
+          "code": "00316",
+          "sector": "工商"
+        }
+      ]
+    },
+    {
+      "effective_date": "2024-12-09",
+      "verified_through": "2024-12-09",
+      "published_date": "2024-11-22",
+      "source_url": "https://www.hsi.com.hk/static/uploads/contents/en/news/pressRelease/20241122T174500.pdf",
+      "source_pages": [
+        4,
+        5
+      ],
+      "expected_count": 83,
+      "coverage_note": "Official Appendix 1, post-review membership only; exclude code 00017 (after weight absent). Effective date only; intervening and later ad-hoc changes not yet audited. Sector groups transcribed from Appendix 1, not current classifications.",
+      "members": [
+        {
+          "code": "00005",
+          "sector": "金融"
+        },
+        {
+          "code": "00939",
+          "sector": "金融"
+        },
+        {
+          "code": "01299",
+          "sector": "金融"
+        },
+        {
+          "code": "01398",
+          "sector": "金融"
+        },
+        {
+          "code": "00388",
+          "sector": "金融"
+        },
+        {
+          "code": "02318",
+          "sector": "金融"
+        },
+        {
+          "code": "03988",
+          "sector": "金融"
+        },
+        {
+          "code": "03968",
+          "sector": "金融"
+        },
+        {
+          "code": "02628",
+          "sector": "金融"
+        },
+        {
+          "code": "02388",
+          "sector": "金融"
+        },
+        {
+          "code": "00011",
+          "sector": "金融"
+        },
+        {
+          "code": "09988",
+          "sector": "消费"
+        },
+        {
+          "code": "03690",
+          "sector": "消费"
+        },
+        {
+          "code": "01211",
+          "sector": "消费"
+        },
+        {
+          "code": "09618",
+          "sector": "消费"
+        },
+        {
+          "code": "00669",
+          "sector": "消费"
+        },
+        {
+          "code": "01024",
+          "sector": "消费"
+        },
+        {
+          "code": "02015",
+          "sector": "消费"
+        },
+        {
+          "code": "02020",
+          "sector": "消费"
+        },
+        {
+          "code": "09961",
+          "sector": "消费"
+        },
+        {
+          "code": "00175",
+          "sector": "消费"
+        },
+        {
+          "code": "00027",
+          "sector": "消费"
+        },
+        {
+          "code": "06690",
+          "sector": "消费"
+        },
+        {
+          "code": "09633",
+          "sector": "消费"
+        },
+        {
+          "code": "09888",
+          "sector": "消费"
+        },
+        {
+          "code": "02319",
+          "sector": "消费"
+        },
+        {
+          "code": "00288",
+          "sector": "消费"
+        },
+        {
+          "code": "00066",
+          "sector": "消费"
+        },
+        {
+          "code": "02313",
+          "sector": "消费"
+        },
+        {
+          "code": "01928",
+          "sector": "消费"
+        },
+        {
+          "code": "00291",
+          "sector": "消费"
+        },
+        {
+          "code": "02331",
+          "sector": "消费"
+        },
+        {
+          "code": "06862",
+          "sector": "消费"
+        },
+        {
+          "code": "09901",
+          "sector": "消费"
+        },
+        {
+          "code": "00322",
+          "sector": "消费"
+        },
+        {
+          "code": "01044",
+          "sector": "消费"
+        },
+        {
+          "code": "01876",
+          "sector": "消费"
+        },
+        {
+          "code": "01929",
+          "sector": "消费"
+        },
+        {
+          "code": "00881",
+          "sector": "消费"
+        },
+        {
+          "code": "00700",
+          "sector": "资讯科技"
+        },
+        {
+          "code": "01810",
+          "sector": "资讯科技"
+        },
+        {
+          "code": "00981",
+          "sector": "资讯科技"
+        },
+        {
+          "code": "09999",
+          "sector": "资讯科技"
+        },
+        {
+          "code": "00992",
+          "sector": "资讯科技"
+        },
+        {
+          "code": "00285",
+          "sector": "资讯科技"
+        },
+        {
+          "code": "00883",
+          "sector": "能源原材料工业等"
+        },
+        {
+          "code": "00857",
+          "sector": "能源原材料工业等"
+        },
+        {
+          "code": "01088",
+          "sector": "能源原材料工业等"
+        },
+        {
+          "code": "00001",
+          "sector": "能源原材料工业等"
+        },
+        {
+          "code": "00386",
+          "sector": "能源原材料工业等"
+        },
+        {
+          "code": "02899",
+          "sector": "能源原材料工业等"
+        },
+        {
+          "code": "00267",
+          "sector": "能源原材料工业等"
+        },
+        {
+          "code": "02382",
+          "sector": "能源原材料工业等"
+        },
+        {
+          "code": "01378",
+          "sector": "能源原材料工业等"
+        },
+        {
+          "code": "00868",
+          "sector": "能源原材料工业等"
+        },
+        {
+          "code": "00968",
+          "sector": "能源原材料工业等"
+        },
+        {
+          "code": "00316",
+          "sector": "能源原材料工业等"
+        },
+        {
+          "code": "00941",
+          "sector": "电讯公用事业"
+        },
+        {
+          "code": "00002",
+          "sector": "电讯公用事业"
+        },
+        {
+          "code": "00006",
+          "sector": "电讯公用事业"
+        },
+        {
+          "code": "00003",
+          "sector": "电讯公用事业"
+        },
+        {
+          "code": "02688",
+          "sector": "电讯公用事业"
+        },
+        {
+          "code": "00762",
+          "sector": "电讯公用事业"
+        },
+        {
+          "code": "00836",
+          "sector": "电讯公用事业"
+        },
+        {
+          "code": "01038",
+          "sector": "电讯公用事业"
+        },
+        {
+          "code": "00016",
+          "sector": "地产建筑"
+        },
+        {
+          "code": "00823",
+          "sector": "地产建筑"
+        },
+        {
+          "code": "01109",
+          "sector": "地产建筑"
+        },
+        {
+          "code": "01113",
+          "sector": "地产建筑"
+        },
+        {
+          "code": "00688",
+          "sector": "地产建筑"
+        },
+        {
+          "code": "00012",
+          "sector": "地产建筑"
+        },
+        {
+          "code": "01997",
+          "sector": "地产建筑"
+        },
+        {
+          "code": "00960",
+          "sector": "地产建筑"
+        },
+        {
+          "code": "01209",
+          "sector": "地产建筑"
+        },
+        {
+          "code": "00101",
+          "sector": "地产建筑"
+        },
+        {
+          "code": "02269",
+          "sector": "医疗保健"
+        },
+        {
+          "code": "01093",
+          "sector": "医疗保健"
+        },
+        {
+          "code": "01177",
+          "sector": "医疗保健"
+        },
+        {
+          "code": "06618",
+          "sector": "医疗保健"
+        },
+        {
+          "code": "01099",
+          "sector": "医疗保健"
+        },
+        {
+          "code": "00241",
+          "sector": "医疗保健"
+        },
+        {
+          "code": "03692",
+          "sector": "医疗保健"
+        },
+        {
+          "code": "02359",
+          "sector": "医疗保健"
+        }
+      ]
+    }
+  ]
+}
