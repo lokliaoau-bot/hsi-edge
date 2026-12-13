@@ -234,15 +234,29 @@ function stock(){const t=S.ticker||(D.rank.find(r=>r.state==='READY')||D.rank.fi
  const sig=[...st.signals].reverse();
  put($('sigTable'),sig.length?h('table',{},h('thead',{},h('tr',{},['日期','方向','状态','分数','止损','目标','还差'].map(c=>h('th',{},c)))),h('tbody',{},sig.map(s=>h('tr',{},h('td',{},s.date),h('td',{class:s.side==='LONG'?'up':'down'},SIDE[s.side]),h('td',{},STATE[s.state]),h('td',{},s.score),h('td',{},fmt(s.stop)),h('td',{},fmt(s.target)),h('td',{class:'muted'},s.gates.split(';').map(g=>g.trim()).filter(Boolean).length+' 项'))))):h('p',{class:'muted'},'近期没有信号。'))}
 
-function sizer(r,st){const box=$('sizer');const entry0=r.state==='READY'?r.close:st.bars.raw[st.bars.raw.length-1];const stop0=r.state==='READY'&&r.stop?r.stop:null;
- const eq=h('input',{type:'number',inputmode:'decimal',value:S.equity||100000,min:1}),rk=h('input',{type:'number',inputmode:'decimal',value:S.risk||0.3,step:0.05,min:0.01,max:5}),en=h('input',{type:'number',inputmode:'decimal',value:entry0??'',step:'any'}),sp=h('input',{type:'number',inputmode:'decimal',value:stop0??'',step:'any',placeholder:'止损价'}),lot=h('input',{type:'number',inputmode:'numeric',value:r.board_lot||1,min:1}),out=h('div',{class:'plain',style:'margin-top:8px'});
- const calc=()=>{const E=+eq.value,R=+rk.value/100,P=+en.value,X=+sp.value,L=Math.max(1,Math.round(+lot.value)),fee=(D.meta.costs.fee_bps+D.meta.costs.slippage_bps)/1e4;S.equity=E;S.risk=+rk.value;save();
-  if(!(E>0&&R>0&&P>0&&X>0)||P===X){put(out,h('span',{class:'muted'},'填入账户净值、风险比例、进场价和止损价。'));return}
-  const per=Math.abs(P-X)+(P+X)*fee,units=Math.floor(Math.min(E*R/per,E/P)/L)*L;  // same formula as edge/backtest.size_position
-  put(out,units>0?h('span',{},`最多买/卖 `,h('b',{},`${units.toLocaleString()} 股（${units/L} 手）`),`，约 ${Math.round(units*P).toLocaleString()} 港元；打到止损约亏 ${Math.round(units*per).toLocaleString()} 港元（含手续费和滑点估计，不含跳空）。`):h('span',{class:'warn'},'按这个风险比例连 1 手都不够，说明这只股票对你的账户来说止损太宽或每手太贵。'))};
+function positionEstimate(E,R,P,X,L,feeBps,slipBps){
+ if(![E,R,P,X,L,feeBps,slipBps].every(Number.isFinite)||E<=0||R<=0||R>1||P<=0||X<=0||P===X||!Number.isSafeInteger(L)||L<1||feeBps<0||slipBps<0||slipBps>=10000)return null;
+ const side=X<P?1:-1,fee=feeBps/1e4,slip=slipBps/1e4;
+ const entryFill=P*(1+side*slip),stopFill=X*(1-side*slip);
+ const per=side*(entryFill-stopFill)+(entryFill+stopFill)*fee, riskBudget=E*R,notionalPer=Math.max(P,entryFill);
+ if(![per,riskBudget,notionalPer].every(Number.isFinite)||per<=0)return null;
+ const count=Math.min(riskBudget/per,E/notionalPer);
+ if(!Number.isFinite(count)||count>Number.MAX_SAFE_INTEGER)return null;
+ let units=Math.floor(count/L)*L;
+ if(units*per>riskBudget||units*notionalPer>E)units-=L;
+ return {units:Math.max(0,units),per,entryFill,side};
+}
+function sizer(r,st){const box=$('sizer');const entry0=st.bars.raw[st.bars.raw.length-1];const stop0=r.state==='READY'&&r.stop&&r.close&&entry0>0? r.stop*entry0/r.close:null;
+ const eq=h('input',{type:'number',inputmode:'decimal',value:S.equity||100000,min:1}),rk=h('input',{type:'number',inputmode:'decimal',value:S.risk||0.3,step:0.05,min:0.01,max:5}),en=h('input',{type:'number',inputmode:'decimal',value:entry0??'',step:'any'}),sp=h('input',{type:'number',inputmode:'decimal',value:stop0??'',step:'any',placeholder:'止损价'}),lot=h('input',{type:'number',inputmode:'numeric',value:r.board_lot??'',min:1,step:1}),out=h('div',{class:'plain',style:'margin-top:8px'});
+ const calc=()=>{const E=+eq.value,R=+rk.value/100,P=+en.value,X=+sp.value,L=+lot.value;
+  const z=R>=.0001&&R<=.05?positionEstimate(E,R,P,X,L,D.meta.costs.fee_bps,D.meta.costs.slippage_bps):null;
+  if(!z){put(out,h('span',{class:'warn'},'请填写有效的正数价格和账户净值、0.01–5% 风险比例，以及已核实的整数每手股数；进场价不能等于止损价。'));return}
+  S.equity=E;S.risk=+rk.value;save();
+  const {units,per,entryFill,side}=z;
+  put(out,units>0?h('span',{},'按'+(side===1?'做多':'做空')+'估算：',h('b',{},units.toLocaleString()+' 股（'+units/L+' 手）'),'；预计进场名义金额 '+Math.round(units*entryFill).toLocaleString()+' 港元；按模型止损约亏 '+Math.round(units*per).toLocaleString()+' 港元。'):h('span',{class:'warn'},'在当前风险和名义金额预算内不足一手。'))};
  [eq,rk,en,sp,lot].forEach(i=>i.addEventListener('input',calc));
- put(box,h('h2',{},'仓位计算器'),h('p',{class:'small muted'},'按“每笔最多亏账户的百分之几”反推能买多少股。只做计算，不会下单。'),
-  h('div',{class:'plan'},h('label',{},h('span',{},'账户净值（港元）'),eq),h('label',{},h('span',{},'每笔风险 %'),rk),h('label',{},h('span',{},'进场价'),en),h('label',{},h('span',{},'止损价'),sp),h('label',{},h('span',{},'每手股数'),lot)),out);calc()}
+ put(box,h('h2',{},'仓位计算器'),h('p',{class:'small muted'},'现金名义金额不超过净值。按输入止损位置推断多空；手续费和不利滑点按模拟成交价估算，不含融资、借券、汇兑及跳空损失。不是保证亏损上限，不会下单。'),
+  h('div',{class:'plan'},h('label',{},h('span',{},'账户净值（港元）'),eq),h('label',{},h('span',{},'每笔风险 %'),rk),h('label',{},h('span',{},'进场价'),en),h('label',{},h('span',{},'止损价'),sp),h('label',{},h('span',{},'每手股数（核实）'),lot)),out);calc()}
 
 function statLine(s){if(!s||!s.n)return h('span',{class:'muted'},'没有交易');return h('span',{},`${s.n} 笔 · 平均 `,h('b',{class:s.mean>0?'up':'down'},sgn(s.mean)+'R'),` · 胜率 ${pct(s.win_rate,0)} · `,term('t',TIP.t),` ${fmt(s.t,1)}`)}
 function pooledView(){const res=research(),v=res.verdict||{level:'none',text:'暂无'},a=res.all||{},rc=res.random_control,gap=res.signal_minus_random;
