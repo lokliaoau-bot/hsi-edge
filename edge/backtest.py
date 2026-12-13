@@ -91,7 +91,28 @@ def metrics(trades):
     return result
 
 def size_position(equity,entry,stop,risk_fraction=.003,lot=1,max_notional_fraction=1.,fee_bps=0.,slippage_bps=0.):
+    """Illustrative cash-position sizing; entry/stop are quoted prices, not guaranteed fills.
+
+    Use the same adverse slippage and fee-on-fill convention as simulate(). Cap both
+    quoted and estimated filled entry notional. No leverage, financing or gap guarantee.
+    """
+    try:
+        equity,entry,stop,risk_fraction,lot,max_notional_fraction,fee_bps,slippage_bps = map(float, (equity,entry,stop,risk_fraction,lot,max_notional_fraction,fee_bps,slippage_bps))
+    except (TypeError, ValueError, OverflowError):
+        return 0
     vals=[equity,entry,stop,risk_fraction,lot,max_notional_fraction,fee_bps,slippage_bps]
-    if not np.isfinite(vals).all() or min(vals[:6])<=0 or entry==stop or risk_fraction>1 or int(lot)!=lot or min(fee_bps,slippage_bps)<0: return 0
-    per_unit=abs(entry-stop)+(entry+stop)*(fee_bps+slippage_bps)/10000
-    return int(min(equity*risk_fraction/per_unit,equity*max_notional_fraction/entry)//lot)*int(lot)
+    if not np.isfinite(vals).all() or min(vals[:6])<=0 or entry==stop or risk_fraction>1 or int(lot)!=lot or min(fee_bps,slippage_bps)<0 or slippage_bps>=10000: return 0
+    side=1 if stop<entry else -1
+    slip=slippage_bps/10000; fee=fee_bps/10000
+    entry_fill=entry*(1+side*slip); stop_fill=stop*(1-side*slip)
+    per_unit=side*(entry_fill-stop_fill)+(entry_fill+stop_fill)*fee
+    risk_budget=equity*risk_fraction; notional_budget=equity*max_notional_fraction
+    notional_per_unit=max(entry,entry_fill)
+    if not np.isfinite([per_unit,risk_budget,notional_budget,notional_per_unit]).all() or per_unit<=0: return 0
+    count=min(risk_budget/per_unit,notional_budget/notional_per_unit)
+    if not np.isfinite(count) or count>2**53-1: return 0  # safe integer parity with the mobile calculator
+    units=int(count//lot)*int(lot)
+    # Protect against floating-point rounding at a board-lot boundary.
+    if units*per_unit>risk_budget or units*notional_per_unit>notional_budget:
+        units-=int(lot)
+    return max(0,units)
