@@ -234,3 +234,33 @@ def test_verdict_does_not_call_one_month_a_clear_loss():
     tr = pd.DataFrame({'net_r': [-.1, -.2] * 15, 'entry_date': pd.Timestamp('2026-12-01'), 'reason': 'STOP'})
     v = verdict({'all': summarize(tr)})
     assert v['level'] == 'none' and '独立的月份太少' in v['text']
+
+
+# ---------- round 3 review: download failures and thin random controls ----------
+
+def test_download_failures_count_against_release_gate():
+    """Codex round 2 P0-1. After PR #12: a loader exception (timeout, rate limit) means the latest bar
+    cannot be confirmed, so it is filed as stale and counts toward MAX_STALE; unexpected processing
+    errors go to `failed`, and any of those blocks the release."""
+    def load(t, *a):
+        if t in ('^HSI', '0700.HK'):
+            return synthetic(t, end='2026-12-11')
+        raise TimeoutError('yahoo timeout')
+    tickers = ['0700.HK', '9988.HK', '1088.HK', '0005.HK', '0388.HK']
+    r = scan_market(tickers=tickers, loader=load)
+    assert sorted(r.stale) == sorted(tickers[1:]) and r.failed == []
+    q = {'covered': 1, 'requested': 95, 'stale': [f'S{i}' for i in range(94)], 'failed': [], 'errors': {}}
+    pl = {'meta': {'mode': 'live', 'data_date': '2026-12-11'}, 'quality': q}
+    assert build_site.release_problem(pl) is not None
+    pl['quality'] = dict(q, covered=93, stale=['A', 'B'])
+    assert build_site.release_problem(pl) is None
+    pl['quality'] = dict(q, covered=94, stale=[], failed=['A'])
+    assert build_site.release_problem(pl) is not None
+
+
+def test_verdict_needs_enough_matched_random_controls():
+    from edge.research import verdict
+    res = dict(all=dict(n=30, mean=0.5, t=5.0, clusters=2),
+               signal_minus_random=dict(n=2, mean=0.2, t=4.0), random_control_missing=28)
+    v = verdict(res)
+    assert v['level'] != 'good' and '配对样本太少' in v['text'] and '2/30' in v['text']
