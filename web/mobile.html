@@ -265,7 +265,7 @@ function positionEstimate(E,R,P,X,L,feeBps,slipBps){
  if(units*per>riskBudget||units*notionalPer>E)units-=L;
  return {units:Math.max(0,units),per,entryFill,side};
 }
-function sizer(r,st){const box=$('sizer');const entry0=st.bars.raw[st.bars.raw.length-1];const stop0=planIsDated()&&r.state==='READY'&&r.stop&&r.close&&entry0>0? r.stop*entry0/r.close:null;
+function sizer(r,st){const box=$('sizer');const entry0=planIsDated()?st.bars.raw[st.bars.raw.length-1]:null;const stop0=planIsDated()&&r.state==='READY'&&r.stop&&r.close&&entry0>0? r.stop*entry0/r.close:null;
  const eq=h('input',{type:'number',inputmode:'decimal',value:S.equity||100000,min:1}),rk=h('input',{type:'number',inputmode:'decimal',value:S.risk||0.3,step:0.05,min:0.01,max:5}),en=h('input',{type:'number',inputmode:'decimal',value:entry0??'',step:'any'}),sp=h('input',{type:'number',inputmode:'decimal',value:stop0??'',step:'any',placeholder:'止损价'}),lot=h('input',{type:'number',inputmode:'numeric',value:r.board_lot??'',min:1,step:1}),out=h('div',{class:'plain',style:'margin-top:8px'});
  const calc=()=>{const E=+eq.value,R=+rk.value/100,P=+en.value,X=+sp.value,L=+lot.value;
   const z=R>=.0001&&R<=.05?positionEstimate(E,R,P,X,L,D.meta.costs.fee_bps,D.meta.costs.slippage_bps):null;
@@ -329,7 +329,7 @@ function about(){const m=D.meta;
 
 function route(){const hs=location.hash.slice(1)||'radar';let [v,arg]=hs.startsWith('stock-')?['stock',hs.slice(6)+'.HK']:hs.split('/');  // #stock-0700 (old #stock/0700.HK still works)
  if(!['radar','sector','stock','research','about'].includes(v))v='radar';
- if(v==='stock'&&arg)S.ticker=decodeURIComponent(arg);
+ if(v==='stock'&&arg){try{S.ticker=decodeURIComponent(arg)}catch(e){S.ticker=null}}
  document.querySelectorAll('section.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v));document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));
  if(v==='stock')stock();if(v==='research'){pooledView();stockBtView()}scrollTo(0,0)}
 
