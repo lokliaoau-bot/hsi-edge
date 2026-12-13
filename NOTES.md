@@ -3,8 +3,8 @@
 ## 当前状态（2026-12-13 晚，交互会话写入）
 - PR #1 `claude/round3-phone-app` → main，head 1816fa1：**Codex 已通过**（审查 6319197168）。等用户 Merge。
 - PR #2 `claude/methodology-journal` → `claude/round3-phone-app`，head b7c3f97：Codex 审查 6319199769（需修改，3 条 P1）已全部写进预注册，回复 7670503565，已请求 @codex review。
-- PR #13 `claude/h07-trend-exit` → `claude/methodology-journal`，head fe066aa，218 passed：Codex 审查 6319201902（4 P0 + 3 P1）已全部修复（数据读入即截断、远端 main 核对、research-ledger 原子预约、可信开发期结果、两期两级门槛、压力组校验、非法均线），回复 7670509316 + 补充 7670585310，已请求复审。真实数据只能在 main 上手动运行 `research.yml`。
-- PR #15 `claude/prereg-s01` → `claude/methodology-journal`，head 99814bd：Codex 审查 6319205837（2 P0 + 9 P1 + P2）已全部写进 S01 预注册，回复 7670565026，已请求复审。只改文档。
+- PR #13 `claude/h07-trend-exit` → `claude/methodology-journal`，head 19bedcb，223 passed（另修 Codex 机器人对 84683b6 的 2 条 P0：真实读取先截断再校验 `edge/data.get_history`；代码哈希覆盖范围；线程已回复并解决，评论 7670653056 再请复审）。此前：Codex 审查 6319201902（4 P0 + 3 P1）已全部修复（数据读入即截断、远端 main 核对、research-ledger 原子预约、可信开发期结果、两期两级门槛、压力组校验、非法均线），回复 7670509316 + 补充 7670585310，已请求复审。真实数据只能在 main 上手动运行 `research.yml`。
+- PR #15 `claude/prereg-s01` → `claude/methodology-journal`，head 99814bd：**Codex 机器人复审 99814bd：没有发现重大问题**（评论 7670581597）。此前：Codex 审查 6319205837（2 P0 + 9 P1 + P2）已全部写进 S01 预注册，回复 7670565026，已请求复审。只改文档。
 - PR #14（Codex）已关闭；H07 只以 #13 为准。S01：#15 合并后由 Codex 从 main 开 codex/ 分支实现，Claude 审查。
 - 合并顺序：#1 → #2 → #13 → #15。真实 H07 开发期：#1、#2、#13 都合并到 main 后，在 Actions 手动运行“研究实验（真实行情）”（period=dev）。
 - 研究记录分支 `research-ledger` 会在第一次真实运行时自动创建，只追加；任何 AI 不得改写/删除。
