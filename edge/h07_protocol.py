@@ -50,13 +50,16 @@ def paired_report(control, variant, *, start, end, exit_cutoff):
     The caller must separately report entered-but-unresolved and skipped trades.
     The result is only completed-pair evidence, never a full portfolio P&L.
     """
-    start,end,cutoff=map(pd.Timestamp,(start,end,exit_cutoff))
-    if not start<=end<=cutoff:
-        raise ValueError('invalid research window')
+    # The nominal period may end on a weekend after its last market close.
+    start,end,cutoff=_window(start,end,exit_cutoff)
     c,v=map(_validate,(control,variant))
     for t in (c,v):
         if not t.signal_date.between(start,end).all() or not t.exit_date.le(cutoff).all():
             raise ValueError('trade crosses the specified research boundary')
+        candidate=pd.DataFrame({'date':t.signal_date,'state':'READY'})
+        eligible,_=purge_candidates(candidate,start=start,end=end,exit_cutoff=cutoff)
+        if len(eligible)!=len(t):
+            raise ValueError('trade crosses the registered 60-session candidate boundary')
     p=c.merge(v,on=KEY,how='inner',suffixes=('_control','_variant'),validate='one_to_one')
     if len(p) and (not p.entry_date_control.eq(p.entry_date_variant).all() or
                     not np.allclose(p.entry_control,p.entry_variant,rtol=1e-12,atol=1e-12) or
