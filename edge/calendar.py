@@ -22,3 +22,18 @@ def last_completed(now=None):
     cal=calendar(); candidate=cal.date_to_session(day,direction='previous')
     if now < cal.session_close(candidate): candidate=cal.previous_session(candidate)
     return candidate
+
+
+def journal_window(day):
+    """UTC close and conservative forward-record cutoff for a scheduled session.
+
+    Reserve 30 minutes before the next session open (no opening-auction hindsight).
+    This is a journal-integrity rule, not a change to the B3 execution model.
+    """
+    cal=calendar()
+    d=pd.Timestamp(day).normalize()
+    if not cal.is_session(d):
+        raise ValueError('Journal date is not a scheduled trading session')
+    nxt=cal.next_session(d)
+    return dict(session_close_utc=cal.session_close(d).isoformat(),
+                cutoff_utc=(cal.session_open(nxt)-pd.Timedelta(minutes=30)).isoformat())
