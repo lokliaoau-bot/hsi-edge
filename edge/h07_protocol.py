@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from .research import cluster_stats
+from .calendar import sessions
 
 VARIANTS = ('E02a', 'E02b', 'E02c')
 TIE_ORDER = ('E02c', 'E02b', 'E02a')
@@ -97,3 +98,77 @@ def select_variant(development):
         if development_pass(normal,stressed):
             passed.append(variant)
     return max(passed,key=lambda k:development[k][0]['t']) if passed else None
+
+
+# H07 data isolation supplement, registered 2026-12-13. Shared 60-session
+# candidate horizon is deliberately identical for E01 and all three variants.
+# No data fetching, strategy parameter search, or real experiment entry point.
+H07_MAX_SESSIONS = 60
+
+
+def _session_date(value):
+    d = pd.Timestamp(value)
+    if pd.isna(d) or d.tzinfo is not None or d != d.normalize():
+        raise ValueError('expected a timezone-naive session date')
+    return d
+
+
+def _window(start, end, exit_cutoff):
+    start, end, cutoff = map(_session_date, (start, end, exit_cutoff))
+    if not start <= end or cutoff < start:
+        raise ValueError('invalid H07 date window')
+    return start, end, cutoff
+
+
+def truncate_price_input(frame, *, exit_cutoff):
+    """Return an independent prefix before computing indicators or simulating.
+
+    This isolates in-memory rows only; a future data loader must also enforce
+    the acquisition boundary and provenance. Truncation cannot undo historical
+    provider revisions or future corporate-action adjustments.
+    """
+    cutoff = _session_date(exit_cutoff)
+    idx = frame.index
+    if (not isinstance(idx, pd.DatetimeIndex) or idx.tz is not None or
+            idx.hasnans or not idx.is_unique or not idx.is_monotonic_increasing or
+            not idx.equals(idx.normalize())):
+        raise ValueError('invalid price index')
+    return frame.loc[idx <= cutoff].copy(deep=True)
+
+
+def purge_candidates(signals, *, start, end, exit_cutoff):
+    """Keep READY signals with all 60 scheduled holding sessions before cutoff.
+
+    The first holding day is the next scheduled session after the signal.
+    Eligibility never depends on prices, early exits or observed stock bars.
+    Return a candidate frame and one audit row per input signal.
+    """
+    start, end, cutoff = _window(start, end, exit_cutoff)
+    if not {'date', 'state'} <= set(signals.columns):
+        raise ValueError('missing signal fields')
+    dates = [_session_date(v) for v in signals.date]
+    cal = sessions(start, cutoff)
+    positions = {d: i for i, d in enumerate(cal)}
+    keep, audit = [], []
+    for i, (d, state) in enumerate(zip(dates, signals.state)):
+        entry, last = pd.NaT, pd.NaT
+        if state != 'READY':
+            reason = 'NOT_READY'
+        elif d < start or d > end:
+            reason = 'OUTSIDE_SIGNAL_PERIOD'
+        elif d not in positions:
+            reason = 'WINDOW_NOT_FULL' if d > cutoff else 'INVALID_SESSION'
+        else:
+            p = positions[d]
+            if p + 1 < len(cal):
+                entry = cal[p + 1]
+            if p + H07_MAX_SESSIONS < len(cal):
+                last = cal[p + H07_MAX_SESSIONS]
+                reason = 'ELIGIBLE'
+                keep.append(i)
+            else:
+                reason = 'WINDOW_NOT_FULL'
+        audit.append(dict(row=i, date=d, reason=reason, entry_session=entry,
+                          horizon_end=last))
+    return signals.iloc[keep].copy(), pd.DataFrame(
+        audit, columns=['row','date','reason','entry_session','horizon_end'])
