@@ -7,6 +7,7 @@ All numeric choices must be explicit, and only synthetic tests are authorized.
 from dataclasses import dataclass, replace
 import hashlib
 import math
+import numpy as np
 import pandas as pd
 from .calendar import sessions
 from .meta_zone import Zone, day
@@ -68,7 +69,8 @@ def advance(s, *, date, bar, trigger=False):
     if len(cal)!=2:
         return replace(s,state='DATA_UNKNOWN',last_session=d,reason='missing_session')
     if (bar is None or not _valid_bar(bar) or float(bar['volume'])<=0 or
-        any(flag in bar and bar[flag]!=False for flag in ('est_bar','est_uncertain'))):
+        any(flag in bar and (not isinstance(bar[flag],(bool,np.bool_)) or bool(bar[flag]))
+            for flag in ('est_bar','est_uncertain'))):
         return replace(s,state='DATA_UNKNOWN',last_session=d,reason='unobserved_bar')
     o,h,l,c=map(float,(bar['open'],bar['high'],bar['low'],bar['close']))
     if c<s.invalidation:
