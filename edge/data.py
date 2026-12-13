@@ -73,17 +73,28 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
     expected=last_completed(now); db=DB if db_path is None else db_path
     with sqlite3.connect(db,timeout=15) as conn:
         _ensure_schema(conn)
+        # A later snapshot can contain revised adjustment factors even in older rows.
+        # This cache is latest-only, not a historical point-in-time database.
+        newest=conn.execute('SELECT MAX(date) FROM bars WHERE ticker=?',(ticker,)).fetchone()[0]
+        if newest is not None and pd.Timestamp(newest)>expected:
+            raise ValueError(f'{ticker}：缓存包含晚于 {expected.date()} 的行情；不能用较新快照回放较早时点，也不能覆盖较新缓存')
         meta=conn.execute('SELECT fetched_at,source,basis FROM cache_metadata WHERE ticker=?',(ticker,)).fetchone()
         if not refresh and meta and meta[1:]==('yfinance',BASIS):
             cached=pd.read_sql_query('SELECT date,open,high,low,close,adj_close AS "adj close",volume FROM bars WHERE ticker=? ORDER BY date',conn,params=(ticker,),parse_dates=['date']).set_index('date')
             if not cached.empty:
-                f=clean(adjust_dividends(cached)).loc[:expected]
-                if not f.empty and f.index[-1]==expected:
+                try:
+                    f=clean(adjust_dividends(cached))
+                except (ValueError, KeyError, TypeError):
+                    f=pd.DataFrame()  # invalid cached snapshot: try a fresh download, never fall back
+                if (not f.empty and f.index[-1]==expected
+                        and f.index.isin(sessions(f.index[0],expected)).all()):
                     f.attrs.update(fetched_at=meta[0],source=meta[1],basis=meta[2]); return f
         import yfinance as yf
         end=(expected+pd.Timedelta(days=1)).date().isoformat()
         raw=_normalize(yf.Ticker(ticker).history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15))
-        f=clean(adjust_dividends(raw)).loc[:expected]
+        if len(raw) and raw.index[-1]>expected:
+            raise ValueError(f'{ticker}：数据源返回晚于 {expected.date()} 的行情，拒绝混用不同时点快照')
+        f=clean(adjust_dividends(raw))
         if f.empty or f.index[-1]!=expected: raise StaleDataError(f'{ticker}：数据源还没有 {expected.date()} 的行情，不用旧数据代替（missing latest completed session）')
         if not f.index.isin(sessions(f.index[0],expected)).all(): raise ValueError('Unexpected non-session bar')
         store=raw.loc[f.index]  # unadjusted values of exactly the validated rows
