@@ -9,3 +9,4 @@
 - 2026-12-13 下午 交互会话：PR #12 已被合并进 PR #2 分支；把 base merge 进 PR #13（165681a，189 passed）；审查 Codex 新开的重复 PR #14（https://github.com/lokliaoau-bot/hsi-edge/pull/14#issuecomment-7670171197）；新开 PR #15 第 4 步预注册（https://github.com/lokliaoau-bot/hsi-edge/pull/15）。
 - 2026-12-13 晚 交互会话（用户要求按 Codex 审查连续五轮）：PR #2 补 H07 预注册（b7c3f97）；PR #13 修 4 P0 + 3 P1（fe066aa，218 passed）；PR #15 补全 S01 预注册（99814bd）；三处都已回复并请 @codex review。PR #1 已获 Codex 通过，等用户 Merge。
 - 2026-12-13 晚 补充：Codex 机器人对 PR #13 @84683b6 提 2 条 P0，已修（19bedcb，223 passed）并回复、解决线程；PR #15 @99814bd 机器人复审无重大问题。
+- 2026-12-13 晚 补充：Codex 机器人对 PR #13 @19bedcb 提 P1（恒指完整性），已修 21f238a（226 passed），回复并解决线程。
