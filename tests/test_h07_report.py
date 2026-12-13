@@ -74,3 +74,45 @@ def test_mixed_live_and_synthetic_input_refused():
 def test_empty_fixture_mapping_refused():
     with pytest.raises(ValueError,match='nonempty'):
         development_demo({})
+
+
+def evidence_inputs():
+    dev = dict(n=200,mean=.15,t=2.5,subperiods={'2020_2021':.1,'2022_2023':.2})
+    return dict(development_normal=dev,development_stress=dict(n=200,mean=.1),
+                locked_normal=dict(n=80,mean=.1,t=1.5),
+                development_absolute=dict(n=210,mean=.15,t=2.4),
+                development_absolute_stress=dict(n=205,mean=.01),
+                locked_absolute=dict(n=90,mean=.1,t=1.5),
+                locked_absolute_stress=dict(n=80,mean=.01))
+
+
+def test_two_evidence_tiers_never_authorize_production():
+    from edge.h07_protocol import final_evidence
+    r=final_evidence(**evidence_inputs())
+    assert r['relative_hypothesis_pass'] and r['absolute_statistical_pass']
+    assert not r['production_authorized']
+
+
+@pytest.mark.parametrize('key,value', [
+    ('locked_normal',dict(n=80,mean=.1,t=1.49)),
+    ('locked_normal',dict(n=80,mean=-.1,t=-2.)),
+    ('development_stress',dict(n=200,mean=0.)),
+])
+def test_relative_failure_blocks_absolute_tier(key,value):
+    from edge.h07_protocol import final_evidence
+    args=evidence_inputs();args[key]=value
+    r=final_evidence(**args)
+    assert not r['relative_hypothesis_pass'] and not r['absolute_statistical_pass']
+
+
+@pytest.mark.parametrize('key,value', [
+    ('development_absolute',dict(n=210,mean=-.1,t=-3.)),
+    ('locked_absolute',dict(n=90,mean=.1,t=1.49)),
+    ('locked_absolute_stress',dict(n=0,mean=.1)),
+    ('development_absolute_stress',dict(n=205,mean=float('nan'))),
+])
+def test_relative_improvement_is_not_absolute_profit(key,value):
+    from edge.h07_protocol import final_evidence
+    args=evidence_inputs();args[key]=value
+    r=final_evidence(**args)
+    assert r['relative_hypothesis_pass'] and not r['absolute_statistical_pass']
