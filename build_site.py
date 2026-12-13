@@ -154,7 +154,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                   strategy=dict(id=STRATEGY_ID, version=STRATEGY_VERSION, name_zh=STRATEGY_NAME_ZH),
                   journal=journal.summary(JOURNAL_DIR) if mode == 'live' else None),
         quality=dict(requested=len(scan.requested), covered=len(scan.features), errors=scan.errors,
-                     stale=list(scan.stale), upcoming_half_days=upcoming),
+                     stale=list(scan.stale), failed=list(scan.failed), upcoming_half_days=upcoming),
         rank=rows,
         sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
         stocks={t: stock_payload(f, scan.signals[t]) for t, f in scan.features.items()},
@@ -169,8 +169,10 @@ def release_problem(payload: dict) -> str | None:
     q = payload['quality']
     if not q['covered']:
         return '没有任何股票有可用行情'
+    if q.get('failed'):
+        return f"{len(q['failed'])} 只股票处理异常，本次不上线，保留上一版"
     if len(q.get('stale', [])) > MAX_STALE:
-        return (f"{len(q['stale'])} 只股票缺 {payload['meta']['data_date']} 的行情（最多容许 {MAX_STALE} 只），"
+        return (f"{len(q['stale'])} 只股票无法确认 {payload['meta']['data_date']} 的最新行情（最多容许 {MAX_STALE} 只），"
                 '数据源可能还没更新完，本次不上线，保留上一版')
     return None
 
@@ -214,7 +216,7 @@ def main() -> int:
     problem = release_problem(payload)
     if problem:                                # no site, no journal input: the deploy and journal jobs stop
         print(f"NOT PUBLISHED | {payload['meta']['data_date']} | {q['covered']}/{q['requested']} covered | {problem}")
-        for t in q.get('stale', []):
+        for t in q.get('stale', []) + q.get('failed', []):
             print(f'  stale: {t}: {q["errors"].get(t, "")}')
         return 1
     out = write_site(payload)
