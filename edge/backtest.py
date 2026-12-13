@@ -7,6 +7,16 @@ from .calendar import sessions
 COLS=['signal_date','entry_date','exit_date','side','score','entry','stop','target','exit','reason','net_r','net_return','days']
 AUDIT=['signal_date','side','status','reason','entry_date']
 
+def _valid_bar(bar):
+    """Data-integrity check, not an advance prediction of intraday prices."""
+    try:
+        o,h,l,c,v = (float(bar[k]) for k in ('open','high','low','close','volume'))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+    return bool(np.isfinite([o,h,l,c,v]).all() and min(o,h,l,c)>0 and v>=0
+                and h>=max(o,l,c) and l<=min(o,h,c))
+
+
 def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., annual_carry=0.05, max_gap_pct=.03, start=None, session_index=None):
     """T+1 scheduled session; audit every READY. Missing in-position bar blocks subsequent trades.
     Known zero volume is suspension: do not fill; expiry queues next tradable open.
@@ -31,7 +41,9 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
         entry_date=cal[j]
         if entry_date<=free_at: record('SKIPPED','OVERLAP',entry_date); continue
         if entry_date not in f.index: record('SKIPPED','MISSING_ENTRY_BAR',entry_date); continue
-        bar=f.loc[entry_date]; raw=float(bar.open); slip=slippage_bps/10000
+        bar=f.loc[entry_date]
+        if not _valid_bar(bar): record('SKIPPED','INVALID_ENTRY_BAR',entry_date); continue
+        raw=float(bar.open); slip=slippage_bps/10000
         if bar.volume<=0: record('SKIPPED','SUSPENDED_ENTRY',entry_date); continue
         # Repaired half-day placeholder: the real open is unknown, so no fill is assumed.
         if bool(bar.get('est_bar',False)): record('SKIPPED','ESTIMATED_ENTRY_BAR',entry_date); continue
@@ -40,12 +52,13 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
         entry=raw*(1+side*slip); stop=float(r.stop); risk=side*(entry-stop)
         if not cfg.min_stop_pct<=risk/entry<=cfg.max_stop_pct: record('SKIPPED','STOP_DISTANCE',entry_date); continue
         target=entry+side*cfg.reward_r*risk
-        if target<=0: record('SKIPPED','INVALID_TARGET',entry_date); continue
+        if not np.isfinite(target) or target<=0: record('SKIPPED','INVALID_TARGET',entry_date); continue
         expiry=j+horizon-1; exit_raw=None; reason='END_OF_DATA'
         for k in range(j,len(cal)):
             day=cal[k]
             if day not in f.index: reason='MISSING_HELD_BAR'; break
             bar=f.loc[day]
+            if not _valid_bar(bar): reason='INVALID_HELD_BAR'; break
             if bar.volume<=0: continue
             # Unchanged half-day bar may be a suspension: assume no exit that day (as for volume 0).
             if bool(bar.get('est_uncertain',False)): continue
