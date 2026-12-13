@@ -70,3 +70,41 @@ def test_positive_matched_evidence_retains_existing_thresholds():
     v = verdict({'all': dict(n=100, mean=.5, t=3.0),
                  'signal_minus_random': dict(n=30, mean=.4, t=4.0)})
     assert v['level'] == 'good' and '30/100' in v['text']
+
+
+def test_pooled_reports_pending_and_audit_totals():
+    from types import SimpleNamespace
+    from edge.research import pooled
+    from edge.calendar import sessions
+    idx = sessions('2026-11-01', '2026-12-11')
+    f = pd.DataFrame(dict(open=100., high=101., low=99., close=100., volume=1e6), index=idx)
+    sig = pd.DataFrame([dict(date=idx[-1], side='LONG', score=90, state='READY', close=100., stop=97.)])
+    scan = SimpleNamespace(features={'X.HK': f}, signals={'X.HK': sig})
+    res = pooled(scan, 5, 3., reps=0)
+    assert res['ready'] == 1 and res['pending'] == 1
+    assert res['all']['n'] == 0 and res['unresolved'] == 0 and not res['skipped']
+
+
+def test_pooled_reports_requested_and_completed_controls(monkeypatch):
+    from types import SimpleNamespace
+    from edge import research
+    from test_codex_review_pr1 import short_history
+    scan = short_history(66)
+    monkeypatch.setattr(research, 'random_control', lambda *a, **k: pd.DataFrame())
+    res = research.pooled(scan, 20, 3., reps=5)
+    assert res['all']['n'] == 1 and res['ready'] == 1
+    assert res['random_control_requested'] == 5
+    assert res['random_control_completed'] == 0 and res['random_control_missing'] == 1
+
+
+def test_zero_variance_is_not_misreported_as_too_few_months():
+    v = verdict({'all': dict(n=100, mean=.5, t=None, clusters=12)})
+    assert v['level'] == 'none' and '无法得到有效的聚类标准误' in v['text']
+    assert '独立的月份太少' not in v['text']
+
+
+def test_mobile_does_not_misattribute_costs_or_hide_audit():
+    html = build_site.TEMPLATE.read_text(encoding='utf-8')
+    assert '均值差不是同一笔交易的成本' in html
+    assert '平均每笔吃掉约' not in html
+    assert '待下一交易日' in html and 'random_control_requested' in html
