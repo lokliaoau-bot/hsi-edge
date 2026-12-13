@@ -7,12 +7,22 @@ from .calendar import sessions
 COLS=['signal_date','entry_date','exit_date','side','score','entry','stop','target','exit','reason','net_r','net_return','days']
 AUDIT=['signal_date','side','status','reason','entry_date']
 
-def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., annual_carry=0.05, max_gap_pct=.03, start=None, session_index=None):
+EXIT_RULES=('fixed','ma10','ma20')
+
+def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., annual_carry=0.05, max_gap_pct=.03, start=None, session_index=None, exit_rule='fixed'):
     """T+1 scheduled session; audit every READY. Missing in-position bar blocks subsequent trades.
     Known zero volume is suspension: do not fill; expiry queues next tradable open.
     Unresolved trades are not counted as completed, never silently discarded.
+
+    exit_rule (H07, research/PREREGISTRATION.md): 'fixed' = stop, target cfg.reward_r, time (B3 default).
+    'ma10'/'ma20' = no target; after any close beyond the moving average against the trade
+    (long: close < MA; short: close > MA), including the entry day, exit at the next tradable
+    open (reason TREND). Intraday stop is checked first; time exit at the close of the last day.
     """
     vals=[fee_bps,slippage_bps,annual_carry,max_gap_pct]
+    if exit_rule not in EXIT_RULES: raise ValueError(f'Unknown exit rule: {exit_rule}')
+    trail=None if exit_rule=='fixed' else exit_rule
+    if trail and trail not in f.columns: raise ValueError(f'{trail} column required for exit rule {exit_rule}')
     if not isinstance(horizon,int) or horizon<1 or not all(np.isfinite(vals)) or min(vals)<0 or slippage_bps>=10000: raise ValueError('Invalid execution parameters')
     rows=[]; audit=[]; free_at=pd.Timestamp.min; blocked=False
     if not f.index.is_monotonic_increasing or not f.index.is_unique: raise ValueError('Invalid bar index')
@@ -39,9 +49,9 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
         if abs(raw/r.close-1)>max_gap_pct: record('SKIPPED','ENTRY_GAP',entry_date); continue
         entry=raw*(1+side*slip); stop=float(r.stop); risk=side*(entry-stop)
         if not cfg.min_stop_pct<=risk/entry<=cfg.max_stop_pct: record('SKIPPED','STOP_DISTANCE',entry_date); continue
-        target=entry+side*cfg.reward_r*risk
+        target=entry+side*cfg.reward_r*risk if trail is None else np.nan
         if target<=0: record('SKIPPED','INVALID_TARGET',entry_date); continue
-        expiry=j+horizon-1; exit_raw=None; reason='END_OF_DATA'
+        expiry=j+horizon-1; exit_raw=None; reason='END_OF_DATA'; trend_exit=False
         for k in range(j,len(cal)):
             day=cal[k]
             if day not in f.index: reason='MISSING_HELD_BAR'; break
@@ -52,6 +62,7 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
             # Estimated half-day bar: only the close is real; never trade on the estimated range.
             o,h,l=(bar.close,)*3 if bool(bar.get('est_bar',False)) else (bar.open,bar.high,bar.low)
             if side*(o-stop)<=0: exit_raw=o; reason='STOP_GAP'; break
+            if trend_exit: exit_raw=o; reason='TREND'; break
             if side*(o-target)>=0: exit_raw=target; reason='TARGET'; break
             if k>expiry: exit_raw=o; reason='DEFERRED_TIME'; break
             stop_hit=l<=stop if side==1 else h>=stop
@@ -59,6 +70,9 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
             if stop_hit: exit_raw=stop; reason='STOP'; break
             if target_hit: exit_raw=target; reason='TARGET'; break
             if k==expiry: exit_raw=bar.close; reason='TIME'; break
+            if trail is not None:
+                ma=float(bar[trail])
+                if np.isfinite(ma) and side*(bar.close-ma)<0: trend_exit=True
         if exit_raw is None:
             record('UNRESOLVED',reason,entry_date); blocked=True; continue
         exit_price=exit_raw*(1-side*slip); exit_date=cal[k]

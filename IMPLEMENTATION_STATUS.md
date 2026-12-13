@@ -1,6 +1,8 @@
-# 实施状态（v0.4，2026-12-12，Claude Code）
+# 实施状态（v0.4 + 第 2 步代码，2026-12-13，Claude Code）
 
 ## 完成
+- 第 2 步 H07 趋势离场（**只有代码，还没跑真实数据**）：`simulate(exit_rule='ma10'|'ma20')`（收盘反向穿过均线次日开盘离场，默认仍是 `fixed`）；`edge/h07.py`（四组离场、配对比较、两级门槛、选变体）；`research/h07_exits.py`（预注册没合并到 main 就拒跑；开发期截到 2023-12-31、清除 60 天窗口跨界的信号；检验期只能在开发期通过后跑一次；合成数据不写 TRIALS.csv）；`tests.yml` 的 `h07` job 在 GitHub 上用真实行情跑开发期（Claude 云端连不上 Yahoo）。预注册补了“H07 数据隔离与口径补充”（回应 Codex 对 PR #2 的疑问）。
+- Codex 第二轮审查 PR #1（@32f5329）2 条已修：下载失败（超时、限流）和缺最新行情一起计入上线门槛；能配对的随机对照不足 30 笔时不说“好于随机”。
 - v0.4（路线图第 0、1 步）：方法论入库与核对附注、`RULE_REGISTRY.yaml`（22 条，参数与代码一致由测试保证）、`research/PREREGISTRATION.md`（H01–H09，H07 完整门槛）、`research/TRIALS.csv`；手机版改称“技术条件满足 · 基线规则 B3”；每日前瞻记录 `edge/journal.py` → `journal` 分支。
 - v0.2 全部内容（两轮修复、交易日历、缓存元数据、回测审计、共享扫描、行业覆盖、WATCH、失败门槛、本地网页/API、CLI）。
 - 第三轮：半日市/抽风日占位 K 线修复（`repair_volume_defects`）、分红复权（`dividend_adjusted_v1`）、排除原因、PENDING 状态、全池研究与随机对照（`edge/research.py`、`research/pooled_backtest.py`）、港交所名称/每手/可卖空（`data/hkex_securities.csv`）。
@@ -9,6 +11,7 @@
 - GitHub 流程：`tests.yml`（PR 测试）、`deploy.yml`（合并 main 即测试 + 真实行情生成 + 上线；交易日自动刷新）、`claude.yml`（Claude 审查 Codex 的 PR / @claude / 一键改进）、`AGENTS.md`（Codex 规则）、`docs/AI_WORKFLOW.md`。
 
 ## 已验证（真实命令）
+- 2026-12-13：`python -m pytest -q` → 110 passed（PR #2 的 84 + Codex 第二轮 2 + H07 24）。反向检查：拿掉清除跨界信号 → `test_purge_line_is_the_60th_session_after_entry` 失败；同时拿掉价格截止 → 3 个隔离测试失败（含 Codex 的反例：改 2024-01-02 最高价不能改变开发期结果）；用旧 `backtest.py` → 10 个离场测试失败。`python research/h07_exits.py --mode demo --period test --dev-result x` 冒烟通过（合成数据 2024 年起，开发期 0 笔属正常）。真实数据：云端连不上 Yahoo（代理 403），**未运行**，也不应在预注册合并前运行。
 - `python -m pytest -q` → 84 passed（原 25 + 第三轮 15 + 手机版 6 + Codex 审查 PR #1 24 + 前瞻记录 7 + 规则登记册 7）。登记册测试另做了“改错一个数会不会被抓到”的反向检查；Codex 审查的每条修复也做了反向检查（拿掉修复，对应测试会失败）。
 - `python build_site.py --mode demo --reps 2` → 95/95，不生成前瞻记录输入；手机尺寸检查说明页、个股页（人为注入一只“技术条件满足”的股票看参考计划）和前瞻记录文字，无 null/undefined、无“可进场”。
 - 内置浏览器：数据里含 `<!-- … --> </script><b>` 的手机页能正常读出数据，原样显示为文字，不会变成 HTML。

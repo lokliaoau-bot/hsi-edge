@@ -44,3 +44,41 @@ jobs:
               f = get_prices(t, mode='live', refresh=True)
               print(t, len(f), 'bars, last', f.index[-1].date(), 'close', round(float(f['close'].iloc[-1]), 2))
           PY
+  h07:
+    # H07 趋势离场的开发期要用真实 Yahoo 行情；Claude 的云端沙箱连不上 Yahoo，所以在 GitHub 的机器上跑。
+    # 只在 claude/h07* 分支的 PR 上跑；预注册（含数据隔离补充）还没合并到 main、或开发期已经有记录时，
+    # 程序自己拒绝运行（退出码 2/3），这里当作“未运行”而不是失败。结果 JSON 和 TRIALS.csv 作为 artifact 上传。
+    name: H07 开发期（真实行情，预注册合并后才跑）
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'claude/h07')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: 取 main（程序要核对预注册已经合并）
+        run: git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+      - run: pip install -r requirements-lock.txt
+      - name: 跑开发期 2020–2023
+        run: |
+          set +e
+          python research/h07_exits.py --period dev --refresh
+          code=$?
+          if [ $code -eq 2 ] || [ $code -eq 3 ]; then echo "未运行（原因见上一行）"; exit 0; fi
+          exit $code
+      - name: 打印结果
+        if: always()
+        run: |
+          ls research/results/h07_dev_*.json 2>/dev/null && cat research/results/h07_dev_*.json | head -c 20000 || echo "没有结果文件"
+          tail -n 5 research/TRIALS.csv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h07-dev
+          path: |
+            research/results/h07_dev_*.json
+            research/TRIALS.csv
+          if-no-files-found: ignore
