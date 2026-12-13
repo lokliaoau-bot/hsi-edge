@@ -22,6 +22,10 @@ def _validate(trades):
     if not set(REQUIRED) <= set(trades.columns):
         raise ValueError('missing paired-trade fields')
     t=trades[REQUIRED].copy()
+    # simulate() attaches an audit DataFrame in attrs. Pandas merge compares
+    # attrs dictionaries and cannot reduce a DataFrame equality to one bool.
+    # Remove metadata only from this private copy; preserve caller's audit.
+    t.attrs = {}
     if t[KEY].isna().any().any() or t.duplicated(KEY).any():
         raise ValueError('missing or duplicate signal keys')
     if not t.side.isin(['LONG','SHORT']).all():
