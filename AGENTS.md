@@ -15,6 +15,8 @@ python -m pytest -q                                 # 必须全过
 python build_site.py --mode demo --reps 2           # 合成数据生成手机版，离线可跑
 python build_site.py --mode live --refresh          # 真实 Yahoo 行情（需要网络）
 python research/pooled_backtest.py --mode live      # 全池回测 + 随机进场对照
+python research/h07_exits.py --mode demo --period dev   # H07 冒烟测试（合成数据，不预约、不写记录）
+# H07 真实数据：只在 main 上手动运行 Actions →“研究实验（真实行情）”；读数据前先在 research-ledger 分支预约，锁定检验期只能一次
 python webapp.py                                    # 电脑版本地网页 http://127.0.0.1:8501
 python -m edge.journal summary journal/             # 前瞻记录统计（先把 journal 分支 checkout 到 ./journal）
 ```
