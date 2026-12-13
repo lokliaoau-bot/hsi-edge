@@ -271,3 +271,25 @@ def test_trial_rows_record_failures_too(tmp_path):
     assert [r['decision'] for r in got] == ['control', 'fail', 'pass', 'pass']
     assert list(got[0]) == runner.FIELDS
     assert list(csv.reader((ROOT / 'research' / 'TRIALS.csv').open(encoding='utf-8')))[0] == runner.FIELDS
+
+
+# ---------- cross-check with edge.h07_protocol (PR #12) ----------
+
+def test_evaluate_cross_checks_pairs_with_h07_protocol():
+    f = with_ma(walk())
+    feats = {'X': f, 'Y': with_ma(walk(seed=11))}
+    sigs = {t: hand_signals(v) for t, v in feats.items()}
+    res = h07.evaluate(feats, sigs, 'dev', '2024-06-28')
+    for n in ('E02a', 'E02b', 'E02c'):
+        chk = res['variants'][n]['integrity']
+        assert chk['control_completed'] == res['variants']['E01']['own']['n']
+        assert chk['control_completed'] - chk['control_unpaired'] == res['variants'][n]['delta']['n']
+
+
+def test_integrity_check_refuses_a_changed_entry():
+    f = with_ma(walk())
+    c = h07.run_variant({'X': f}, {'X': hand_signals(f)}, 'E01', 'dev', '2024-06-28')
+    v = h07.run_variant({'X': f}, {'X': hand_signals(f)}, 'E02c', 'dev', '2024-06-28')[0].copy()
+    v.loc[0, 'entry'] *= 1.01
+    with pytest.raises(ValueError):
+        h07.integrity_check(c[0], v, c[3], h07.delta_stats(h07.paired(c[0], v)))

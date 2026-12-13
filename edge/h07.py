@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 
 from .backtest import simulate
+from .h07_protocol import paired_report
 from .calendar import sessions
 from .research import COSTS, cluster_stats, summarize
 from .strategy import Config
@@ -154,9 +155,23 @@ def evaluate(features: dict, signals: dict, period: str, data_date, cfg: Config 
             rec['delta_cost15'] = delta_stats(paired(runs[CONTROL, GATE['cost_mult']][0], tr15))
             d = pd.to_datetime(p.signal_date)
             rec['delta_halves'] = {h: delta_stats(p.loc[(d >= a) & (d <= b)]) for h, (a, b) in HALVES.items()} if period == 'dev' else None
+            rec['integrity'] = integrity_check(runs[CONTROL, 1.0][0], tr, out['window'], rec['delta'])
         out['variants'][name] = rec
     out['decision'] = decide(out)
     return out
+
+
+def integrity_check(control: pd.DataFrame, variant: pd.DataFrame, window: dict, delta: dict) -> dict | None:
+    """Independent cross-check with edge.h07_protocol (Codex, PR #12): every pair must share the entry
+    date, entry price and initial stop, and every trade must stay inside the signal window and the price
+    cutoff. Raises on any violation; also requires both implementations to give the same mean delta."""
+    if control.empty or variant.empty or window.get('last_eligible_signal') is None:
+        return None
+    rep = paired_report(control, variant, start=window['first_signal'], end=window['last_eligible_signal'],
+                        exit_cutoff=window['price_cutoff'])
+    if rep['n'] != delta.get('n') or (rep['n'] and not np.isclose(rep['mean'], delta['mean'], rtol=1e-12, atol=1e-12)):
+        raise ValueError('H07 两套配对计算结果不一致')
+    return {k: rep[k] for k in ('control_completed', 'variant_completed', 'control_unpaired', 'variant_unpaired')}
 
 
 def _pos(x):
