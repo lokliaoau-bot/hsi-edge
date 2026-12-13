@@ -1,12 +1,13 @@
 # HSI Edge 自动续做 — 交接笔记（每次自动运行开始时读、结束时更新）
 
-## 当前状态（2026-12-12 23:20 悉尼时间，由交互会话写入，搬到 GitHub）
+## 当前状态（2026-12-13 悉尼时间，交互会话写入）
 - 仓库：https://github.com/lokliaoau-bot/hsi-edge （公开）。手机网址 https://lokliaoau-bot.github.io/hsi-edge/
-- PR #1 `claude/round3-phone-app` → main，head 32f5329。Codex 审查（评论 7650572156，需修改，6 条）已全部处理，回复评论 7651236031。**等 Codex 复审 + 用户按 Merge。**
-- PR #2 `claude/methodology-journal` → base `claude/round3-phone-app`（叠在 #1 上），head 949e475（已用 merge 同步 #1 的修复，不强推）。同步说明评论 7651276384。**等审查；#1 合并后要改 base 为 main 再审。**
-- `journal` 分支已建（只有 README），只能由 deploy.yml 的 journal job 写。
-- 假设 Issue #3–#11（H01–H09，标签“假设”“数据阻塞”）。
-- 本地测试：84 passed（PR #2 头）。
+- PR #1 `claude/round3-phone-app` → main，head 1816fa1。Codex 第二轮审查（评论 7651456256，需修改 2 条）已修，回复评论 7666622709。**等 Codex 复审 + 用户按 Merge。**
+- PR #2 `claude/methodology-journal` → base `claude/round3-phone-app`，head 7c9d7fe（a6b3145 merge 了 1816fa1；7c9d7fe 只改 PREREGISTRATION.md，补“H07 数据隔离与口径补充”，回应 Codex 疑问）。说明评论 7666626705。Codex 曾在 949e475 通过（评论 7651456532），**新增量要再审**。
+- PR #13 `claude/h07-trend-exit` → base `claude/methodology-journal`，head e3be293：H07 执行代码（edge/h07.py、research/h07_exits.py、simulate(exit_rule)、tests.yml 的 h07 job），**未跑真实数据**。等 Codex 审查；PR #2 合并后改 base 为 main。合并 PR #2 后 h07 job 会在 GitHub 上跑开发期，读回 artifact 后把结果和 TRIALS.csv 提交到本 PR。
+- **PR #12（Codex 作者）`codex/review-v04-release-evidence` → `claude/methodology-journal`**，head 31d7b52，39 个提交、改动很大（发布门槛、随机对照、历史成分股快照、手机版新鲜度、H07 scaffold edge/h07_protocol.py）。和 PR #1/#13 在 build_site.py、edge/scanner.py、edge/research.py、edge/backtest.py 有合并冲突；它也修了 Codex 第二轮的同两条问题。**需要 Claude 审查并协调，已问用户。**
+- 云端写权限：2026-12-13 用户重新授权后 git push 和 gh api 写都正常。
+- 本地测试：PR #1 69 passed；PR #2 86 passed；PR #13 110 passed。
 
 ## 路线图（用户 2026-12-12 同意；每步一个 PR）
 - 第 0、1 步：PR #2（方法论入库、规则登记册、预注册、手机版改说法、每日前瞻记录）。
@@ -17,6 +18,8 @@
 
 ## 已处理的审查评论（id，避免重复处理）
 - PR #1：7650572156（Codex，需修改 @04c6373）→ 已处理 @32f5329
+- PR #1：7651456256（Codex，需修改 @32f5329）→ 已处理 @1816fa1，回复 7666622709
+- PR #2：7651456532（Codex，通过 @949e475，附 H07 隔离疑问）→ 疑问已在 7c9d7fe 处理，说明 7666626705
 
 ## 进行中 / 未推送的工作
 - 无
