@@ -220,7 +220,7 @@ def main() -> int:
     if problem:                                # no site, no journal input: the deploy and journal jobs stop
         print(f"NOT PUBLISHED | {payload['meta']['data_date']} | {q['covered']}/{q['requested']} covered | {problem}")
         for t in q.get('stale', []) + q.get('failed', []):
-            print(f'  stale: {t}: {q["errors"].get(t, "")}')
+            print(f'  stale/failed: {t}: {q["errors"].get(t, "")}')
         return 1
     out = write_site(payload)
     if a.mode == 'live':                       # synthetic data never goes into the journal
