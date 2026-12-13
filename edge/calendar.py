@@ -37,3 +37,15 @@ def journal_window(day):
     nxt=cal.next_session(d)
     return dict(session_close_utc=cal.session_close(d).isoformat(),
                 cutoff_utc=(cal.session_open(nxt)-pd.Timedelta(minutes=30)).isoformat())
+
+
+def snapshot_window(day):
+    """Scheduled validity labels for a dated research snapshot, not a live feed."""
+    cal=calendar()
+    d=pd.Timestamp(day).normalize()
+    if not cal.is_session(d):
+        raise ValueError('Snapshot date is not a scheduled trading session')
+    nxt=cal.next_session(d)
+    return dict(next_session=str(nxt.date()),
+                next_open_utc=cal.session_open(nxt).isoformat(),
+                next_close_utc=cal.session_close(nxt).isoformat())
