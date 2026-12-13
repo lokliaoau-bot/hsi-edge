@@ -128,7 +128,7 @@ const sgn=(v,d=2)=>v==null||!isFinite(v)?'—':(v>0?'+':'')+Number(v).toFixed(d)
 const STATE={READY:'技术条件满足',WATCH:'观察中',NO_SETUP:'无形态'};
 const SIDE={LONG:'做多',SHORT:'做空'};
 const EXIT={STOP:'止损',STOP_GAP:'跳空止损',TARGET:'止盈',TIME:'到期平仓',DEFERRED_TIME:'停牌后到期平仓'};
-const AUDIT={OVERLAP:'已有持仓，跳过',STOP_DISTANCE:'实际止损距离不在 1.5–6%',ENTRY_GAP:'开盘跳空超过 3%，放弃',SUSPENDED_ENTRY:'进场日停牌',ESTIMATED_ENTRY_BAR:'进场日是半日市估计 K 线，不假设成交',MISSING_ENTRY_BAR:'进场日缺行情',MISSING_HELD_BAR:'持仓中缺行情，无法结算',END_OF_DATA:'还在持仓中（未平仓）',UNRESOLVED_POSITION:'前一笔未了结，暂停',AWAITING_NEXT_SESSION:'等下一个交易日开盘',BEFORE_START:'早于起始日',INVALID_SIGNAL:'信号无效',INVALID_PRICE:'价格无效',INVALID_TARGET:'目标无效',NO_NEXT_SESSION:'没有下一交易日'};
+const AUDIT={OVERLAP:'已有持仓，跳过',STOP_DISTANCE:'实际止损距离不在 1.5–6%',ENTRY_GAP:'开盘跳空超过 3%，放弃',SUSPENDED_ENTRY:'进场日停牌',ESTIMATED_ENTRY_BAR:'进场日是半日市估计 K 线，不假设成交',MISSING_ENTRY_BAR:'进场日缺行情',MISSING_HELD_BAR:'持仓中缺行情，无法结算',INVALID_ENTRY_BAR:'进场日行情数据异常，无法确认成交',INVALID_HELD_BAR:'持仓中行情数据异常，无法可靠结算',END_OF_DATA:'还在持仓中（未平仓）',UNRESOLVED_POSITION:'前一笔未了结，暂停',AWAITING_NEXT_SESSION:'等下一个交易日开盘',BEFORE_START:'早于起始日',INVALID_SIGNAL:'信号无效',INVALID_PRICE:'价格无效',INVALID_TARGET:'目标无效',NO_NEXT_SESSION:'没有下一交易日'};
 const STATUS={SKIPPED:'跳过',UNRESOLVED:'未了结',PENDING:'待执行'};
 const TIP={
  R:'R = 这笔交易“计划最多亏的钱”。1R 就是打到止损亏的金额；+3R 表示赚到计划亏损的 3 倍。用 R 比较不同价格的股票更公平。',
