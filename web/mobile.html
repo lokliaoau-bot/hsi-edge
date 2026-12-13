@@ -248,23 +248,25 @@ function statLine(s){if(!s||!s.n)return h('span',{class:'muted'},'没有交易')
 function pooledView(){const res=research(),v=res.verdict||{level:'none',text:'暂无'},a=res.all||{},rc=res.random_control,gap=res.signal_minus_random;
  const box=$('pooled');box.className='card lvl-'+v.level;
  const yr=Object.entries(res.by_year||{});
- put(box,h('h2',{},`全池历史回测（${D.quality.covered} 只，2020 年至今）`),h('p',{class:'plain'},v.text),
+ put(box,h('h2',{},`探索性历史回测（本次成功扫描的 ${D.quality.covered} 只）`),h('p',{class:'plain'},v.text),
   h('div',{class:'kpis'},h('div',{class:'kpi'},h('b',{},a.n??0),h('span',{},'完成交易')),h('div',{class:'kpi'},h('b',{class:(a.mean||0)>0?'up':'down'},sgn(a.mean)),h('span',{},'平均 R')),h('div',{class:'kpi'},h('b',{},pct(a.win_rate,0)),h('span',{},'胜率')),h('div',{class:'kpi'},h('b',{},fmt(gap&&gap.t,1)),h('span',{},'比随机 t'))),
   h('table',{style:'margin-top:10px'},h('tbody',{},
    h('tr',{},h('td',{},'全部'),h('td',{},statLine(a))),
-   h('tr',{},h('td',{},'不计成本'),h('td',{},statLine(res.gross))),
+   h('tr',{},h('td',{},'零成本重跑'),h('td',{},statLine(res.gross))),
    h('tr',{},h('td',{},'做多'),h('td',{},statLine(res.long))),
    h('tr',{},h('td',{},'做空'),h('td',{},statLine(res.short))),
    h('tr',{},h('td',{},term('随机进场对照',TIP.random)),h('td',{},statLine(rc))),
    h('tr',{},h('td',{},'策略 − 随机'),h('td',{},gap?h('span',{},h('b',{},sgn(gap.mean)+'R'),` · 95% 区间 ${sgn(gap.ci95&&gap.ci95[0])} ~ ${sgn(gap.ci95&&gap.ci95[1])} · t ${fmt(gap.t,1)}`):'—')))),
-  res.gross&&res.gross.n&&a.n?h('p',{class:'small muted'},`成本（手续费+滑点+持仓费）平均每笔吃掉约 ${fmt((res.gross.mean||0)-(a.mean||0))}R——止损只有 1.5–6%，所以成本占风险的比例很高。`):null,
-  a.ci95?h('p',{class:'small muted'},`平均每笔 95% 区间：${sgn(a.ci95[0])}R ~ ${sgn(a.ci95[1])}R（按进场月份聚类）。`,res.unresolved?` 另有 ${res.unresolved} 笔未了结，未计入。`:''):null,
+  res.gross&&res.gross.n&&a.n?h('p',{class:'small muted'},`零成本组 ${res.gross.n} 笔，有成本组 ${a.n} 笔。滑点会影响成交和初始风险，两个样本可能不同；均值差不是同一笔交易的成本。`):null,
+  res.ready!=null?h('p',{class:'small muted'},`技术条件满足记录 ${res.ready} 次：完成 ${a.n||0}，跳过 ${Object.values(res.skipped||{}).reduce((x,y)=>x+y,0)}，未了结 ${res.unresolved||0}，待下一交易日 ${res.pending||0}。收益只统计完成交易。`):null,
+  res.random_control_requested!=null?h('p',{class:'small muted'},`随机对照完成 ${res.random_control_completed||0}/${res.random_control_requested} 次；有效配对 ${gap&&gap.n||0}/${a.n||0} 笔。未完成对照不计入。`):null,
+  a.ci95?h('p',{class:'small muted'},`平均每笔 95% 区间：${sgn(a.ci95[0])}R ~ ${sgn(a.ci95[1])}R（按进场月份聚类，正态近似）。`):null,
   yr.length?h('details',{},h('summary',{},'按年份看'),h('table',{},h('thead',{},h('tr',{},['年份','笔数','平均R','胜率'].map(c=>h('th',{},c)))),h('tbody',{},yr.map(([y,s])=>h('tr',{},h('td',{},y),h('td',{},s.n),h('td',{class:s.mean>0?'up':'down'},sgn(s.mean)),h('td',{},pct(s.win_rate,0))))))):null)}
 
 function stockBtView(){const t=S.ticker,r=D.rank.find(x=>x.ticker===t),st=D.stocks[t],box=$('stockBt');
  if(!st){put(box,h('h2',{},'单只股票回测'),h('p',{class:'muted'},'先在“个股”页选一只股票。'));return}
  const bt=st.bt[`h${S.horizon}_r${S.reward}`],m=bt.metrics;
- const kids=[h('h2',{},`${nameOf(r)} 单股回测`),h('p',{class:'small muted'},'2020 年至今的全部历史（探索性回推）。单只股票样本很少，看看就好，以上面的全池结果为准。'),
+ const kids=[h('h2',{},`${nameOf(r)} 单股回测`),h('p',{class:'small muted'},'使用当前成分股的可用历史行情（探索性回推）。样本不足时不能据此判断策略有效性。'),
   h('div',{class:'kpis'},h('div',{class:'kpi'},h('b',{},m.trades),h('span',{},'完成')),h('div',{class:'kpi'},h('b',{},m.win_rate==null?'—':pct(m.win_rate,0)),h('span',{},'胜率')),h('div',{class:'kpi'},h('b',{class:(m.mean_r||0)>0?'up':'down'},sgn(m.mean_r)),h('span',{},'平均 R')),h('div',{class:'kpi'},h('b',{},m.skipped+m.unresolved+(m.pending||0)),h('span',{},'跳过/未了结')))];
  if(m.small_sample)kids.push(h('p',{class:'small warn'},`只有 ${m.trades} 笔（少于 30 笔），不能据此判断好坏。`));
  if(bt.trades.length)kids.push(h('div',{class:'scroll'},h('table',{},h('thead',{},h('tr',{},['进场','离场','方向','结果','净 R'].map(c=>h('th',{},c)))),h('tbody',{},[...bt.trades].reverse().map(x=>h('tr',{},h('td',{},x.entry_date),h('td',{},x.exit_date),h('td',{class:x.side==='LONG'?'up':'down'},SIDE[x.side]),h('td',{},EXIT[x.reason]||x.reason),h('td',{class:x.net_r>0?'up':'down'},sgn(x.net_r))))))));
@@ -273,7 +275,7 @@ function stockBtView(){const t=S.ticker,r=D.rank.find(x=>x.ticker===t),st=D.stoc
 
 function journalText(j){const link=h('a',{href:'https://github.com/lokliaoau-bot/hsi-edge/tree/journal',target:'_blank',rel:'noopener'},'查看记录');
  if(!j||!j.days)return h('span',{},'从上线后第一个交易日起，每天把候选自动记进只能追加的日志，将来用来检验（历史回测难免事后诸葛亮）。 ',link);
- return h('span',{},`已记录 ${j.days} 个交易日（${j.first} 至 ${j.last}），其中技术条件满足 ${j.ready} 次、观察 ${j.watch} 次。只能追加，不能改。 `,link)}
+ return h('span',{},`已记录 ${j.days} 个交易日（${j.first} 至 ${j.last}），其中技术条件满足 ${j.ready} 次、观察 ${j.watch} 次。按流程只追加；延迟记录不计入，远端提交时间仍须核验。 `,link)}
 
 function about(){const m=D.meta;
  put($('aboutText'),
