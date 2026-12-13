@@ -152,15 +152,21 @@ def verdict(res: dict) -> dict:
         return dict(level='none', text=f'只有 {n} 笔历史交易，样本太少，不下结论。')
     if t is None:   # fewer than two entry months: no independent variation to judge by
         return dict(level='none', text=f'{n} 笔交易只分布在 {a.get("clusters") or 0} 个月里，独立的月份太少，不下结论（平均每笔 {mean:+.2f} 倍风险）。')
+    # Apply the existing minimum sample rule to the paired comparison, not just all trades.
+    paired_n = gap.get('n', 0)
+    if gt is not None and paired_n < 30:
+        return dict(level='none', text=f'历史上平均每笔 {mean:+.2f} 倍风险；只有 {paired_n}/{n} 笔交易具有有效随机对照，配对样本太少，不下择时结论。')
     beats_random = gt is not None and gt >= 2
     profitable = t is not None and t >= 2 and mean > 0
     if profitable and beats_random:
-        return dict(level='good', text=f'历史上平均每笔赚 {mean:+.2f} 倍风险，并且明显好于随机进场（t={gt:.1f}）。注意幸存者偏差。')
+        return dict(level='good', text=f'历史上平均每笔赚 {mean:+.2f} 倍风险，且在 {paired_n}/{n} 笔有效配对中明显好于随机进场（t={gt:.1f}）。注意幸存者偏差。')
     if beats_random:
-        return dict(level='mixed', text=f'择时比随机进场好（t={gt:.1f}），但扣成本后平均每笔 {mean:+.2f} 倍风险，还谈不上赚钱。')
+        return dict(level='mixed', text=f'在 {paired_n}/{n} 笔有效配对中择时比随机进场好（t={gt:.1f}），但扣成本后平均每笔 {mean:+.2f} 倍风险，尚无可靠盈利证据。')
     loses = t is not None and t <= -2
+    if gt is not None:
+        comparison = '明显差于随机进场' if gt <= -2 else '与随机进场没有可靠差别'
+        return dict(level='bad' if loses or gt <= -2 else 'none',
+                    text=f'历史上平均每笔 {mean:+.2f} 倍风险' + ('（明显亏钱）' if loses else '') +
+                         f'；在 {paired_n}/{n} 笔有效配对中{comparison}（差 {gap.get("mean", 0):+.2f}，t={gt:.1f}）。目前只能当观察工具，不能当买卖信号。')
     return dict(level='bad' if loses else 'none',
-                text=(f'历史上平均每笔 {mean:+.2f} 倍风险' + ('（明显亏钱）' if loses else '') +
-                      f'，和随机挑日子进场没有可靠差别（差 {gap.get("mean", 0):+.2f}，t={gt:.1f}）。'
-                      '目前只能当观察工具，不能当买卖信号。' if gt is not None else
-                      f'历史上平均每笔 {mean:+.2f} 倍风险，未做随机对照。'))
+                text=f'历史上平均每笔 {mean:+.2f} 倍风险，随机对照不足以给出可靠检验结果。')
