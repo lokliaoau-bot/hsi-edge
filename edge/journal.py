@@ -9,6 +9,7 @@ deploy workflow appends it to the `journal` branch:
 
 Append-only by construction: the first record of a trading day wins, later runs of the same day are
 logged as duplicates, older days are logged as stale, and no existing line is ever rewritten.
+Late first attempts are logged but never counted as prospective observations.
 Synthetic (demo) data is refused. Standard library only, so the workflow step needs no pip install.
 """
 from __future__ import annotations
@@ -17,6 +18,8 @@ import csv
 import json
 import sys
 from pathlib import Path
+from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
 
 SIGNAL_COLS = ['data_date', 'recorded_utc', 'strategy_version', 'code_sha', 'ticker', 'code', 'side', 'state',
                'score', 'close', 'stop', 'target', 'stop_pct', 'anchor', 'break_date', 'gates']
@@ -56,27 +59,74 @@ def _append(path: Path, cols: list[str], rows: list[dict]) -> None:
         w.writerows({k: ('' if v is None else v) for k, v in r.items()} for r in rows)
 
 
-def append(inp: dict, journal_dir) -> str:
-    """Append one build to the journal. Returns 'recorded', 'duplicate' or 'stale'."""
+def _now_utc():
+    return datetime.now(timezone.utc)
+
+
+def _timestamp(value, field):
+    try:
+        stamp = datetime.fromisoformat(value)
+        if stamp.tzinfo is None or stamp.utcoffset() is None:
+            raise ValueError('timezone required')
+        return stamp.astimezone(timezone.utc)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f'invalid journal timestamp: {field}') from exc
+
+
+def append(inp: dict, journal_dir, *, now=None) -> str:
+    """Record first timely live build; audit duplicates, stale or late attempts.
+
+    Cutoff and close are supplied by the exchange-calendar-based build step.
+    Use the journal runner's own clock, not the build's self-reported time,
+    for the recorded time. Never treat a late first attempt as a signal.
+    """
     if inp.get('mode') != 'live':
         raise ValueError('only live data is journaled; synthetic data never mixes with real records')
-    for k in ('data_date', 'built_utc', 'strategy_version'):
+    for k in ('data_date', 'built_utc', 'strategy_version', 'session_close_utc', 'cutoff_utc'):
         if not inp.get(k):
             raise ValueError(f'journal input missing {k}')
     if not isinstance(inp.get('candidates'), list):
         raise ValueError('journal input missing candidates list')
+    built = _timestamp(inp['built_utc'], 'built_utc')
+    close = _timestamp(inp['session_close_utc'], 'session_close_utc')
+    cutoff = _timestamp(inp['cutoff_utc'], 'cutoff_utc')
+    stamp = _now_utc() if now is None else now
+    if stamp.tzinfo is None or stamp.utcoffset() is None:
+        raise ValueError('journal clock must be timezone-aware')
+    stamp = stamp.astimezone(timezone.utc)
+    date = inp['data_date']
+    hk = ZoneInfo('Asia/Hong_Kong')
+    if close.astimezone(hk).date().isoformat() != date or cutoff <= close:
+        raise ValueError('invalid journal window')
+    if not close <= built <= stamp:
+        raise ValueError('journal build time outside valid chronology')
+    candidates = inp['candidates']
+    allowed = set(ROW_KEYS) | {'gates'}
+    seen = set()
+    for c in candidates:
+        if not isinstance(c, dict) or set(c) != allowed or c['state'] not in CANDIDATE_STATES:
+            raise ValueError('invalid journal candidate')
+        if c['side'] not in ('LONG', 'SHORT') or not isinstance(c['ticker'], str) or not c['ticker']:
+            raise ValueError('invalid journal candidate identity')
+        key = (c['ticker'], c['side'])
+        if key in seen:
+            raise ValueError('duplicate journal candidate')
+        seen.add(key)
     d = Path(journal_dir)
     d.mkdir(parents=True, exist_ok=True)
     done = {r['data_date'] for r in _read(d / 'runs.csv') if r.get('status') == 'recorded'}
-    date = inp['data_date']
-    status = 'duplicate' if date in done else 'stale' if done and date < max(done) else 'recorded'
+    # Reserve five minutes for the subsequent git commit/push. The remote
+    # receipt time still needs auditing; this is not cryptographic proof.
+    status = ('duplicate' if date in done else 'stale' if done and date < max(done)
+              else 'late' if stamp >= cutoff - timedelta(minutes=5) else 'recorded')
+    recorded = stamp.isoformat(timespec='seconds')
     if status == 'recorded':
         _append(d / 'signals.csv', SIGNAL_COLS,
-                [dict(data_date=date, recorded_utc=inp['built_utc'], strategy_version=inp['strategy_version'],
-                      code_sha=inp.get('code_sha'), **c) for c in inp['candidates']])
-    states = [c.get('state') for c in inp['candidates']]
+                [dict(data_date=date, recorded_utc=recorded, strategy_version=inp['strategy_version'],
+                      code_sha=inp.get('code_sha'), **c) for c in candidates])
+    states = [c['state'] for c in candidates]
     _append(d / 'runs.csv', RUN_COLS,
-            [dict(run_utc=inp['built_utc'], data_date=date, mode=inp['mode'], strategy_version=inp['strategy_version'],
+            [dict(run_utc=recorded, data_date=date, mode=inp['mode'], strategy_version=inp['strategy_version'],
                   code_sha=inp.get('code_sha'), requested=inp.get('requested'), covered=inp.get('covered'),
                   n_ready=states.count('READY'), n_watch=states.count('WATCH'), status=status)])
     return status
