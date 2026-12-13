@@ -379,3 +379,21 @@ def test_code_hash_covers_costs_data_list_and_ledger():
     for rel in ('edge/research.py', 'edge/data.py', 'edge/ledger.py', 'data/hsi_constituents.csv', 'edge/h07.py'):
         assert rel in runner.CODE_FILES
     assert len(runner.code_hash()) == 64
+
+
+@pytest.mark.parametrize('gap', ['same_day_gap', 'missing_last_day', 'extra_saturday'])
+def test_incomplete_benchmark_refuses_the_run(gap):
+    """Codex bot P1 on 19bedcb: ^HSI and a stock both missing 2023-06-01 must not let the stock pass
+    its 61-session completeness gate; the run is refused, like the scanner refuses such a benchmark."""
+    def load(t, mode, refresh):
+        f = synth(t)
+        if gap == 'same_day_gap':
+            f = f.drop(pd.Timestamp('2023-06-01'))
+        elif gap == 'missing_last_day' and t == '^HSI':
+            f = f.drop(pd.Timestamp('2023-12-29'))
+        elif gap == 'extra_saturday' and t == '^HSI':
+            f.loc[pd.Timestamp('2023-06-03')] = f.loc[pd.Timestamp('2023-06-02')]
+            f = f.sort_index()
+        return f
+    with pytest.raises(ValueError, match='恒指'):
+        runner.load_prefix('live', 'dev', loader=load, tickers=['0700.HK'])

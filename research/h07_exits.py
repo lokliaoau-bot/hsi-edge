@@ -6,7 +6,7 @@ machine can push to origin:
     python research/h07_exits.py --period dev [--reason "为什么重跑"]
     python research/h07_exits.py --period test --dev-run-id H07-dev-...      # once, ever
 Smoke test on synthetic prices (no checks, writes nothing):
-    python research/h07_exits.py --mode demo --period dev
+    python research/h07_exits.py --mode demo --period test   (synthetic data starts in 2024)
 
 Before any price is read, a real run must pass, in this order (each refusal exits 2 or 3):
 1. the pre-registration is verified against the live remote `main` (ls-remote SHA = origin/main,
@@ -129,9 +129,16 @@ def load_prefix(mode: str, period: str, refresh: bool = False, loader=None, tick
     if loader is None:
         def loader(t, m, r):
             return get_history(t, end, m, r, db_path=db_path)
+    from edge.calendar import sessions
     bench = loader(BENCHMARK, mode, refresh).loc[:end]
     if bench.empty:
         raise ValueError('恒指没有行情')
+    if mode == 'live' and bench.index[-1] != end:      # same rule as the scanner: no stale benchmark
+        raise ValueError(f'恒指没有 {end.date()} 的行情（数据截至 {bench.index[-1].date()}），不运行')
+    # Same check as edge/scanner.py: a gap in the benchmark would hide the same gap in a stock and let
+    # its 61-session completeness gate pass, and would distort relative strength. Refuse the whole run.
+    if not sessions(bench.index[0], bench.index[-1]).equals(bench.index):
+        raise ValueError('恒指历史缺少交易日或含非交易日 K 线，不运行')
     data_date = bench.index[-1]
     _, end = h07.period_bounds(period, data_date)
     bench = bench.loc[:end]
