@@ -18,12 +18,20 @@ def _valid_bar(bar):
 
 
 def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., annual_carry=0.05, max_gap_pct=.03, start=None, session_index=None):
+    """Production B3 fixed-target baseline; public signature and behavior unchanged."""
+    return _simulate(f, sig, cfg, horizon, fee_bps, slippage_bps, annual_carry,
+                     max_gap_pct, start, session_index)
+
+
+def _simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., annual_carry=0.05, max_gap_pct=.03, start=None, session_index=None, *, trend_ma=None):
     """T+1 scheduled session; audit every READY. Missing in-position bar blocks subsequent trades.
     Known zero volume is suspension: do not fill; expiry queues next tradable open.
     Unresolved trades are not counted as completed, never silently discarded.
     """
     vals=[fee_bps,slippage_bps,annual_carry,max_gap_pct]
     if not isinstance(horizon,int) or horizon<1 or not all(np.isfinite(vals)) or min(vals)<0 or slippage_bps>=10000: raise ValueError('Invalid execution parameters')
+    if trend_ma not in (None, 'ma10', 'ma20'): raise ValueError('Unregistered trend exit')
+    if trend_ma is not None and trend_ma not in f.columns: raise ValueError('Missing trend MA')
     rows=[]; audit=[]; free_at=pd.Timestamp.min; blocked=False
     if not f.index.is_monotonic_increasing or not f.index.is_unique: raise ValueError('Invalid bar index')
     cal=pd.DatetimeIndex(session_index) if session_index is not None else (sessions(f.index[0],f.index[-1]) if len(f) else pd.DatetimeIndex([]))
@@ -51,9 +59,9 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
         if abs(raw/r.close-1)>max_gap_pct: record('SKIPPED','ENTRY_GAP',entry_date); continue
         entry=raw*(1+side*slip); stop=float(r.stop); risk=side*(entry-stop)
         if not cfg.min_stop_pct<=risk/entry<=cfg.max_stop_pct: record('SKIPPED','STOP_DISTANCE',entry_date); continue
-        target=entry+side*cfg.reward_r*risk
-        if not np.isfinite(target) or target<=0: record('SKIPPED','INVALID_TARGET',entry_date); continue
-        expiry=j+horizon-1; exit_raw=None; reason='END_OF_DATA'
+        target=entry+side*cfg.reward_r*risk if trend_ma is None else None
+        if target is not None and (not np.isfinite(target) or target<=0): record('SKIPPED','INVALID_TARGET',entry_date); continue
+        expiry=j+horizon-1; exit_raw=None; reason='END_OF_DATA'; trend_pending=False
         for k in range(j,len(cal)):
             day=cal[k]
             if day not in f.index: reason='MISSING_HELD_BAR'; break
@@ -63,15 +71,27 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
             # Unchanged half-day bar may be a suspension: assume no exit that day (as for volume 0).
             if bool(bar.get('est_uncertain',False)): continue
             # Estimated half-day bar: only the close is real; never trade on the estimated range.
-            o,h,l=(bar.close,)*3 if bool(bar.get('est_bar',False)) else (bar.open,bar.high,bar.low)
+            estimated=bool(bar.get('est_bar',False))
+            # A queued MA exit needs a real opening print. A moved estimated bar
+            # is not proof of suspension, so neither skip nor invent its open.
+            if trend_ma is not None and estimated and (trend_pending or k>expiry):
+                reason='UNKNOWN_TREND_EXIT_OPEN'; break
+            o,h,l=(bar.close,)*3 if estimated else (bar.open,bar.high,bar.low)
             if side*(o-stop)<=0: exit_raw=o; reason='STOP_GAP'; break
-            if side*(o-target)>=0: exit_raw=target; reason='TARGET'; break
+            if target is not None and side*(o-target)>=0: exit_raw=target; reason='TARGET'; break
+            if trend_pending: exit_raw=o; reason='MA_EXIT'; break
             if k>expiry: exit_raw=o; reason='DEFERRED_TIME'; break
             stop_hit=l<=stop if side==1 else h>=stop
-            target_hit=h>=target if side==1 else l<=target
+            target_hit=target is not None and (h>=target if side==1 else l<=target)
             if stop_hit: exit_raw=stop; reason='STOP'; break
             if target_hit: exit_raw=target; reason='TARGET'; break
             if k==expiry: exit_raw=bar.close; reason='TIME'; break
+            if trend_ma is not None:
+                ma=bar[trend_ma]
+                if not np.isfinite(ma) or ma<=0: reason='INVALID_TREND_MA'; break
+                # Strict close condition, including the entry session. It can
+                # only schedule a future open; never exit at this close.
+                trend_pending=side*(bar.close-ma)<0
         if exit_raw is None:
             record('UNRESOLVED',reason,entry_date); blocked=True; continue
         exit_price=exit_raw*(1-side*slip); exit_date=cal[k]
