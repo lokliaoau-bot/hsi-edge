@@ -35,7 +35,12 @@ def exclusion_reason(f, date, bench_index):
     if len(zero): return f'近 61 个交易日有 {len(zero)} 天零成交（疑似停牌）：'+'、'.join(d.date().isoformat() for d in zero[:5])
     return '近 61 个交易日行情不完整'
 
-def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=get_prices,cfg=Config()):
+def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None,cfg=Config()):
+    # Freeze the exchange-session cutoff for the entire default scan.
+    if loader is None:
+        asof=pd.Timestamp.now(tz='UTC')
+        def loader(t, m, r):
+            return get_prices(t,m,r,now=asof)
     u=universe(); all_tickers=u.ticker.tolist(); selected=all_tickers if tickers is None else list(dict.fromkeys(tickers))
     if mode not in ('demo','live'): raise ValueError(f'未知数据模式：{mode}')
     if not selected: raise ValueError('没有选择股票')
@@ -54,7 +59,10 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=get_
         try:
             # Missing data and ordinary exclusions are different release conditions.
             try:
-                bars=loader(t,mode,refresh).loc[:date]
+                bars=loader(t,mode,refresh)
+                if mode=='live' and len(bars) and bars.index[-1]>date:
+                    raise StaleDataError(f'{t}：行情快照晚于基准 {date.date()}，拒绝混用')
+                bars=bars.loc[:date]
                 if bars.empty or bars.index[-1]!=date:
                     raise StaleDataError(f'{t}：无法确认 {date.date()} 的最新行情')
             except Exception as e:
