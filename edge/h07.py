@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from .backtest import simulate
-from .h07_protocol import paired_report
+from .h07_protocol import _validate, paired_report
 from .calendar import sessions
 from .research import COSTS, cluster_stats, summarize
 from .strategy import Config
@@ -36,7 +36,7 @@ VARIANTS = {
     'E02c': dict(exit_rule='fixed', reward=5.0, horizon=60, zh='固定 5R 目标，最多 60 天'),
 }
 SIMPLER_FIRST = ['E02c', 'E02b', 'E02a']   # tie-break when t is equal
-GATE = dict(min_delta=0.10, dev_t=2.4, min_n=200, test_t=1.5, cost_mult=1.5)
+GATE = dict(min_delta=0.10, dev_t=2.4, min_n=200, test_t=1.5, test_min_n=30, cost_mult=1.5)  # test_min_n: AGENTS.md rule 4
 ISOLATION_MARK = 'H07 数据隔离与口径补充'  # must be on origin/main before a real-data run
 
 
@@ -146,9 +146,10 @@ def evaluate(features: dict, signals: dict, period: str, data_date, cfg: Config 
     for name in names:
         v = VARIANTS[name]
         tr, unres, skipped, _ = runs[name, 1.0]
-        tr15 = runs[name, GATE['cost_mult']][0]
+        tr15, unres15, skipped15, _ = runs[name, GATE['cost_mult']]
         rec = dict(rule=v['zh'], own=own_stats(tr), own_cost15=own_stats(tr15), unresolved=len(unres),
-                   unresolved_list=unres[:50], skipped=skipped)
+                   unresolved_list=unres[:50], skipped=skipped,
+                   unresolved_cost15=len(unres15), skipped_cost15=skipped15)
         if name != CONTROL:
             p = paired(runs[CONTROL, 1.0][0], tr)
             rec['delta'] = delta_stats(p)
@@ -156,17 +157,39 @@ def evaluate(features: dict, signals: dict, period: str, data_date, cfg: Config 
             d = pd.to_datetime(p.signal_date)
             rec['delta_halves'] = {h: delta_stats(p.loc[(d >= a) & (d <= b)]) for h, (a, b) in HALVES.items()} if period == 'dev' else None
             rec['integrity'] = integrity_check(runs[CONTROL, 1.0][0], tr, out['window'], rec['delta'])
+            rec['integrity_cost15'] = integrity_check(runs[CONTROL, GATE['cost_mult']][0], tr15, out['window'],
+                                                      rec['delta_cost15'])
         out['variants'][name] = rec
     out['decision'] = decide(out)
     return out
 
 
+def _check_side(trades: pd.DataFrame, window: dict) -> None:
+    """One side on its own: valid fields, unique signal keys, inside the signal window and price cutoff."""
+    if trades.empty:
+        return
+    t = _validate(trades)
+    if (not t.signal_date.between(pd.Timestamp(window['first_signal']), pd.Timestamp(window['last_eligible_signal'])).all()
+            or not t.exit_date.le(pd.Timestamp(window['price_cutoff'])).all()):
+        raise ValueError('H07 trade crosses the research boundary')
+
+
 def integrity_check(control: pd.DataFrame, variant: pd.DataFrame, window: dict, delta: dict) -> dict | None:
-    """Independent cross-check with edge.h07_protocol (Codex, PR #12): every pair must share the entry
-    date, entry price and initial stop, and every trade must stay inside the signal window and the price
-    cutoff. Raises on any violation; also requires both implementations to give the same mean delta."""
-    if control.empty or variant.empty or window.get('last_eligible_signal') is None:
+    """Independent cross-check with edge.h07_protocol (Codex, PR #12), run for both cost levels: every
+    trade must have valid fields and stay inside the signal window and the price cutoff (checked on each
+    side alone, even when the other side is empty); every pair must share the entry date, entry price and
+    initial stop; both implementations must give the same pair count and mean delta. Raises otherwise."""
+    if window.get('last_eligible_signal') is None:
+        if len(control) or len(variant):
+            raise ValueError('H07 trades exist although no signal is eligible')
         return None
+    _check_side(control, window)
+    _check_side(variant, window)
+    if control.empty or variant.empty:
+        if delta.get('n'):
+            raise ValueError('H07 两套配对计算结果不一致')
+        return dict(control_completed=len(control), variant_completed=len(variant),
+                    control_unpaired=len(control), variant_unpaired=len(variant))
     rep = paired_report(control, variant, start=window['first_signal'], end=window['last_eligible_signal'],
                         exit_cutoff=window['price_cutoff'])
     if rep['n'] != delta.get('n') or (rep['n'] and not np.isclose(rep['mean'], delta['mean'], rtol=1e-12, atol=1e-12)):
@@ -193,9 +216,10 @@ def decide(res: dict) -> dict:
             sig = (hyp and _pos(own.get('mean')) and own.get('t') is not None and own['t'] >= GATE['dev_t']
                    and _pos(own15.get('mean')))
         else:
-            hyp = _pos(d.get('mean')) and d.get('t') is not None and d['t'] >= GATE['test_t']
-            sig = (hyp and _pos(own.get('mean')) and own.get('t') is not None and own['t'] >= GATE['test_t']
-                   and _pos(own15.get('mean')))
+            hyp = (d.get('n', 0) >= GATE['test_min_n'] and _pos(d.get('mean'))
+                   and d.get('t') is not None and d['t'] >= GATE['test_t'])
+            sig = (hyp and own.get('n', 0) >= GATE['test_min_n'] and _pos(own.get('mean'))
+                   and own.get('t') is not None and own['t'] >= GATE['test_t'] and _pos(own15.get('mean')))
         rows[name] = dict(hypothesis=bool(hyp), signal=bool(sig))
         if hyp:
             passed.append(name)
@@ -203,7 +227,19 @@ def decide(res: dict) -> dict:
     if passed:
         best = max(res['variants'][n]['delta']['t'] for n in passed)
         selected = next(n for n in SIMPLER_FIRST if n in passed and res['variants'][n]['delta']['t'] == best)
-    return dict(per_variant=rows, passed=passed, selected=selected)
+    return dict(scope='single_period', per_variant=rows, passed=passed, selected=selected)
+
+
+def final_verdict(dev_decision: dict, test_decision: dict, selected: str) -> dict:
+    """The pre-registered conclusion needs BOTH periods: "假设成立" = development gate and locked-test gate;
+    "可当信号" = development and locked-test absolute gates (each including 1.5x costs). One period alone
+    is never a conclusion."""
+    if selected not in SIMPLER_FIRST:
+        raise ValueError(f'未登记的变体：{selected}')
+    dv, tv = dev_decision['per_variant'][selected], test_decision['per_variant'][selected]
+    return dict(scope='final', variant=selected, hypothesis=bool(dv['hypothesis'] and tv['hypothesis']),
+                signal=bool(dv['signal'] and tv['signal']),
+                parts=dict(dev=dv, test=tv))
 
 
 def plain_summary(res: dict) -> str:
@@ -223,9 +259,17 @@ def plain_summary(res: dict) -> str:
             s += f"；同一批进场比对照多赚 {dm}（{d.get('n', 0)} 对，t {dt}）"
             s += '，达到门槛' if dec['per_variant'][name]['hypothesis'] else '，未达门槛'
         lines.append('- ' + s)
-    if dec['selected']:
-        nxt = '可以按预注册跑一次锁定检验期。' if per == 'dev' else '检验期也通过。'
-        lines.append(f"结论：{dec['selected']} 通过“假设成立”门槛，{nxt}")
+    fin = res.get('final')
+    if per == 'test' and fin:
+        name = fin['variant']
+        if fin['hypothesis']:
+            lines.append(f"最终结论：{name} 在开发期和锁定检验期都通过，“趋势离场改善结果”这个假设成立。"
+                         + ('而且策略本身扣成本后两期都赚钱，达到“可当信号”的门槛。' if fin['signal']
+                            else '但策略本身扣成本后还谈不上赚钱，手机版继续写“只能当观察工具”。'))
+        else:
+            lines.append(f"最终结论：{name} 在锁定检验期没有通过（样本不足 {GATE['test_min_n']} 对也算没通过），假设不成立。")
+    elif dec['selected']:
+        lines.append(f"本期结论：{dec['selected']} 通过开发期“假设成立”门槛，可以按预注册跑一次锁定检验期。这还不是最终结论。")
     else:
         most = max((rec['delta'].get('n', 0) for n, rec in res['variants'].items() if n != CONTROL), default=0)
         if per == 'dev' and most < GATE['min_n']:

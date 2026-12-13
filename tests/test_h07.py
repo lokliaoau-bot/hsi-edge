@@ -93,6 +93,15 @@ def test_invalid_ma_leaves_trade_unresolved():
     assert tr.empty and tr.attrs['audit'].reason.tolist() == ['INVALID_TREND_MA']
 
 
+def test_nullable_or_text_ma_is_unresolved_not_a_crash():
+    for bad in (pd.NA, 'n/a'):
+        f = bars([100, 102, 103, 104])
+        f['ma10'] = f['ma10'].astype(object)
+        f.loc[f.index[2], 'ma10'] = bad
+        tr = simulate(f, ready(f), horizon=60, exit_rule='ma10', **ZERO)
+        assert tr.empty and tr.attrs['audit'].reason.tolist() == ['INVALID_TREND_MA']
+
+
 def test_bad_exit_rule_or_missing_ma_column_raises():
     f = bars([100, 101, 102])
     with pytest.raises(ValueError):
@@ -230,6 +239,24 @@ def test_gate_fails_each_condition(bad):
     assert not d['per_variant']['E02a']['hypothesis'] and 'E02a' not in d['passed']
 
 
+def test_locked_period_needs_30_pairs():
+    res = fake('test')
+    res['variants'] = {k: v for k, v in res['variants'].items() if k in ('E01', 'E02b')}
+    res['variants']['E02b']['delta'] = stats(2, .5, 3.0)
+    assert not h07.decide(res)['per_variant']['E02b']['hypothesis']
+
+
+def test_final_verdict_needs_both_periods():
+    dev = dict(per_variant={'E02b': dict(hypothesis=True, signal=False)})
+    test = dict(per_variant={'E02b': dict(hypothesis=True, signal=True)})
+    v = h07.final_verdict(dev, test, 'E02b')
+    assert v['hypothesis'] and not v['signal']            # development absolute gate failed -> no signal
+    v = h07.final_verdict(dict(per_variant={'E02b': dict(hypothesis=False, signal=False)}), test, 'E02b')
+    assert not v['hypothesis']
+    with pytest.raises(ValueError):
+        h07.final_verdict(dev, test, 'E01')
+
+
 def test_test_period_gate():
     res = fake('test')
     res['variants'] = {k: v for k, v in res['variants'].items() if k in ('E01', 'E02b')}
@@ -239,38 +266,7 @@ def test_test_period_gate():
     assert h07.decide(res)['selected'] is None
 
 
-# ---------- runner guards ----------
-
-def test_live_run_refused_until_preregistration_is_on_main(monkeypatch, capsys):
-    monkeypatch.setattr(runner, 'preregistered_on_main', lambda: False)
-    import edge.scanner
-    monkeypatch.setattr(edge.scanner, 'scan_market', lambda *a, **k: pytest.fail('must not load data'))
-    assert runner.main(['--period', 'dev']) == 2
-    assert '预注册合并以后' in capsys.readouterr().err
-
-
-def test_dev_rerun_needs_a_reason(monkeypatch, tmp_path, capsys):
-    trials = tmp_path / 'TRIALS.csv'
-    runner.append_trials([dict(run_id='x', hypothesis='H07', variant='E01', period='dev')], trials)
-    monkeypatch.setattr(runner, 'TRIALS', trials)
-    monkeypatch.setattr(runner, 'preregistered_on_main', lambda: True)
-    import edge.scanner
-    monkeypatch.setattr(edge.scanner, 'scan_market', lambda *a, **k: pytest.fail('must not load data'))
-    assert runner.main(['--period', 'dev']) == 3
-    assert 'rerun-reason' in capsys.readouterr().err
-
-
-def test_test_period_needs_a_passed_live_dev_and_runs_once(tmp_path):
-    trials = tmp_path / 'TRIALS.csv'
-    ok = dict(hypothesis='H07', period='dev', mode='live', decision=dict(selected='E02b'))
-    assert runner.check_test_allowed(ok, trials) == 'E02b'
-    for bad in (dict(ok, mode='demo'), dict(ok, decision=dict(selected=None)), dict(ok, period='test')):
-        with pytest.raises(SystemExit):
-            runner.check_test_allowed(bad, trials)
-    runner.append_trials([dict(run_id='x', hypothesis='H07', variant='E02b', period='test')], trials)
-    with pytest.raises(SystemExit):
-        runner.check_test_allowed(ok, trials)
-
+# ---------- runner: trial rows (guards live in tests/test_h07_runner.py) ----------
 
 def test_trial_rows_record_failures_too(tmp_path):
     res = fake()
@@ -308,3 +304,24 @@ def test_integrity_check_refuses_a_changed_entry():
     v.loc[0, 'entry'] *= 1.01
     with pytest.raises(ValueError):
         h07.integrity_check(c[0], v, c[3], h07.delta_stats(h07.paired(c[0], v)))
+
+
+def test_stressed_cost_pairs_are_checked_and_disclosed():
+    f = with_ma(walk())
+    res = h07.evaluate({'X': f}, {'X': hand_signals(f)}, 'dev', '2024-06-28')
+    for n in ('E02a', 'E02b', 'E02c'):
+        rec = res['variants'][n]
+        assert rec['integrity_cost15'] is not None and 'unresolved_cost15' in rec and 'skipped_cost15' in rec
+
+
+def test_one_sided_trades_are_still_validated():
+    f = with_ma(walk())
+    c, _, _, window = h07.run_variant({'X': f}, {'X': hand_signals(f)}, 'E01', 'dev', '2024-06-28')
+    late = c.copy()
+    late.loc[0, 'exit_date'] = pd.Timestamp('2024-02-01')          # beyond the price cutoff
+    empty = c.iloc[0:0]
+    with pytest.raises(ValueError):
+        h07.integrity_check(late, empty, window, dict(n=0))
+    dup = pd.concat([c, c.iloc[[0]]], ignore_index=True)           # duplicated signal key
+    with pytest.raises(ValueError):
+        h07.integrity_check(empty, dup, window, dict(n=0))

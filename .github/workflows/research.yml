@@ -1,0 +1,58 @@
+# 研究实验（真实行情）：只能手动运行（Actions → 研究实验（真实行情）→ Run workflow），只用 main 上已审查合并的代码。
+# 程序自己先核对：远端 main 上有对应预注册；锁定检验期只能用研究记录里已完成并通过的开发期结果解锁。
+# 读任何行情之前，先在 research-ledger 分支预约这次运行（git push，原子；失败/中断也算一次，记录永不删除）。
+# Claude 的云端沙箱连不上 Yahoo，所以真实数据实验在 GitHub 的机器上跑。
+name: 研究实验（真实行情）
+on:
+  workflow_dispatch:
+    inputs:
+      period:
+        description: "dev = 开发期 2020–2023；test = 锁定检验期（每个假设只能跑一次）"
+        required: true
+        type: choice
+        options: [dev, test]
+      reason:
+        description: "开发期重跑的理由（第一次可留空；会写进研究记录）"
+        required: false
+        default: ""
+      dev_run_id:
+        description: "跑 test 时必填：研究记录里那次开发期的 run_id"
+        required: false
+        default: ""
+permissions:
+  contents: write          # 只用来往 research-ledger 分支追加记录；从不改 main、不强推
+concurrency:
+  group: research-ledger
+  cancel-in-progress: false
+jobs:
+  h07:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: 取远端 main（核对预注册）
+        run: git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+      - run: pip install -r requirements-lock.txt
+      - name: H07 ${{ inputs.period }}
+        env:
+          PERIOD: ${{ inputs.period }}
+          REASON: ${{ inputs.reason }}
+          DEV_RUN_ID: ${{ inputs.dev_run_id }}
+        run: |
+          python research/h07_exits.py --period "$PERIOD" --refresh --reason "$REASON" --dev-run-id "$DEV_RUN_ID"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: h07-${{ inputs.period }}
+          path: |
+            research/results/H07-*.json
+            research/TRIALS.csv
+          if-no-files-found: ignore

@@ -66,7 +66,10 @@ def _ensure_schema(conn):
     if 'adj_close' not in cols: conn.execute('ALTER TABLE bars ADD COLUMN adj_close REAL')  # v0.2 caches are refetched (basis mismatch)
 
 
-def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
+def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None, require_latest=True):
+    """require_latest=False is for history research only (H07): a stock whose source lacks the latest
+    session still returns its validated history, so a missing 2026 bar cannot remove it from a 2020–2023
+    sample. That incomplete download is never written to the cache and never used by the scanner."""
     if mode=='demo': return demo(ticker)
     if mode!='live': raise ValueError('Unknown data mode')
     if ticker not in set(universe().ticker)|{BENCHMARK}: raise ValueError('Ticker outside universe')
@@ -95,8 +98,12 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
         if len(raw) and raw.index[-1]>expected:
             raise ValueError(f'{ticker}：数据源返回晚于 {expected.date()} 的行情，拒绝混用不同时点快照')
         f=clean(adjust_dividends(raw))
-        if f.empty or f.index[-1]!=expected: raise StaleDataError(f'{ticker}：数据源还没有 {expected.date()} 的行情，不用旧数据代替（missing latest completed session）')
+        if f.empty: raise StaleDataError(f'{ticker}：数据源没有可用行情')
         if not f.index.isin(sessions(f.index[0],expected)).all(): raise ValueError('Unexpected non-session bar')
+        if f.index[-1]!=expected:
+            if require_latest: raise StaleDataError(f'{ticker}：数据源还没有 {expected.date()} 的行情，不用旧数据代替（missing latest completed session）')
+            f.attrs.update(fetched_at=pd.Timestamp.now(tz='UTC').isoformat(),source='yfinance',basis=BASIS,incomplete_latest=True)
+            return f   # history only: not cached, never presented as current data
         store=raw.loc[f.index]  # unadjusted values of exactly the validated rows
         fetched=pd.Timestamp.now(tz='UTC').isoformat()
         # Re-check under the write lock: another scan may have saved a newer session

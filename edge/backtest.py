@@ -90,7 +90,8 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
             if target_hit: exit_raw=target; reason='TARGET'; break
             if k==expiry: exit_raw=bar.close; reason='TIME'; break
             if trail is not None:
-                ma=float(bar[trail])
+                try: ma=float(bar[trail])
+                except (TypeError, ValueError, OverflowError): ma=np.nan   # pd.NA, text: not a usable MA
                 if not np.isfinite(ma) or ma<=0: reason='INVALID_TREND_MA'; break
                 if side*(bar.close-ma)<0: trend_exit=True
         if exit_raw is None:

@@ -1,67 +1,145 @@
 """H07 trend-exit experiment, exactly as pre-registered in research/PREREGISTRATION.md.
 
-Run (real data, development period first):
-    python research/h07_exits.py --period dev
-Then, only if the development result says a variant passed, once:
-    python research/h07_exits.py --period test --dev-result research/results/h07_dev_<date>.json
-Smoke test on synthetic prices (writes nothing to TRIALS.csv or research/results/):
+Real data runs only from GitHub (Actions -> "研究实验（真实行情）" -> Run workflow), from `main`,
+because the Claude cloud sandbox cannot reach Yahoo. Locally the same command works when the
+machine can push to origin:
+    python research/h07_exits.py --period dev [--reason "为什么重跑"]
+    python research/h07_exits.py --period test --dev-run-id H07-dev-...      # once, ever
+Smoke test on synthetic prices (no checks, writes nothing):
     python research/h07_exits.py --mode demo --period dev
 
-Guards: refuses real data until the H07 isolation section is on origin/main (exit 2); refuses to
-re-run the development period without --rerun-reason (exit 3); refuses the test period unless the
-development file passed and TRIALS.csv has no earlier H07 test-period row.
-Real Yahoo data is blocked in the Claude cloud sandbox, so the tests workflow runs this on GitHub
-(job h07, PR branches claude/h07*) and uploads the JSON and TRIALS.csv as an artifact.
+Before any price is read, a real run must pass, in this order (each refusal exits 2 or 3):
+1. the pre-registration is verified against the live remote `main` (ls-remote SHA = origin/main,
+   H07 and its isolation section present there, working-tree file byte-identical to main's);
+2. test period only: the development result is read from the shared ledger, its hash checked, its
+   decision recomputed here, and the code and pre-registration must be the ones it ran with;
+3. the run is reserved on the shared ledger branch `research-ledger` (edge/ledger.py): the locked
+   test period once per hypothesis ever, development re-runs only with a written reason.
+Data isolation: every stock of the frozen 95-name snapshot and the benchmark are cut at the period's
+last usable session BEFORE features and signals are computed; no current-scan eligibility is used.
 """
 from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pandas as pd
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from edge import h07  # noqa: E402
+from edge.ledger import Ledger, LedgerError  # noqa: E402
 
 TRIALS = ROOT / 'research' / 'TRIALS.csv'
 RESULTS = ROOT / 'research' / 'results'
+PREREG = 'research/PREREGISTRATION.md'
+REMOTE_REPO = 'github.com/lokliaoau-bot/hsi-edge'
+CODE_FILES = ['edge/h07.py', 'edge/h07_protocol.py', 'edge/backtest.py', 'edge/strategy.py', 'edge/calendar.py',
+              'research/h07_exits.py']
 FIELDS = ['run_id', 'run_utc', 'hypothesis', 'variant', 'period', 'commit', 'data_date', 'n', 'mean_r', 't',
           'delta_r', 'delta_t', 'decision', 'notes']
 
 
-def git(*args: str) -> str | None:
+class Refused(SystemExit):
+    """A guard failed: nothing was reserved and no price was read."""
+
+
+def git(root: Path, *args: str) -> str | None:
     try:
-        return subprocess.run(['git', *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        return subprocess.run(['git', *args], cwd=root, capture_output=True, text=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError):
         return None
 
 
-def preregistered_on_main() -> bool:
-    text = git('show', 'origin/main:research/PREREGISTRATION.md')
-    return bool(text) and '## H07 趋势离场' in text and h07.ISOLATION_MARK in text
+def code_hash(root: Path = ROOT) -> str:
+    h = hashlib.sha256()
+    for rel in CODE_FILES:
+        h.update(rel.encode() + b'\0' + (root / rel).read_bytes() + b'\0')
+    return h.hexdigest()
 
 
-def already_run(period: str, path: Path) -> bool:
-    if not path.exists():
-        return False
-    with path.open(encoding='utf-8') as fh:
-        return any(r.get('hypothesis') == h07.HYPOTHESIS and r.get('period') == period for r in csv.DictReader(fh))
+def verify_preregistration(root: Path = ROOT, remote: str = 'origin', expect_repo: str | None = REMOTE_REPO) -> dict:
+    """Fail closed unless the live remote main carries the H07 pre-registration and this checkout uses it verbatim."""
+    url = (git(root, 'remote', 'get-url', remote) or '').strip()
+    if expect_repo and expect_repo not in url:
+        raise Refused(f'未运行：远端 {remote} 不是 {expect_repo}（{url or "无"}）')
+    live = git(root, 'ls-remote', remote, 'refs/heads/main')
+    if not live or not live.split():
+        raise Refused('未运行：连不上远端 main，无法核对预注册')
+    sha = live.split()[0]
+    tracked = (git(root, 'rev-parse', f'{remote}/main') or '').strip()
+    if tracked != sha:
+        raise Refused(f'未运行：本地的 {remote}/main（{tracked[:7] or "没有"}）不是远端最新的 main（{sha[:7]}），先 git fetch')
+    text = git(root, 'show', f'{sha}:{PREREG}')
+    if not text or '## H07 趋势离场' not in text or h07.ISOLATION_MARK not in text:
+        raise Refused('未运行：远端 main 上的 research/PREREGISTRATION.md 还没有 H07 及其数据隔离补充。预注册合并以后才能跑真实数据。')
+    main_bytes = subprocess.run(['git', 'show', f'{sha}:{PREREG}'], cwd=root, capture_output=True, check=True).stdout
+    if (root / PREREG).read_bytes() != main_bytes:
+        raise Refused('未运行：本地的 research/PREREGISTRATION.md 和远端 main 不一致（门槛可能被改过）')
+    return dict(main_sha=sha, prereg_sha256=hashlib.sha256(main_bytes).hexdigest())
 
 
-def check_test_allowed(dev_result: dict, trials: Path) -> str:
-    """Return the variant to test, or raise SystemExit with the reason."""
-    if dev_result.get('hypothesis') != h07.HYPOTHESIS or dev_result.get('period') != 'dev' or dev_result.get('mode') != 'live':
-        raise SystemExit('开发期结果文件不对（必须是真实数据的 H07 开发期结果）')
-    selected = (dev_result.get('decision') or {}).get('selected')
-    if not selected:
-        raise SystemExit('开发期没有变体通过门槛：按预注册不跑锁定检验期')
-    if already_run('test', trials):
-        raise SystemExit('TRIALS.csv 已有 H07 锁定检验期记录：检验期只能跑一次')
-    return selected
+def trusted_dev(ledger: Ledger, run_id: str, meta: dict) -> tuple[str, dict]:
+    """Selected variant and development decision, only from a completed ledger record that this code re-derives."""
+    try:
+        row, res = ledger.result(run_id)
+    except LedgerError as e:
+        raise Refused(f'未运行：{e}')
+    if row['hypothesis'] != h07.HYPOTHESIS or row['period'] != 'dev' or res.get('mode') != 'live' \
+            or res.get('hypothesis') != h07.HYPOTHESIS or res.get('period') != 'dev':
+        raise Refused('未运行：这条记录不是真实数据的 H07 开发期结果')
+    if row['prereg_sha256'] != meta['prereg_sha256']:
+        raise Refused('未运行：开发期跑的时候用的预注册和现在的不一样')
+    if row['code_hash'] != meta['code_hash']:
+        raise Refused('未运行：开发期之后实验代码改过；锁定检验期必须用同一份代码')
+    recomputed = h07.decide(res)
+    if recomputed['selected'] != (res.get('decision') or {}).get('selected') or \
+            recomputed['per_variant'] != (res.get('decision') or {}).get('per_variant'):
+        raise Refused('未运行：记录里的开发期结论和按数据重算的不一致')
+    selected = recomputed['selected']
+    if selected not in h07.SIMPLER_FIRST:
+        raise Refused('未运行：开发期没有变体通过门槛，按预注册不跑锁定检验期')
+    return selected, recomputed
+
+
+def load_prefix(mode: str, period: str, refresh: bool = False, loader=None, tickers=None, cfg=None):
+    """Features and signals of every stock computed on prices cut at the period's last usable session.
+
+    The benchmark is loaded first; its last bar is the data date. Each stock's history (latest bar not
+    required, so a 2026 gap cannot drop a stock from a 2020–2023 sample) is cut at the period end before
+    features() sees it. Failures are recorded per stock; nothing is filtered by today's scan."""
+    from edge.data import BENCHMARK, get_prices, universe
+    from edge.strategy import Config, features, signals
+    cfg = cfg or Config()
+    if loader is None:
+        asof = pd.Timestamp.now(tz='UTC')
+
+        def loader(t, m, r):
+            return get_prices(t, m, r, now=asof, require_latest=False)
+    bench_full = loader(BENCHMARK, mode, refresh)
+    if bench_full.empty:
+        raise ValueError('恒指没有行情')
+    data_date = bench_full.index[-1]
+    start, end = h07.period_bounds(period, data_date)
+    bench = bench_full.loc[:end]
+    feats, sigs, failures = {}, {}, {}
+    for t in (tickers if tickers is not None else universe().ticker.tolist()):
+        try:
+            raw = loader(t, mode, refresh).loc[:end]          # cut BEFORE any feature is computed
+            if len(raw) < 65:
+                failures[t] = f'截止 {end.date()} 只有 {len(raw)} 根日线'
+                continue
+            f = features(raw, bench, cfg)
+            feats[t], sigs[t] = f, signals(f, cfg)
+        except Exception as e:                                # recorded, never silently dropped
+            failures[t] = f'{type(e).__name__}: {e}'
+    return feats, sigs, failures, data_date
 
 
 def fmt(x):
@@ -97,52 +175,65 @@ def append_trials(rows: list[dict], path: Path) -> None:
         w.writerows(rows)
 
 
-def main(argv=None) -> int:
+def main(argv=None, ledger: Ledger | None = None) -> int:
     p = argparse.ArgumentParser()
     p.add_argument('--mode', choices=['live', 'demo'], default='live')
     p.add_argument('--period', choices=['dev', 'test'], required=True)
-    p.add_argument('--dev-result', help='开发期结果 JSON（跑检验期时必填）')
+    p.add_argument('--reason', default='', help='开发期重跑的理由（会写进研究记录）')
+    p.add_argument('--dev-run-id', default='', help='锁定检验期必填：研究记录里那次开发期的 run_id')
     p.add_argument('--refresh', action='store_true')
-    p.add_argument('--rerun-reason', default='', help='开发期已有记录时重跑的理由（例如修了 bug），会写进 TRIALS.csv')
     a = p.parse_args(argv)
-    live = a.mode == 'live'
-    if live and not preregistered_on_main():
-        print('未运行：origin/main 上的 research/PREREGISTRATION.md 还没有 H07 及其数据隔离补充。'
-              '预注册合并以后才能跑真实数据。', file=sys.stderr)
-        return 2
-    if live and a.period == 'dev' and already_run('dev', TRIALS) and not a.rerun_reason:
-        print('未运行：TRIALS.csv 已有 H07 开发期记录。重跑要写 --rerun-reason（会记进 TRIALS.csv，算一次新试验）。',
-              file=sys.stderr)
-        return 3
-    only = list(h07.VARIANTS)
-    if a.period == 'test':
-        if not a.dev_result:
-            raise SystemExit('跑锁定检验期要给 --dev-result')
-        selected = check_test_allowed(json.loads(Path(a.dev_result).read_text(encoding='utf-8')), TRIALS) if live else 'E02c'
-        only = [h07.CONTROL, selected]
-
-    from edge.scanner import scan_market
-    scan = scan_market(a.mode, refresh=a.refresh)
-    res = h07.evaluate(scan.features, scan.signals, a.period, scan.date, names=only)
-    run_utc = datetime.now(timezone.utc).isoformat(timespec='seconds')
-    data_date = str(scan.date.date())
-    commit = (git('rev-parse', '--short', 'HEAD') or 'unknown').strip()
-    res.update(mode=a.mode, data_date=data_date, run_utc=run_utc, commit=commit, covered=len(scan.features),
-               requested=len(scan.requested), excluded=scan.errors, summary_zh=h07.plain_summary(res))
-    print(res['summary_zh'])
-    if not live:
-        print('（合成数据冒烟测试：不写 TRIALS.csv，不存结果）')
+    if a.mode == 'demo':                                        # smoke test only: no checks, no writes
+        names = [h07.CONTROL, 'E02c'] if a.period == 'test' else None
+        feats, sigs, failures, data_date = load_prefix('demo', a.period)
+        res = h07.evaluate(feats, sigs, a.period, data_date, names=names)
+        print(h07.plain_summary(res))
+        print('（合成数据冒烟测试：不检查预注册，不预约，不写任何记录）')
         return 0
+
+    try:
+        meta = verify_preregistration()
+        meta.update(code_sha=(git(ROOT, 'rev-parse', 'HEAD') or 'unknown').strip(), code_hash=code_hash())
+        ledger = ledger or Ledger(ROOT)
+        names, dev_decision, selected = None, None, None
+        if a.period == 'test':
+            if not a.dev_run_id:
+                raise Refused('未运行：跑锁定检验期要给 --dev-run-id')
+            selected, dev_decision = trusted_dev(ledger, a.dev_run_id, meta)
+            names = [h07.CONTROL, selected]
+    except Refused as e:
+        print(e.code, file=sys.stderr)
+        return 2
+    try:
+        run_id = ledger.reserve(h07.HYPOTHESIS, a.period, meta, a.reason)
+    except LedgerError as e:
+        print(f'未运行：{e}', file=sys.stderr)
+        return 3
+    print('研究记录已预约：', run_id)
+    try:
+        feats, sigs, failures, data_date = load_prefix('live', a.period, a.refresh)
+        res = h07.evaluate(feats, sigs, a.period, data_date, names=names)
+        if a.period == 'test':
+            res['final'] = h07.final_verdict(dev_decision, res['decision'], selected)
+            res['dev_run_id'] = a.dev_run_id
+        run_utc = datetime.now(timezone.utc).isoformat(timespec='seconds')
+        res.update(mode='live', run_id=run_id, run_utc=run_utc, data_date=str(data_date.date()), loaded=len(feats),
+                   failures=failures, **meta)
+        res['summary_zh'] = h07.plain_summary(res)
+        ledger.complete(run_id, res, res['summary_zh'])
+    except Exception as e:
+        try:
+            ledger.fail(run_id, f'{type(e).__name__}: {e}')
+        finally:
+            raise
+    print(res['summary_zh'])
     RESULTS.mkdir(parents=True, exist_ok=True)
-    out = RESULTS / f'h07_{a.period}_{data_date}.json'
-    out.write_text(json.dumps(res, ensure_ascii=False, indent=2, default=str), encoding='utf-8')
-    run_id = f"H07-{a.period}-{run_utc.replace(':', '').replace('-', '')[:15]}"
-    rows = trial_rows(res, run_id, run_utc, commit, data_date, only)
-    if a.rerun_reason:
-        for r in rows:
-            r['notes'] += f'; rerun: {a.rerun_reason}'
-    append_trials(rows, TRIALS)
-    print('saved', out.relative_to(ROOT), '| TRIALS.csv +', len(only), 'rows')
+    out = RESULTS / f'{run_id}.json'                           # one file per run: never overwritten
+    with out.open('x', encoding='utf-8') as fh:
+        json.dump(res, fh, ensure_ascii=False, indent=2, default=str)
+    append_trials(trial_rows(res, run_id, run_utc, meta['code_sha'][:7], res['data_date'], names or list(h07.VARIANTS)),
+                  TRIALS)
+    print('saved', out.relative_to(ROOT), '| research-ledger:', run_id)
     return 0
 
 

@@ -60,6 +60,13 @@
 - GitHub 流程：`tests.yml`（PR 测试）、`deploy.yml`（合并 main 即测试 + 真实行情生成 + 上线；交易日自动刷新）、`claude.yml`（Claude 审查 Codex 的 PR / @claude / 一键改进）、`AGENTS.md`（Codex 规则）、`docs/AI_WORKFLOW.md`。
 
 ## 已验证（真实命令）
+- 2026-12-13（Codex 审查 PR #13 @165681a，4 个 P0 + 3 个 P1）：
+  - P0-1 数据入口：`research/h07_exits.py` 不再用当天 `scan_market` 选股；按 95 只冻结名单逐只读行情（`get_prices(require_latest=False)`：缺最新一天不再把股票踢出历史研究，这种不完整下载不写缓存），**先截到期末再算特征和信号**，基准同样截断，失败逐只记录。
+  - P0-2 预注册核对：`git ls-remote` 的远端 main SHA 必须等于本地 `origin/main`，远端 main 的预注册含 H07 及隔离补充，本地文件与之逐字节相同；记录 main SHA 和预注册哈希。
+  - P0-3 防重复：新模块 `edge/ledger.py`，研究记录在远端 `research-ledger` 分支，读数据前先 `git push` 预约（原子，抢输的一方重读后再判断）；锁定检验期每个假设只能预约一次（失败/中断也算），开发期重跑必须写理由；结果按 run_id 只写一次、带 SHA-256，不覆盖。真实数据只能在 main 上手动运行新工作流 `research.yml`；`tests.yml` 里每次推送自动跑的 h07 job 已删除。
+  - P0-4 检验期准入：只接受研究记录里已完成的开发期 run_id；核对哈希、预注册哈希、实验代码哈希，按记录里的数据重算结论，被选变体必须是 E02a/b/c 之一；任意 JSON 不能解锁。
+  - P1-5 最终结论 `final_verdict()` 要求开发期和锁定检验期两级门槛同时满足；检验期配对或样本 < 30 不算通过。P1-6 1.5 倍成本组同样做独立配对检查并披露未了结/跳过；一边为空也逐笔核对字段和边界。P1-7 均线为 pd.NA/文字时记“未了结”而不是崩溃。
+  - `python -m pytest -q` → 217 passed；`python build_site.py --mode demo --reps 2` → 95/95。反向检查（逐项拿掉保护）：不截断 → 4 条失败；检验期可重复 → 3 条；不核对远端新鲜度 → 2 条；不重算开发期结论 → 1 条；推送抢输不重试 → 1 条；不逐字节核对预注册 → 1 条。
 - 2026-12-13：采纳 Codex PR #14 的两条更严格做法：趋势离场排队到半日市估计 K 线（没有真实开盘价）或均线值无效时，这笔记“未了结”，不假设价格。`python -m pytest -q` → 189 passed；拿掉这两处 → 2 条新测试失败。
 - 2026-12-13（PR #12 合并进 base 之后）：把 base merge 进本 PR，`simulate()` 的目标检查只对固定目标离场生效（趋势离场不设目标）；H07 评估里加了与 `edge/h07_protocol.py` 的独立交叉检查（同一配对必须进场日、进场价、初始止损一致，且不越界；两套算出的 Δ 必须相同）。`python -m pytest -q` → 187 passed；拿掉交叉检查 → `test_evaluate_cross_checks_pairs_with_h07_protocol` 失败。
 - 2026-12-13：`python -m pytest -q` → 110 passed（PR #2 的 84 + Codex 第二轮 2 + H07 24）。反向检查：拿掉清除跨界信号 → `test_purge_line_is_the_60th_session_after_entry` 失败；同时拿掉价格截止 → 3 个隔离测试失败（含 Codex 的反例：改 2024-01-02 最高价不能改变开发期结果）；用旧 `backtest.py` → 10 个离场测试失败。`python research/h07_exits.py --mode demo --period test --dev-result x` 冒烟通过（合成数据 2024 年起，开发期 0 笔属正常）。真实数据：云端连不上 Yahoo（代理 403），**未运行**，也不应在预注册合并前运行。

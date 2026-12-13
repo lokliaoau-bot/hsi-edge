@@ -1,0 +1,195 @@
+"""Shared, append-only record of real-data research runs (branch `research-ledger` on origin).
+
+Why: a local CSV cannot stop a second look at the locked test period. Two processes can both read
+an empty file, and a CI checkout never sees an artifact uploaded by an earlier run. Here every
+real-data run is RESERVED on the remote branch before any price is read, and the reservation is a
+plain `git push` of one new commit. Git refuses a non-fast-forward push, so of two concurrent
+reservations only one lands; the other re-reads the ledger and re-checks the rules. A reservation
+is never removed: a crashed or failed run still uses up its attempt. Results are written once
+under results/<run_id>.json with their SHA-256 in trials.csv; an existing result is never replaced.
+
+Rules enforced here (research/PREREGISTRATION.md):
+- locked test period: at most one reservation per hypothesis, ever (any status);
+- development period: a second or later run needs a written reason, recorded in the row.
+Standard library + git only. Never force-pushes, never rewrites history.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import subprocess
+import tempfile
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+BRANCH = 'research-ledger'
+FIELDS = ['run_id', 'utc', 'hypothesis', 'period', 'status', 'code_sha', 'main_sha', 'prereg_sha256',
+          'code_hash', 'reason', 'result_file', 'result_sha256', 'summary']
+IDENT = ['-c', 'user.name=hsi-edge-research', '-c', 'user.email=research@users.noreply.github.com']
+
+
+class LedgerError(RuntimeError):
+    """The ledger refused the request or could not be reached: do not read any data."""
+
+
+def _git(cwd, *args, check=True):
+    r = subprocess.run(['git', *args], cwd=cwd, capture_output=True, text=True)
+    if check and r.returncode:
+        raise LedgerError(f"git {' '.join(args[:2])} 失败：{(r.stderr or r.stdout).strip()[:300]}")
+    return r
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+class Ledger:
+    def __init__(self, repo: Path, remote: str = 'origin', branch: str = BRANCH, attempts: int = 3):
+        self.repo, self.remote, self.branch, self.attempts = Path(repo), remote, branch, attempts
+
+    # ---- reading -------------------------------------------------------------------------
+    def _checkout(self, tmp: Path) -> Path:
+        """Fresh copy of the remote ledger in a temporary worktree; an empty one if the branch is new."""
+        work = tmp / 'ledger'
+        fetched = _git(self.repo, 'fetch', '--no-tags', self.remote, f'+refs/heads/{self.branch}:refs/ledger/{self.branch}',
+                       check=False)
+        exists = fetched.returncode == 0
+        if not exists and "couldn't find remote ref" not in (fetched.stderr + fetched.stdout).lower():
+            raise LedgerError(f'读不到远端研究记录：{(fetched.stderr or fetched.stdout).strip()[:300]}')
+        self._orphan = None
+        if exists:
+            _git(self.repo, 'worktree', 'add', '--detach', str(work), f'refs/ledger/{self.branch}')
+        else:                                   # first record: an empty history of its own
+            self._orphan = f'ledger-new-{uuid.uuid4().hex[:8]}'
+            _git(self.repo, 'worktree', 'add', '--detach', str(work), 'HEAD')
+            _git(work, 'checkout', '-q', '--orphan', self._orphan)
+            _git(work, 'rm', '-rfq', '--cached', '.')
+            for p in work.iterdir():
+                if p.name != '.git':
+                    subprocess.run(['rm', '-rf', str(p)], check=True)
+        return work
+
+    def _cleanup(self, work: Path):
+        _git(self.repo, 'worktree', 'remove', '--force', str(work), check=False)
+        _git(self.repo, 'worktree', 'prune', check=False)
+        if getattr(self, '_orphan', None):
+            _git(self.repo, 'branch', '-D', self._orphan, check=False)
+
+    @staticmethod
+    def _rows(work: Path) -> list[dict]:
+        p = work / 'trials.csv'
+        if not p.exists():
+            return []
+        with p.open(encoding='utf-8', newline='') as fh:
+            return list(csv.DictReader(fh))
+
+    def rows(self) -> list[dict]:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = self._checkout(Path(tmp))
+            try:
+                return self._rows(work)
+            finally:
+                self._cleanup(work)
+
+    # ---- writing -------------------------------------------------------------------------
+    def _append_and_push(self, build, message: str):
+        """build(work, rows) -> (new_rows, extra_files) or raises LedgerError. Retries on a lost race."""
+        last = None
+        for _ in range(self.attempts):
+            with tempfile.TemporaryDirectory() as tmp:
+                work = self._checkout(Path(tmp))
+                try:
+                    new_rows, files = build(work, self._rows(work))
+                    p = work / 'trials.csv'
+                    write_header = not p.exists()
+                    with p.open('a', encoding='utf-8', newline='') as fh:
+                        w = csv.DictWriter(fh, fieldnames=FIELDS)
+                        if write_header:
+                            w.writeheader()
+                        w.writerows(new_rows)
+                    for rel, data in files.items():
+                        target = work / rel
+                        if target.exists():
+                            raise LedgerError(f'{rel} 已存在：研究结果只写一次，不覆盖')
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(data)
+                    _git(work, 'add', '-A')
+                    _git(work, *IDENT, 'commit', '-q', '-m', message)
+                    pushed = _git(work, 'push', self.remote, f'HEAD:refs/heads/{self.branch}', check=False)
+                    if pushed.returncode == 0:
+                        return new_rows
+                    last = (pushed.stderr or pushed.stdout).strip()[:300]
+                finally:
+                    self._cleanup(work)
+        raise LedgerError(f'研究记录推送失败（可能有人同时在跑）：{last}')
+
+    def reserve(self, hypothesis: str, period: str, meta: dict, reason: str = '') -> str:
+        run_id = f"{hypothesis}-{period}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:6]}"
+
+        def build(work, rows):
+            mine = [r for r in rows if r['hypothesis'] == hypothesis and r['period'] == period]
+            if period == 'test' and mine:
+                raise LedgerError(f'{hypothesis} 的锁定检验期已经预约过（{mine[0]["run_id"]}，状态 {mine[0]["status"]}）：只能跑一次')
+            if period == 'dev' and mine and not reason.strip():
+                raise LedgerError(f'{hypothesis} 的开发期已有 {len({r["run_id"] for r in mine})} 次记录：重跑必须写理由')
+            row = {k: '' for k in FIELDS}
+            row.update(run_id=run_id, utc=datetime.now(timezone.utc).isoformat(timespec='seconds'),
+                       hypothesis=hypothesis, period=period, status='reserved', reason=reason.strip(),
+                       **{k: meta.get(k, '') for k in ('code_sha', 'main_sha', 'prereg_sha256', 'code_hash')})
+            return [row], {}
+
+        self._append_and_push(build, f'reserve {run_id}')
+        return run_id
+
+    def _finish(self, run_id: str, status: str, summary: str, result: dict | None):
+        def build(work, rows):
+            mine = [r for r in rows if r['run_id'] == run_id]
+            if not mine:
+                raise LedgerError(f'没有找到预约 {run_id}')
+            if any(r['status'] in ('completed', 'failed') for r in mine):
+                raise LedgerError(f'{run_id} 已经结束，不能再写')
+            row = dict(mine[0])
+            row.update(utc=datetime.now(timezone.utc).isoformat(timespec='seconds'), status=status,
+                       summary=summary.replace('\n', ' ')[:500])
+            files = {}
+            if result is not None:
+                data = json.dumps(result, ensure_ascii=False, indent=2, default=str).encode('utf-8')
+                rel = f'results/{run_id}.json'
+                files[rel] = data
+                row.update(result_file=rel, result_sha256=sha256(data))
+            return [row], files
+
+        self._append_and_push(build, f'{status} {run_id}')
+
+    def complete(self, run_id: str, result: dict, summary: str):
+        self._finish(run_id, 'completed', summary, result)
+
+    def fail(self, run_id: str, error: str):
+        self._finish(run_id, 'failed', error, None)
+
+    def result(self, run_id: str) -> tuple[dict, dict]:
+        """(completed row, result JSON) after checking the stored SHA-256."""
+        with tempfile.TemporaryDirectory() as tmp:
+            work = self._checkout(Path(tmp))
+            try:
+                done = [r for r in self._rows(work) if r['run_id'] == run_id and r['status'] == 'completed']
+                if len(done) != 1:
+                    raise LedgerError(f'{run_id} 不是一次已完成的记录')
+                row = done[0]
+                data = (work / row['result_file']).read_bytes()
+                if sha256(data) != row['result_sha256']:
+                    raise LedgerError(f'{run_id} 的结果文件和记录的哈希不一致')
+                return row, json.loads(data.decode('utf-8'))
+            finally:
+                self._cleanup(work)
+
+
+def to_csv(rows: list[dict]) -> str:
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=FIELDS)
+    w.writeheader()
+    w.writerows(rows)
+    return buf.getvalue()

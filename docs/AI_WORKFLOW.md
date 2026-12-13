@@ -45,6 +45,7 @@ tests 跑测试 + 另一个 AI 自动审查
 | **Merge pull request** | PR 页面 | 合并 → 自动测试并上线新版手机 App |
 | **Run workflow：上线手机版** | Actions → 上线手机版 | 立即用最新行情重新生成（平时每个交易日香港 18:40 自动跑） |
 | **Run workflow：Claude 审查与改进** | Actions → Claude 审查与改进 | 填一句需求，Claude 开分支写代码并开 PR，之后 Codex 自动审查 |
+| **Run workflow：研究实验（真实行情）** | Actions → 研究实验（真实行情） | 只在 main 上能跑。按预注册跑真实数据实验（如 H07 开发期）；读数据前先在 `research-ledger` 分支登记，锁定检验期每个假设只能跑一次 |
 
 也可以直接在 PR 里评论：`@codex review`（Codex 复审）、`@codex 修复这些意见`（Codex 修改）、`@claude 处理审查意见`（Claude 修改）。
 
