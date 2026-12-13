@@ -179,3 +179,31 @@ def purge_candidates(signals, *, start, end, exit_cutoff):
                           horizon_end=last))
     return signals.iloc[keep].copy(), pd.DataFrame(
         audit, columns=['row','date','reason','entry_session','horizon_end'])
+
+
+def final_evidence(development_normal, development_stress, locked_normal,
+                   development_absolute, development_absolute_stress,
+                   locked_absolute, locked_absolute_stress):
+    """Evaluate the two preregistered statistical tiers, without authorizing use.
+
+    Inputs are summary dictionaries, not evidence of data provenance or a
+    valid one-time run. Locked results must be from the selected variant.
+    A missing or nonfinite statistic never passes.
+    """
+    def positive(summary, threshold=None):
+        m = summary.get('mean')
+        t = summary.get('t')
+        return bool(summary.get('n', 0)>0 and m is not None and
+                    np.isfinite(m) and m>0 and
+                    (threshold is None or (t is not None and
+                     np.isfinite(t) and t>=threshold)))
+    dev = development_pass(development_normal, development_stress)
+    relative = dev and positive(locked_normal, 1.5)
+    absolute = (relative and positive(development_absolute, 2.4)
+                and positive(locked_absolute, 1.5)
+                and positive(development_absolute_stress)
+                and positive(locked_absolute_stress))
+    return dict(development_relative_pass=dev,
+                relative_hypothesis_pass=relative,
+                absolute_statistical_pass=absolute,
+                production_authorized=False)
