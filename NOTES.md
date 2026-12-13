@@ -1,13 +1,13 @@
 # HSI Edge 自动续做 — 交接笔记（每次自动运行开始时读、结束时更新）
 
-## 当前状态（2026-12-13 下午，交互会话写入）
-- PR #1 `claude/round3-phone-app` → main，head 1816fa1。等 Codex 复审（我的回复 7666622709）+ 用户 Merge。
-- PR #2 `claude/methodology-journal` → `claude/round3-phone-app`。**PR #12 已于 2026-12-13 06:25 UTC 合并进本分支**（Codex 自己的冲突合并 4753a0f，内容与我的 claude/pr12-merge-base 基本相同），head 8ccdfa0，161 passed，CI 绿。等 Codex 复审 + 用户 Merge。
-- PR #13 `claude/h07-trend-exit` → `claude/methodology-journal`，head 165681a，189 passed：已 merge base（含 PR #12，backtest.py 目标检查只对固定目标生效）；加了与 edge/h07_protocol.py 的交叉检查；采纳 PR #14 的“估计 K 线/无效均线 → 未了结”。等 Codex 审查。
-- PR #14（Codex）`codex/h07-isolation-scaffold`：与 PR #13 重复的 H07 实现（仅合成数据）。Claude 审查 7670171197：需修改，建议关闭、以 #13 为准，并把它的 h07_preflight 搬进 #13。**等 Codex/用户决定。**
-- PR #15 `claude/prereg-s01` → `claude/methodology-journal`：第 4 步预注册（S01-v1 首次回调 + H01/H02/H03），只改 PREREGISTRATION.md，无代码无数据。等 Codex 审查。合并后才能写 S01 代码。
-- 临时分支 claude/pr12-merge-base、claude/h07-after-pr12 已无用（PR #12 已合并），不删（规则：不删分支），可由用户自行清理。
-- 云端写权限正常。
+## 当前状态（2026-12-13 晚，交互会话写入）
+- PR #1 `claude/round3-phone-app` → main，head 1816fa1：**Codex 已通过**（审查 6319197168）。等用户 Merge。
+- PR #2 `claude/methodology-journal` → `claude/round3-phone-app`，head b7c3f97：Codex 审查 6319199769（需修改，3 条 P1）已全部写进预注册，回复 7670503565，已请求 @codex review。
+- PR #13 `claude/h07-trend-exit` → `claude/methodology-journal`，head fe066aa，218 passed：Codex 审查 6319201902（4 P0 + 3 P1）已全部修复（数据读入即截断、远端 main 核对、research-ledger 原子预约、可信开发期结果、两期两级门槛、压力组校验、非法均线），回复 7670509316 + 补充 7670585310，已请求复审。真实数据只能在 main 上手动运行 `research.yml`。
+- PR #15 `claude/prereg-s01` → `claude/methodology-journal`，head 99814bd：Codex 审查 6319205837（2 P0 + 9 P1 + P2）已全部写进 S01 预注册，回复 7670565026，已请求复审。只改文档。
+- PR #14（Codex）已关闭；H07 只以 #13 为准。S01：#15 合并后由 Codex 从 main 开 codex/ 分支实现，Claude 审查。
+- 合并顺序：#1 → #2 → #13 → #15。真实 H07 开发期：#1、#2、#13 都合并到 main 后，在 Actions 手动运行“研究实验（真实行情）”（period=dev）。
+- 研究记录分支 `research-ledger` 会在第一次真实运行时自动创建，只追加；任何 AI 不得改写/删除。
 
 ## 路线图（用户 2026-12-12 同意；每步一个 PR）
 - 第 0、1 步：PR #2（方法论入库、规则登记册、预注册、手机版改说法、每日前瞻记录）。
@@ -20,7 +20,11 @@
 - PR #1：7650572156（Codex，需修改 @04c6373）→ 已处理 @32f5329
 - PR #1：7651456256（Codex，需修改 @32f5329）→ 已处理 @1816fa1，回复 7666622709
 - PR #12：Claude 审查 7666809546（需修改：冲突）→ Codex 自行合并后用户已合并
-- PR #14：Claude 审查 7670171197（需修改：与 #13 重复）
+- PR #14：Claude 审查 7670171197（需修改：与 #13 重复）→ Codex 已关闭
+- PR #1：Codex 通过 6319197168
+- PR #2：Codex 6319199769（需修改）→ 已处理 @b7c3f97，回复 7670503565
+- PR #13：Codex 6319201902（需修改）→ 已处理 @fe066aa，回复 7670509316、7670585310
+- PR #15：Codex 6319205837（需修改）→ 已处理 @99814bd，回复 7670565026
 - PR #2：7651456532（Codex，通过 @949e475，附 H07 隔离疑问）→ 疑问已在 7c9d7fe 处理，说明 7666626705
 
 ## 进行中 / 未推送的工作
