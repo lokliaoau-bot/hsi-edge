@@ -23,7 +23,7 @@ from pathlib import Path
 import pandas as pd
 
 from edge.backtest import metrics, simulate
-from edge.calendar import half_days, journal_window
+from edge.calendar import half_days, journal_window, snapshot_window
 from edge.data import BASIS, ROOT
 from edge.research import CAVEATS, COSTS, pooled, verdict
 from edge import journal
@@ -152,7 +152,8 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                   basis=BASIS if mode == 'live' else 'synthetic', universe_asof='2026-12-07',
                   hkex_asof=str(names.as_of.iloc[0]), costs=COSTS,
                   strategy=dict(id=STRATEGY_ID, version=STRATEGY_VERSION, name_zh=STRATEGY_NAME_ZH),
-                  journal=journal.summary(JOURNAL_DIR) if mode == 'live' else None),
+                  journal=journal.summary(JOURNAL_DIR) if mode == 'live' else None,
+                  snapshot=snapshot_window(scan.date)),
         quality=dict(requested=len(scan.requested), covered=len(scan.features), errors=scan.errors,
                      stale=list(scan.stale), failed=list(scan.failed), upcoming_half_days=upcoming),
         rank=rows,
