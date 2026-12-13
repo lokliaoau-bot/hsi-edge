@@ -40,7 +40,11 @@ TRIALS = ROOT / 'research' / 'TRIALS.csv'
 RESULTS = ROOT / 'research' / 'results'
 PREREG = 'research/PREREGISTRATION.md'
 REMOTE_REPO = 'github.com/lokliaoau-bot/hsi-edge'
+# Everything that can change a result: rules, execution, costs/statistics, data loading, the frozen
+# stock list, the ledger and this runner. Any change between the development and the locked test run
+# refuses the locked test run.
 CODE_FILES = ['edge/h07.py', 'edge/h07_protocol.py', 'edge/backtest.py', 'edge/strategy.py', 'edge/calendar.py',
+              'edge/research.py', 'edge/data.py', 'edge/ledger.py', 'data/hsi_constituents.csv',
               'research/h07_exits.py']
 FIELDS = ['run_id', 'run_utc', 'hypothesis', 'variant', 'period', 'commit', 'data_date', 'n', 'mean_r', 't',
           'delta_r', 'delta_t', 'decision', 'notes']

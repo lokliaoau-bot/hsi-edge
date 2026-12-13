@@ -306,3 +306,9 @@ def test_benchmark_is_cut_before_features():
         return f
     feats, _, _, data_date = runner.load_prefix('live', 'dev', loader=load, tickers=['0700.HK'])
     assert data_date == seen['bench_last'] and feats['0700.HK'].index[-1] == pd.Timestamp('2023-12-29')
+
+
+def test_code_hash_covers_costs_data_list_and_ledger():
+    for rel in ('edge/research.py', 'edge/data.py', 'edge/ledger.py', 'data/hsi_constituents.csv', 'edge/h07.py'):
+        assert rel in runner.CODE_FILES
+    assert len(runner.code_hash()) == 64
