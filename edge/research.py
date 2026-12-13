@@ -22,7 +22,10 @@ from .strategy import Config
 COSTS = dict(fee_bps=15.0, slippage_bps=10.0, annual_carry=0.05)
 CAVEATS = ['用今天的成分股回推 2020 年起的历史，有幸存者偏差（今天还在指数里的股票过去大多表现不差）',
            '单只股票、不重叠的交易，不是组合收益，没有资金曲线和最大回撤',
-           '不同股票的交易在时间上重叠，所以 t 值按进场月份聚类计算']
+           '不同股票的交易在时间上重叠，所以 t 值按进场月份聚类计算；95% 区间为正态近似，不等于样本外验证',
+           '全池回测仅包含今天成功扫描的股票，历史样本会受今天的数据可用性影响',
+           '零成本组独立重新执行，滑点可改变成交资格及风险距离，不能把两组均值差直接称为手续费',
+           '随机对照使用全历史可选日期且只统计完成交易，属于探索性对照，并非预注册的 H01 匹配实验']
 
 
 def cluster_stats(values: pd.Series, clusters: pd.Series) -> dict:
@@ -55,14 +58,16 @@ def summarize(tr: pd.DataFrame) -> dict:
     return s
 
 
-def all_trades(scan, horizon: int, cfg: Config, **costs):
+def all_trades(scan, horizon: int, cfg: Config, *, audit_counts=None, **costs):
     """Run simulate() for every covered stock; return (trades, unresolved, skipped counts)."""
     costs = {**COSTS, **costs}
     parts, unresolved, skipped = [], 0, {}
+    pending = 0
     for t, f in scan.features.items():
         tr = simulate(f, scan.signals[t], cfg, horizon, **costs)
         audit = tr.attrs['audit']
         unresolved += int(audit.status.eq('UNRESOLVED').sum())
+        pending += int(audit.status.eq('PENDING').sum())
         for k, v in audit.loc[audit.status.eq('SKIPPED'), 'reason'].value_counts().items():
             skipped[k] = skipped.get(k, 0) + int(v)
         if len(tr):
@@ -70,6 +75,8 @@ def all_trades(scan, horizon: int, cfg: Config, **costs):
             part.attrs = {}  # the audit DataFrame in attrs breaks pd.concat
             parts.append(part)
     trades = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+    if audit_counts is not None:
+        audit_counts.update(pending=pending, ready=len(trades)+unresolved+pending+sum(skipped.values()))
     return trades, unresolved, skipped
 
 
@@ -120,18 +127,21 @@ def random_control(scan, trades: pd.DataFrame, horizon: int, cfg: Config, reps: 
 
 def pooled(scan, horizon: int, reward: float, reps: int = 20, cfg: Config = Config()) -> dict:
     cfg = replace(cfg, reward_r=reward)
-    trades, unresolved, skipped = all_trades(scan, horizon, cfg)
-    res = dict(horizon=horizon, reward=reward, all=summarize(trades), unresolved=unresolved, skipped=skipped)
+    audit = {}
+    trades, unresolved, skipped = all_trades(scan, horizon, cfg, audit_counts=audit)
+    res = dict(horizon=horizon, reward=reward, all=summarize(trades), unresolved=unresolved, skipped=skipped, **audit)
     if trades.empty:
         return res
     gross, _, _ = all_trades(scan, horizon, cfg, fee_bps=0.0, slippage_bps=0.0, annual_carry=0.0)
-    res['gross'] = summarize(gross)  # same rules, zero costs: how much of the result is cost
+    res['gross'] = summarize(gross)  # independent zero-cost replay; not a same-trade cost attribution
     res['long'] = summarize(trades[trades.side == 'LONG'])
     res['short'] = summarize(trades[trades.side == 'SHORT'])
     res['by_year'] = {str(y): summarize(g) for y, g in trades.groupby(trades.entry_date.dt.year)}
     if reps > 0:
         ctrl = random_control(scan, trades, horizon, cfg, reps, seed=horizon * 10 + int(reward))
         res['random_control_missing'] = len(trades)
+        res['random_control_requested'] = len(trades) * reps
+        res['random_control_completed'] = len(ctrl)
         if not ctrl.empty:
             res['random_control'] = summarize(ctrl)
             paired = trades.net_r - ctrl.groupby('trade_id').net_r.mean().reindex(trades.index)
@@ -150,21 +160,25 @@ def verdict(res: dict) -> dict:
         return dict(level='none', text='历史上没有完成的交易，无法评估。')
     if n < 30:
         return dict(level='none', text=f'只有 {n} 笔历史交易，样本太少，不下结论。')
-    if t is None:   # fewer than two entry months: no independent variation to judge by
-        return dict(level='none', text=f'{n} 笔交易只分布在 {a.get("clusters") or 0} 个月里，独立的月份太少，不下结论（平均每笔 {mean:+.2f} 倍风险）。')
-    pairs = gap.get('n', 0)
-    if gt is not None and pairs < 30:   # too few matched random controls to claim any timing edge
-        return dict(level='none', text=f'历史上平均每笔 {mean:+.2f} 倍风险，但能和随机进场配对的只有 {pairs} 笔'
-                    f'（{res.get("random_control_missing", 0)} 笔没有对照），样本不足，不下“好于随机”的结论。')
+    if t is None:
+        k = a.get('clusters') or 0
+        reason = '独立的月份太少' if k < 2 else '无法得到有效的聚类标准误'
+        return dict(level='none', text=f'{n} 笔交易分布在 {k} 个月里，{reason}，不下结论（平均每笔 {mean:+.2f} 倍风险）。')
+    # Apply the existing minimum sample rule to the paired comparison, not just all trades.
+    paired_n = gap.get('n', 0)
+    if gt is not None and paired_n < 30:
+        return dict(level='none', text=f'历史上平均每笔 {mean:+.2f} 倍风险；只有 {paired_n}/{n} 笔交易具有有效随机对照，配对样本太少，不下择时结论。')
     beats_random = gt is not None and gt >= 2
     profitable = t is not None and t >= 2 and mean > 0
     if profitable and beats_random:
-        return dict(level='good', text=f'历史上平均每笔赚 {mean:+.2f} 倍风险，并且明显好于随机进场（t={gt:.1f}）。注意幸存者偏差。')
+        return dict(level='good', text=f'历史上平均每笔赚 {mean:+.2f} 倍风险，且在 {paired_n}/{n} 笔有效配对中明显好于随机进场（t={gt:.1f}）。注意幸存者偏差。')
     if beats_random:
-        return dict(level='mixed', text=f'择时比随机进场好（t={gt:.1f}），但扣成本后平均每笔 {mean:+.2f} 倍风险，还谈不上赚钱。')
+        return dict(level='mixed', text=f'在 {paired_n}/{n} 笔有效配对中择时比随机进场好（t={gt:.1f}），但扣成本后平均每笔 {mean:+.2f} 倍风险，尚无可靠盈利证据。')
     loses = t is not None and t <= -2
+    if gt is not None:
+        comparison = '明显差于随机进场' if gt <= -2 else '与随机进场没有可靠差别'
+        return dict(level='bad' if loses or gt <= -2 else 'none',
+                    text=f'历史上平均每笔 {mean:+.2f} 倍风险' + ('（明显亏钱）' if loses else '') +
+                         f'；在 {paired_n}/{n} 笔有效配对中{comparison}（差 {gap.get("mean", 0):+.2f}，t={gt:.1f}）。目前只能当观察工具，不能当买卖信号。')
     return dict(level='bad' if loses else 'none',
-                text=(f'历史上平均每笔 {mean:+.2f} 倍风险' + ('（明显亏钱）' if loses else '') +
-                      f'，和随机挑日子进场没有可靠差别（差 {gap.get("mean", 0):+.2f}，t={gt:.1f}）。'
-                      '目前只能当观察工具，不能当买卖信号。' if gt is not None else
-                      f'历史上平均每笔 {mean:+.2f} 倍风险，未做随机对照。'))
+                text=f'历史上平均每笔 {mean:+.2f} 倍风险，随机对照不足以给出可靠检验结果。')
