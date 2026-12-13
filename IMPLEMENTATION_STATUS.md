@@ -60,6 +60,7 @@
 - GitHub 流程：`tests.yml`（PR 测试）、`deploy.yml`（合并 main 即测试 + 真实行情生成 + 上线；交易日自动刷新）、`claude.yml`（Claude 审查 Codex 的 PR / @claude / 一键改进）、`AGENTS.md`（Codex 规则）、`docs/AI_WORKFLOW.md`。
 
 ## 已验证（真实命令）
+- 2026-12-13：采纳 Codex PR #14 的两条更严格做法：趋势离场排队到半日市估计 K 线（没有真实开盘价）或均线值无效时，这笔记“未了结”，不假设价格。`python -m pytest -q` → 189 passed；拿掉这两处 → 2 条新测试失败。
 - 2026-12-13（PR #12 合并进 base 之后）：把 base merge 进本 PR，`simulate()` 的目标检查只对固定目标离场生效（趋势离场不设目标）；H07 评估里加了与 `edge/h07_protocol.py` 的独立交叉检查（同一配对必须进场日、进场价、初始止损一致，且不越界；两套算出的 Δ 必须相同）。`python -m pytest -q` → 187 passed；拿掉交叉检查 → `test_evaluate_cross_checks_pairs_with_h07_protocol` 失败。
 - 2026-12-13：`python -m pytest -q` → 110 passed（PR #2 的 84 + Codex 第二轮 2 + H07 24）。反向检查：拿掉清除跨界信号 → `test_purge_line_is_the_60th_session_after_entry` 失败；同时拿掉价格截止 → 3 个隔离测试失败（含 Codex 的反例：改 2024-01-02 最高价不能改变开发期结果）；用旧 `backtest.py` → 10 个离场测试失败。`python research/h07_exits.py --mode demo --period test --dev-result x` 冒烟通过（合成数据 2024 年起，开发期 0 笔属正常）。真实数据：云端连不上 Yahoo（代理 403），**未运行**，也不应在预注册合并前运行。
 - `python -m pytest -q` → 84 passed（原 25 + 第三轮 15 + 手机版 6 + Codex 审查 PR #1 24 + 前瞻记录 7 + 规则登记册 7）。登记册测试另做了“改错一个数会不会被抓到”的反向检查；Codex 审查的每条修复也做了反向检查（拿掉修复，对应测试会失败）。

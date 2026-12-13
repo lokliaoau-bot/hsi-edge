@@ -78,6 +78,21 @@ def test_short_mirror():
     assert tr.net_r.iloc[0] == pytest.approx((99 - 100.8) / (103 - 99))
 
 
+def test_queued_trend_exit_on_estimated_bar_is_unresolved():
+    f = bars([100, 102, 99.5, 99.5, 98], opens=[100, 101, 101, 99.5, 98])
+    f['est_bar'] = False
+    f.loc[f.index[3], 'est_bar'] = True            # half-day placeholder: real open unknown
+    tr = simulate(f, ready(f), horizon=60, exit_rule='ma10', **ZERO)
+    assert tr.empty and tr.attrs['audit'].reason.tolist() == ['UNKNOWN_TREND_EXIT_OPEN']
+
+
+def test_invalid_ma_leaves_trade_unresolved():
+    f = bars([100, 102, 103, 104])
+    f.loc[f.index[2], 'ma10'] = np.nan
+    tr = simulate(f, ready(f), horizon=60, exit_rule='ma10', **ZERO)
+    assert tr.empty and tr.attrs['audit'].reason.tolist() == ['INVALID_TREND_MA']
+
+
 def test_bad_exit_rule_or_missing_ma_column_raises():
     f = bars([100, 101, 102])
     with pytest.raises(ValueError):

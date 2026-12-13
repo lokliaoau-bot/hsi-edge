@@ -28,6 +28,8 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
     'ma10'/'ma20' = no target; after any close beyond the moving average against the trade
     (long: close < MA; short: close > MA), including the entry day, exit at the next tradable
     open (reason TREND). Intraday stop is checked first; time exit at the close of the last day.
+    A queued trend exit falling on an estimated half-day bar (no real open), or a missing/invalid MA,
+    leaves the trade UNRESOLVED (UNKNOWN_TREND_EXIT_OPEN / INVALID_TREND_MA) rather than assuming a price.
     """
     vals=[fee_bps,slippage_bps,annual_carry,max_gap_pct]
     if exit_rule not in EXIT_RULES: raise ValueError(f'Unknown exit rule: {exit_rule}')
@@ -73,6 +75,10 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
             # Unchanged half-day bar may be a suspension: assume no exit that day (as for volume 0).
             if bool(bar.get('est_uncertain',False)): continue
             # Estimated half-day bar: only the close is real; never trade on the estimated range.
+            # H07 (same convention as Codex PR #14): a queued trend exit, or a deferred time exit, needs a real
+            # opening print; an estimated half-day bar has none, so the trade stays unresolved instead of
+            # assuming a price.
+            if trail is not None and bool(bar.get('est_bar',False)) and (trend_exit or k>expiry): reason='UNKNOWN_TREND_EXIT_OPEN'; break
             o,h,l=(bar.close,)*3 if bool(bar.get('est_bar',False)) else (bar.open,bar.high,bar.low)
             if side*(o-stop)<=0: exit_raw=o; reason='STOP_GAP'; break
             if trend_exit: exit_raw=o; reason='TREND'; break
@@ -85,7 +91,8 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
             if k==expiry: exit_raw=bar.close; reason='TIME'; break
             if trail is not None:
                 ma=float(bar[trail])
-                if np.isfinite(ma) and side*(bar.close-ma)<0: trend_exit=True
+                if not np.isfinite(ma) or ma<=0: reason='INVALID_TREND_MA'; break
+                if side*(bar.close-ma)<0: trend_exit=True
         if exit_raw is None:
             record('UNRESOLVED',reason,entry_date); blocked=True; continue
         exit_price=exit_raw*(1-side*slip); exit_date=cal[k]
