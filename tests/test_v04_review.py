@@ -108,3 +108,68 @@ def test_mobile_does_not_misattribute_costs_or_hide_audit():
     assert '均值差不是同一笔交易的成本' in html
     assert '平均每笔吃掉约' not in html
     assert '待下一交易日' in html and 'random_control_requested' in html
+
+
+@pytest.mark.parametrize('column,value', [
+    ('volume', float('nan')), ('volume', -1.0),
+    ('high', 98.0), ('close', float('inf')),
+])
+def test_corrupt_entry_bar_is_not_a_trade(column, value):
+    from edge.backtest import simulate
+    from test_edge import sample
+    f, sig = sample()
+    f = f.astype(float)
+    f.loc[f.index[1], column] = value
+    out = simulate(f, sig, horizon=5)
+    assert out.empty
+    assert out.attrs['audit'].reason.tolist() == ['INVALID_ENTRY_BAR']
+
+
+@pytest.mark.parametrize('column,value', [
+    ('volume', float('nan')), ('close', float('nan')),
+    ('low', -10.0), ('high', 98.0),
+])
+def test_corrupt_held_bar_is_unresolved_and_blocks_later_entries(column, value):
+    from edge.backtest import simulate
+    from test_edge import sample
+    f, sig = sample()
+    f = f.astype(float)
+    sig = pd.concat([sig, sig.assign(date=f.index[4])], ignore_index=True)
+    f.loc[f.index[2], column] = value
+    out = simulate(f, sig, horizon=5)
+    assert out.empty
+    assert out.attrs['audit'].status.tolist() == ['UNRESOLVED', 'SKIPPED']
+    assert out.attrs['audit'].reason.tolist() == ['INVALID_HELD_BAR', 'UNRESOLVED_POSITION']
+
+
+def test_invalid_benchmark_bar_cannot_pass_calendar_check():
+    def load(t, *args):
+        f = synthetic(t, end='2026-12-11')
+        if t == '^HSI':
+            f.loc[f.index[-3], 'close'] = float('nan')
+        return f
+    with pytest.raises(ValueError, match='Benchmark has invalid'):
+        scanner.scan_market(tickers=['0700.HK'], loader=load)
+
+
+def test_invalid_latest_bar_on_short_history_is_stale():
+    def load(t, *args):
+        f = synthetic(t, end='2026-12-11')
+        if t != '^HSI':
+            f = f.tail(50).copy()
+            f.loc[f.index[-1], 'close'] = float('nan')
+        return f
+    scan = scanner.scan_market(tickers=['0700.HK'], loader=load)
+    assert scan.stale == ['0700.HK'] and not scan.features
+
+
+def test_non_session_stock_bar_is_reported_as_processing_failure():
+    def load(t, *args):
+        f = synthetic(t, end='2026-12-11')
+        if t != '^HSI':
+            f.loc[pd.Timestamp('2026-12-05')] = f.iloc[-6]
+            f = f.sort_index()
+        return f
+    scan = scanner.scan_market(tickers=['0700.HK'], loader=load)
+    assert scan.failed == ['0700.HK'] and not scan.features
+    assert '非交易日' in scan.errors['0700.HK']
