@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 from .data import universe,get_prices,BENCHMARK,StaleDataError
 from .calendar import sessions
-from .strategy import features,signals,sector_context,Config
+from .strategy import clean,features,signals,sector_context,Config
 
 @dataclass
 class Scan:
@@ -21,8 +21,9 @@ class Scan:
 def exclusion_reason(f, date, bench_index):
     """Plain-language reason a stock cannot be scanned today; None when it can.
     Same conditions as before, but a data-source gap is no longer reported as a suspension."""
-    if len(f)<65: return f'历史不足（{len(f)} 根日线，至少需要 65 根）'
+    if f.empty: raise StaleDataError('清洗后无可用行情')
     if f.index[-1]!=date: raise StaleDataError(f'最新行情是 {f.index[-1].date()}，不是 {date.date()}')
+    if len(f)<65: return f'历史不足（{len(f)} 根日线，至少需要 65 根）'
     if f.volume.iloc[-1]<=0: return f'{date.date()} 成交量为 0（疑似停牌）'
     if bool(f['est_uncertain'].iloc[-1]) if 'est_uncertain' in f else False:
         return f'{date.date()} 是半日市，收盘价没变也没有成交数据，分不清是正常交易还是停牌，今天不扫描'
@@ -44,6 +45,10 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=get_
     if bench.empty or len(bench)<61: raise ValueError('Benchmark history insufficient')
     date=bench.index[-1]; expected=sessions(bench.index[0],date)
     if not expected.equals(bench.index): raise ValueError('Benchmark has missing/non-session bars')
+    # A valid session label alone is not proof of a valid index observation.
+    cleaned_bench=clean(bench)
+    if not cleaned_bench.index.equals(bench.index): raise ValueError('Benchmark has invalid price/volume bars')
+    bench=cleaned_bench
     fs={}; ss={}; errors={}; stale=[]; failed=[]; rows=[]
     for i,t in enumerate(selected):
         try:
@@ -56,6 +61,8 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=get_
                 errors[t]=str(e) or type(e).__name__
                 stale.append(t)
                 continue
+            if not bars.index.isin(sessions(bars.index[0],date)).all():
+                raise ValueError('股票行情含非交易日记录')
             f=features(bars,bench,cfg)
             if f.empty:
                 raise StaleDataError(f'{t}：清洗后无可用行情')
