@@ -104,3 +104,80 @@ h07View();console.log(JSON.stringify({cls:box.className,text:out.join('|')}));''
     assert got['cls'] == 'card lvl-bad'
     assert '没有一种卖法及格' in got['text'] and '不及格' in got['text'] and '及格线' in got['text'] and '比对照多赚 +0.06R' in got['text']
     assert '平均反而亏约 235 港元' in got['text']
+
+
+# ---- Locked test records: the two-period verdict is recomputed, never trusted (Codex P1 on #17) ----
+from edge import h07
+
+
+def _real():
+    return json.loads(SOURCE.read_text(encoding='utf-8'))
+
+
+def _write(tmp_path, res):
+    (tmp_path / f"{res['run_id']}.json").write_text(json.dumps(res, ensure_ascii=False), encoding='utf-8')
+
+
+def _passing_dev(run_id='H07-dev-fake'):
+    res = _real()
+    res['run_id'] = run_id
+    d = res['variants']['E02a']
+    for stat in (d['delta'], d['delta_cost15'], *d['delta_halves'].values()):
+        stat.update(mean=0.3, t=3.0)
+    res['decision'] = h07.decide(res)
+    assert res['decision']['selected'] == 'E02a'
+    return res
+
+
+def _test_record(dev, run_id='H07-test-fake', good=True, final=None):
+    res = _real()
+    res.update(run_id=run_id, period='test', dev_run_id=dev['run_id'])
+    res['variants'] = {k: res['variants'][k] for k in ('E01', 'E02a')}
+    d = res['variants']['E02a']['delta']
+    d.update(n=60, mean=0.2 if good else -0.05, t=2.0 if good else -0.4)
+    res['decision'] = h07.decide(res)
+    res['final'] = final if final is not None else h07.final_verdict(dev['decision'], res['decision'], 'E02a')
+    return res
+
+
+def test_consistent_locked_test_is_shown_with_recomputed_final(tmp_path):
+    dev = _passing_dev()
+    _write(tmp_path, dev)
+    _write(tmp_path, _test_record(dev))
+    runs = {r['period']: r for r in build_site.h07_runs(tmp_path)['runs']}
+    assert runs['dev']['selected'] == 'E02a'
+    assert runs['test']['final'] == dict(variant='E02a', hypothesis=True, signal=False)
+
+
+def test_forged_final_on_a_failed_test_is_refused(tmp_path):
+    # Codex repro: failing E02a statistics, stored final claims both gates passed.
+    dev = _passing_dev()
+    _write(tmp_path, dev)
+    _write(tmp_path, _test_record(dev, good=False, final=dict(variant='E02a', hypothesis=True, signal=True)))
+    with pytest.raises(ValueError, match='final verdict differs'):
+        build_site.h07_runs(tmp_path)
+
+
+def test_locked_test_linked_to_a_failed_development_run_is_refused(tmp_path):
+    real = _real()
+    _write(tmp_path, real)                             # the real dev run selected nothing
+    _write(tmp_path, _test_record(_passing_dev(real['run_id'])))   # forged test pointing at it
+    with pytest.raises(ValueError, match='selected no variant'):
+        build_site.h07_runs(tmp_path)
+
+
+@pytest.mark.parametrize('dev_id', [None, 'H07-dev-missing'])
+def test_locked_test_without_its_development_record_is_refused(tmp_path, dev_id):
+    fake = _test_record(_passing_dev())
+    fake['dev_run_id'] = dev_id
+    _write(tmp_path, fake)
+    with pytest.raises(ValueError, match='without its development record'):
+        build_site.h07_runs(tmp_path)
+
+
+def test_final_verdict_on_a_development_record_is_refused(tmp_path):
+    res = _real()
+    res['final'] = dict(variant='E02a', hypothesis=True, signal=True)
+    _write(tmp_path, res)
+    with pytest.raises(ValueError, match='outside a locked test'):
+        build_site.h07_runs(tmp_path)

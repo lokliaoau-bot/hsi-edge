@@ -132,18 +132,42 @@ def _stat(s: dict | None) -> dict:
 def h07_runs(results_dir: Path = RESULTS) -> dict:
     """H07 records committed from the research-ledger branch, for display only.
 
-    Real data only. The pass/fail shown is recomputed here with the registered gates (h07.decide), and a
-    record whose stored decision disagrees stops the build: the app must never show a verdict the
-    pre-registered rules do not give. Nothing is run, chosen or re-estimated here."""
-    runs = []
+    Real data only. The pass/fail shown is recomputed here with the registered gates (h07.decide); a locked
+    test's final verdict is recomputed from it and its development record (h07.final_verdict). A record
+    whose stored decision or final verdict disagrees, or a test without its development record, stops the
+    build: the app must never show a verdict the pre-registered rules do not give. Nothing is run, chosen
+    or re-estimated here."""
+    records = {}
     for path in sorted(results_dir.glob('H07-*.json')):
         res = json.loads(path.read_text(encoding='utf-8'))
         if res.get('mode') != 'live' or res.get('hypothesis') != h07.HYPOTHESIS or res.get('run_id') != path.stem:
             raise ValueError(f'{path.name}: not a real-data H07 record')
+        records[path.stem] = res
+    decisions = {}
+    for run_id, res in records.items():
         dec = h07.decide(res)
         stored = res.get('decision') or {}
         if dec['per_variant'] != stored.get('per_variant') or dec['selected'] != stored.get('selected'):
-            raise ValueError(f'{path.name}: stored decision differs from the registered gates')
+            raise ValueError(f'{run_id}: stored decision differs from the registered gates')
+        decisions[run_id] = dec
+    runs = []
+    for run_id, res in records.items():
+        dec = decisions[run_id]
+        final = None
+        if res['period'] == 'test':
+            # The two-period verdict is recomputed from both records, never taken from the stored field.
+            dev_id = res.get('dev_run_id')
+            if dev_id not in records or records[dev_id]['period'] != 'dev':
+                raise ValueError(f'{run_id}: locked test without its development record')
+            dev_dec = decisions[dev_id]
+            if not dev_dec['selected']:
+                raise ValueError(f'{run_id}: development record selected no variant')
+            final = h07.final_verdict(dev_dec, dec, dev_dec['selected'])
+            stored = res.get('final') or {}
+            if [stored.get(k) for k in ('variant', 'hypothesis', 'signal')] != [final[k] for k in ('variant', 'hypothesis', 'signal')]:
+                raise ValueError(f'{run_id}: stored final verdict differs from the registered gates')
+        elif res.get('final') is not None:
+            raise ValueError(f'{run_id}: final verdict outside a locked test record')
         variants = []
         for name, rec in res['variants'].items():
             row = dict(name=name, rule=h07.VARIANTS[name]['zh'], control=name == h07.CONTROL, own=_stat(rec['own']),
@@ -154,13 +178,13 @@ def h07_runs(results_dir: Path = RESULTS) -> dict:
                            halves={k: _stat(v) for k, v in (rec.get('delta_halves') or {}).items()},
                            passed=dec['per_variant'][name]['hypothesis'])
             variants.append(row)
-        final = res.get('final')
         runs.append(dict(run_id=res['run_id'], period=res['period'], run_utc=res.get('run_utc'),
                          data_date=res.get('data_date'), code=str(res.get('code_sha', ''))[:7],
                          loaded=res.get('loaded'), failed=len(res.get('failures') or {}),
                          passed=dec['passed'], selected=dec['selected'],
                          final=None if not final else dict(variant=final['variant'], hypothesis=final['hypothesis'],
                                                            signal=final['signal']),
+                         dev_run_id=res.get('dev_run_id'),
                          variants=variants, summary_zh=h07.plain_summary(res)))
     runs.sort(key=lambda r: r['run_utc'] or '')
     return dict(runs=runs, gate=dict(h07.GATE), ledger_url=LEDGER_URL)

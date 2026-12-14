@@ -6,7 +6,7 @@
 - 结果（开发期 2020–2023，同一批 B3 进场）：对照 E01 271 笔 −0.24R（t −2.7）。E02a 比对照 +0.06R（270 对，t 0.6），E02b −0.13R（268 对，t −1.7），E02c −0.02R（262 对，t −0.2）。**没有变体通过预注册门槛**（≥200 对、≥ +0.10R、t ≥ 2.4、两段都为正、1.5 倍成本仍为正）。配对数都超过 200，不是样本不够。按规则不跑锁定检验期，H07 到此结束。
 - 同步：`research/results/H07-dev-20261214T051401Z-d4a9fd.json` 从 research-ledger 原样复制（sha256 757d2e4e…9392，与账本 result_sha256 一致）；`research/TRIALS.csv` 用 `research/h07_exits.py` 自己的 `trial_rows/append_trials` 按该记录生成 4 行（Actions 产物下载被沙箱网络拦截）。
 - 手机版：`build_site.py` 新增 `h07_runs()`，读取 `research/results/H07-*.json`，只接受真实数据、run_id 与文件名一致的记录，并用 `edge.h07.decide` 按登记门槛重算；与存档结论不一致就停止构建。payload 新增 `prereg.h07`。`web/mobile.html`“回测”页顶部新增 H07 卡片，用大白话写结论、四种卖法、及格线和研究记录链接，并按手机窄屏改为上下排列。未改任何 H07 代码哈希文件（CODE_FILES）、预注册或 B3 规则。
-- 实测（Python 3.13.18，离线）：`python -m pytest -q` 395 passed（新增 tests/test_h07_phone.py 10 项：真实记录展示为未通过、账本哈希、篡改结论或统计会被拒、非真实或非 H07 记录会被拒、Node 渲染卡片文字）；`python build_site.py --mode demo --reps 2` 95/95；Chromium 390px 宽截图检查卡片，无页面错误。
+- 实测（Python 3.13.18，离线）：`python -m pytest -q` 401 passed（新增 tests/test_h07_phone.py 16 项：真实记录展示为未通过、账本哈希、篡改结论或统计会被拒、非真实或非 H07 记录会被拒、Node 渲染卡片文字；按 Codex 对 #17 的 P1，锁定检验期的最终结论用开发期记录和 `h07.final_verdict` 重算，缺开发期记录、开发期未选出变体、存档 final 不一致、开发期带 final 都会被拒）；`python build_site.py --mode demo --reps 2` 95/95；Chromium 390px 宽截图检查卡片，无页面错误。
 
 ## ChatGPT v1.2 加固包移植（2026-12-14，Claude 独立复核；排在 PR #13 之后，未合并）
 
