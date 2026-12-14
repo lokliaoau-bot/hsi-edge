@@ -1,11 +1,10 @@
 # HSI Edge 自动续做 — 交接笔记（每次自动运行开始时读、结束时更新）
 
-## 当前状态（2026-12-14 05:00 UTC，交互会话写入）
-- main = f570b7d。已合并：PR #1（2df9a2d）、#2（e5351db）、#13（84557fd）、#16（1c648ad，另一个会话移植的 ChatGPT v1.2 加固包：输入校验、现金仓位、台账核对、H07 锁加强；STRATEGY_VERSION → B3-v0.2-r4）、#15（f570b7d）。**没有开放的 PR。**
-- main 自检（本会话）：`python -m pytest -q` → 385 passed；`python build_site.py --mode demo --reps 2` → 95/95；H07 冒烟（demo test）通过；`h07_rules()` 保留；CODE_FILES 已扩到 requirements-lock.txt、RULE_REGISTRY.yaml、edge/__init__.py。
-- 手机版每次合并都自动上线成功（92/95，数据 2026-12-11）。journal 第一行 late（正常）。
-- **H07 开发期尚未运行**：等用户决定（自己在 Actions 点“研究实验（真实行情）”→ dev，或让 Claude 代为启动）。运行后读 research-ledger 的结果，开 PR 同步 research/results/ 和 research/TRIALS.csv，用大白话写结论。
-- **S01（第 4 步）**：预注册已在 main。按约定由 Codex 从 main 开 codex/ 分支实现，Claude 审查。**注意顺序**：H07 代码哈希（CODE_FILES）包含 edge/strategy.py、edge/backtest.py、edge/research.py、edge/data.py、RULE_REGISTRY.yaml、requirements-lock.txt 等；S01 实现或依赖升级只要改到其中任一文件，H07 开发期结果就无法解锁检验期。所以 H07 开发期 →（通过的话）检验期要在这类 PR 合并之前跑完，或先和用户确认。
+## 当前状态（2026-12-14 05:30 UTC，交互会话写入）
+- main = cdefa66。已合并：PR #1、#2、#13、#16（ChatGPT v1.2 加固，STRATEGY_VERSION → B3-v0.2-r4）、#15、**#17（H07 结果上手机版）**。**没有开放的 PR。** main 自检 401 passed；每次合并后手机版都上线成功（92/95，数据 2026-12-11）。
+- **H07 已结束：开发期未通过，不跑锁定检验期。** 用户同意后由交互会话在 main f570b7d 触发 research.yml dev（run 49217777109）。记录 `H07-dev-20261214T051401Z-d4a9fd`（research-ledger，已同步到 main 的 research/results/ 和 research/TRIALS.csv）。对照 E01 271 笔 −0.24R；同一批进场比对照：E02a +0.06R（270 对，t 0.6）、E02b −0.13R（268 对，t −1.7）、E02c −0.02R（262 对，t −0.2）；配对都 ≥200，是“没改善”而不是样本不够。手机版“回测”页顶部 H07 卡片展示（build_site.h07_runs 用 h07.decide / final_verdict 重算，存档不一致即停止构建）。
+- 因 H07 已结束，之前“S01 / 依赖升级改到 CODE_FILES 会锁死 H07 检验期”的顺序限制**不再适用**。
+- **S01（第 4 步）**：预注册已在 main。按约定由 Codex 从 main 开 codex/ 分支实现，Claude 审查。
 - 第 3 步券商成本：**用户 2026-12-14 回答：用 CMC Markets 和 Capital.com 交易港股（都是 CFD）**。下一步先查两家港股 CFD 的佣金/点差、隔夜融资、做空借券和保证金条款（以官网当期费率表为准，记录日期），再开只改 PREREGISTRATION.md 的成本情景 PR。
 
 ## 路线图（用户 2026-12-12 同意；每步一个 PR）
