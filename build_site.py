@@ -6,6 +6,8 @@
 Output in site/: index.html (works from a URL, or double-clicked from a cloud drive),
 manifest.webmanifest, sw.js and icons, so the page can be added to the phone home screen.
 Read-only research display: no orders, no broker connection.
+A live build also writes build/journal_input.json for the forward journal (edge/journal.py); if the
+`journal` branch is checked out at ./journal, its summary is shown in the app.
 """
 from __future__ import annotations
 
@@ -21,13 +23,14 @@ from pathlib import Path
 import pandas as pd
 
 from edge.backtest import metrics, simulate
-from edge.calendar import half_days
+from edge.calendar import half_days, journal_window, snapshot_window
 from edge.data import BASIS, ROOT
 from edge.research import CAVEATS, COSTS, pooled, verdict
+from edge import journal
 from edge.scanner import scan_market
-from edge.strategy import Config
+from edge.strategy import STRATEGY_ID, STRATEGY_NAME_ZH, STRATEGY_VERSION, Config
 
-APP_VERSION = '0.3'
+APP_VERSION = '0.4'
 BARS = 120
 HORIZONS = (5, 10, 20)
 REWARDS = (3.0, 5.0)
@@ -38,6 +41,8 @@ OUT = ROOT / 'site'
 # More than this means the source has not updated yet: fail and keep yesterday's site.
 MAX_STALE = 2
 TEMPLATE = ROOT / 'web' / 'mobile.html'
+JOURNAL_DIR = ROOT / 'journal'                 # `journal` branch checkout (deploy workflow); optional
+JOURNAL_INPUT = ROOT / 'build' / 'journal_input.json'
 GATES_ZH = {
     'retrace': '回调幅度不够（离突破后的高/低点不到 0.5 个 ATR）',
     'quiet': '回调时没有缩量（近 3 日均量超过突破日的 70%）',
@@ -145,7 +150,10 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                   built_hkt=now.tz_convert('Asia/Hong_Kong').strftime('%Y-%m-%d %H:%M'), code=git_sha(),
                   source='Yahoo Finance（yfinance，非官方接口）' if mode == 'live' else '合成模拟行情（非真实）',
                   basis=BASIS if mode == 'live' else 'synthetic', universe_asof='2026-12-07',
-                  hkex_asof=str(names.as_of.iloc[0]), costs=COSTS),
+                  hkex_asof=str(names.as_of.iloc[0]), costs=COSTS,
+                  strategy=dict(id=STRATEGY_ID, version=STRATEGY_VERSION, name_zh=STRATEGY_NAME_ZH),
+                  journal=journal.summary(JOURNAL_DIR) if mode == 'live' else None,
+                  snapshot=snapshot_window(scan.date)),
         quality=dict(requested=len(scan.requested), covered=len(scan.features), errors=scan.errors,
                      stale=list(scan.stale), failed=list(scan.failed), upcoming_half_days=upcoming),
         rank=rows,
@@ -162,9 +170,10 @@ def release_problem(payload: dict) -> str | None:
     q = payload['quality']
     if not q['covered']:
         return '没有任何股票有可用行情'
-    bad = len(q.get('stale', [])) + len(q.get('failed', []))
-    if bad > MAX_STALE:
-        return (f"{bad} 只股票缺 {payload['meta']['data_date']} 的行情或下载失败（最多容许 {MAX_STALE} 只），"
+    if q.get('failed'):
+        return f"{len(q['failed'])} 只股票处理异常，本次不上线，保留上一版"
+    if len(q.get('stale', [])) > MAX_STALE:
+        return (f"{len(q['stale'])} 只股票无法确认 {payload['meta']['data_date']} 的最新行情（最多容许 {MAX_STALE} 只），"
                 '数据源可能还没更新完，本次不上线，保留上一版')
     return None
 
@@ -191,6 +200,14 @@ def write_site(payload: dict) -> Path:
     return OUT / 'index.html'
 
 
+def write_journal_input(payload: dict, path: Path = JOURNAL_INPUT) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    inp = journal.make_input(payload)
+    inp.update(journal_window(inp['data_date']))
+    path.write_text(json.dumps(inp, ensure_ascii=False, indent=1), encoding='utf-8')
+    return path
+
+
 def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument('--mode', choices=['demo', 'live'], default='live')
@@ -200,12 +217,14 @@ def main() -> int:
     payload = build(a.mode, a.refresh, a.reps)
     q = payload['quality']
     problem = release_problem(payload)
-    if problem:
+    if problem:                                # no site, no journal input: the deploy and journal jobs stop
         print(f"NOT PUBLISHED | {payload['meta']['data_date']} | {q['covered']}/{q['requested']} covered | {problem}")
         for t in q.get('stale', []) + q.get('failed', []):
             print(f'  stale/failed: {t}: {q["errors"].get(t, "")}')
         return 1
     out = write_site(payload)
+    if a.mode == 'live':                       # synthetic data never goes into the journal
+        write_journal_input(payload, JOURNAL_INPUT)
     print(f"{a.mode.upper()} | {payload['meta']['data_date']} | {q['covered']}/{q['requested']} covered | {out} ({out.stat().st_size/1e6:.2f} MB)")
     return 0 if q['covered'] else 1
 

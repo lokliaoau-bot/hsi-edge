@@ -1,0 +1,238 @@
+# 规则登记册（METHODOLOGY.md 第 21 章 G0、附录 A）
+# 每条现行规则：做什么、公式、参数、出处和证据等级、代码位置、测试、已知问题。
+#
+# 证据等级（evidence）：
+#   A = J Law 本人/官方资料里的概念     B = 访谈整理等二手解读
+#   R = 学术实证                        H = 本项目自定的可检验假设或参数
+#   E = 工程或数据完整性约束
+# 重要：J Law 官方术语表没有给任何数字。下面所有标 H 的数字都是 ChatGPT v0.2 定的近似值，不是 J Law 的规则。
+#
+# 改规则或参数的顺序：先在 research/PREREGISTRATION.md 写假设和通过门槛并合并 → 再改代码和这里。
+# tests/test_registry.py 会检查：这里登记的参数 = 代码里的默认值；策略版本号一致；字段齐全。
+
+strategy:
+  id: B3
+  version: B3-v0.2-r3
+  name_zh: v0.2 技术基线（ChatGPT 定的近似规则；第三轮和 Codex 审查修了数据缺陷，规则本身没改）
+  status: baseline        # 基线：保留作对照，不是买卖信号
+  methodology: METHODOLOGY.md 第 17 章实验矩阵 B3；第 19 章 A05–A14
+  real_data_result: research/results/pooled_round3_review.json（20 天/3R：551 笔，−0.27R，t −3.6；比随机进场 −0.13R，t −1.8，不显著。随机对照按 Codex 审查修正后重算）
+
+# params 里每个参数：value = 登记值；source = 去哪里核对（config = edge.strategy.Config 默认值，
+# costs = edge.research.COSTS，simulate = edge.backtest.simulate 的默认参数，const = 写死在代码里，测试不自动核对）
+rules:
+  - id: B3-BRK01
+    name_zh: 放量突破 / 跌破
+    concept: HVB 放量突破（J Law 术语表）
+    evidence: H
+    formula: 收盘 > 前 20 日最高价（不含当天）且 当天量 ≥ 1.5 × 前 20 日均量 且 收阳；做空：收盘 < 前 20 日最低价、放量、收阴
+    params:
+      breakout_window: {value: 20, source: config}
+      volume_multiple: {value: 1.5, source: config}
+    code: edge/strategy.py features() long_break / short_break
+    tests: [test_breakout_uses_past_volume, test_no_future_features_signals]
+    known_issues: [A05 前 20 日最高价只是 Donchian 式代理，不是箱体或结构突破；单边下跌后突破它可能只是弱势反弹]
+    hypotheses: [H01]
+
+  - id: B3-AGE01
+    name_zh: 形态有效期与等待回调
+    evidence: H
+    formula: 突破当天和之后 2 天只显示“观察中”；突破后超过 15 根 K 线未触发就作废
+    params:
+      max_age: {value: 15, source: config}
+      wait_bars: {value: 3, source: const}
+    code: edge/strategy.py signals()
+    tests: [test_signal_sequence_and_sector, test_failed_breakout_cannot_revive]
+    known_issues: [A08 只记最近一次突破，新突破覆盖旧形态；按 K 线根数而不是交易日计；分不出首次和后续回调]
+
+  - id: B3-INV01
+    name_zh: 形态失效
+    evidence: H
+    formula: 突破后任何一天收盘反向穿过突破位超过 0.75 个 ATR，形态作废，不会自己复活
+    params:
+      zone_atr: {value: 0.75, source: config}
+    code: edge/strategy.py signals()
+    tests: [test_failed_breakout_cannot_revive]
+    known_issues: [严格模型合理；洗盘/假跌破回收是另一种模型（S07），不能事后放宽这条]
+
+  - id: B3-PB01
+    name_zh: 回调幅度
+    evidence: H
+    formula: 收盘离突破后的最高点（做空：最低点）至少 0.5 个 ATR
+    params:
+      min_retrace_atr: {value: 0.5, source: const}
+    code: edge/strategy.py signals() retrace
+    known_issues: [没有回调深度占推进幅度的比例、也没有回调时长]
+
+  - id: B3-PB02
+    name_zh: 缩量回调
+    concept: LVP 缩量回调（J Law 术语表）
+    evidence: H
+    formula: 含当天在内的近 3 日均量 ≤ 0.70 × 突破日成交量
+    params:
+      pullback_volume_ratio: {value: 0.70, source: config}
+    code: edge/strategy.py signals() quiet
+    known_issues: [A06 确认日放量会被误排；突破日异常放量会夸大“缩量”；没有和正常成交量比]
+    hypotheses: [H02]
+
+  - id: B3-Z01
+    name_zh: 靠近均线（META 区域的一部分）
+    concept: M.E.T.A. 多重优势区域（J Law 术语表：多个技术信号确认的进场区域）
+    evidence: H
+    formula: 收盘离 MA10、MA20、EMA20 任意一条不超过 0.75 个 ATR（三条算同一族）
+    params:
+      zone_atr: {value: 0.75, source: config}
+    code: edge/strategy.py signals() ma_near
+    known_issues: [A07 只有“均线族 + 突破位”两族代理；没有趋势线、箱体、跳空边界、周线结构]
+    hypotheses: [H03]
+
+  - id: B3-Z02
+    name_zh: 靠近突破位（META 区域的另一部分）
+    evidence: H
+    formula: 收盘离突破位（前 20 日最高/最低价）不超过 0.75 个 ATR
+    params:
+      zone_atr: {value: 0.75, source: config}
+    code: edge/strategy.py signals() anchor_near
+    hypotheses: [H03]
+
+  - id: B3-ST01
+    name_zh: 结构保持
+    evidence: H
+    formula: 回调期间每天收盘都没有反向穿过突破位超过 0.75 个 ATR
+    params:
+      zone_atr: {value: 0.75, source: config}
+    code: edge/strategy.py signals() structure_ok
+
+  - id: B3-TR01
+    name_zh: 趋势方向
+    evidence: H
+    formula: 门槛：MA20 五日斜率方向对 且 MA20 在 MA50 上方（做空反之）；加分：MA50 斜率方向对
+    params: {}
+    code: edge/strategy.py signals() trend / medium
+    known_issues: [不是 Weinstein 30 周阶段，也不是 Minervini 趋势模板]
+    hypotheses: [H06]
+
+  - id: B3-RS01
+    name_zh: 相对强弱
+    evidence: H
+    formula: 门槛：20 日涨跌幅 − 恒指 20 日涨跌幅 方向对；加分：60 日同样
+    params: {}
+    code: edge/strategy.py features() rs20 / rs60
+    known_issues: [A09 没有同业比较和横截面排名；A02 基准 ^HSI 是价格指数（不含股息），个股是分红复权价，比较略偏向个股]
+    hypotheses: [H04]
+
+  - id: B3-WK01
+    name_zh: 周线方向（只加分）
+    evidence: H
+    formula: 上一个自然周收盘在 10 周均线同侧且 10 周均线方向对
+    params: {}
+    code: edge/strategy.py features() weekly_*
+    known_issues: [A10 不是 30 周阶段；本周已收完也不用]
+    hypotheses: [H06]
+
+  - id: B3-TRG01
+    name_zh: 确认 K 线
+    evidence: H
+    formula: 当天收阳且收盘高于前一天收盘（做空：收阴且低于前收）
+    params: {}
+    code: edge/strategy.py signals() trigger
+
+  - id: B3-LIQ01
+    name_zh: 流动性与数据完整
+    evidence: E
+    formula: 20 日成交额中位数 ≥ 2000 万港元（用未复权价）；当天有成交；近 61 个交易日行情齐全
+    params:
+      min_turnover: {value: 20000000, source: config}
+      calendar_days: {value: 61, source: const}
+    code: edge/strategy.py features() turnover20 / calendar_complete
+    tests: [test_turnover_uses_raw_close, test_missing_price_window]
+    known_issues: [J Law 公开提到约 1 亿美元以上日成交额（B），这里低得多]
+
+  - id: B3-STOP01
+    name_zh: 止损
+    evidence: H
+    formula: 取回调极值、突破位、MA20、EMA20 中最不利的一个，再往外 0.25 个 ATR；止损距离必须在 1.5%–6%
+    params:
+      stop_buffer_atr: {value: 0.25, source: const}
+      min_stop_pct: {value: 0.015, source: config}
+      max_stop_pct: {value: 0.06, source: config}
+    code: edge/strategy.py signals() stop
+    known_issues: [A07 即使命中的是 MA10，止损也总看 MA20/EMA20；J Law 公开说法止损约 3%–5%（B）]
+
+  - id: B3-SCORE01
+    name_zh: 评分与门槛
+    evidence: H
+    formula: 突破 20 + 缩量 15 + 区域 20 + 趋势 10/5 + 相对强弱 10/5 + 周线 10 + 确认 5；“技术条件满足”需要 ≥ 70 且全部硬门槛通过
+    params:
+      min_score: {value: 70, source: config}
+    code: edge/strategy.py signals() parts / eligible
+    known_issues: [A12 权重是自定的；分数只是“条件满足多少”，不是胜率或概率；部分条件既是门槛又加分]
+
+  - id: B3-ENTRY01
+    name_zh: 进场
+    evidence: H
+    formula: 信号日收盘后出信号，下一个港交所交易日开盘进场；开盘偏离信号日收盘超过 3% 放弃；按实际进场价重算的止损距离不在 1.5%–6% 也放弃；停牌或半日市估计 K 线不假设成交
+    params:
+      max_gap_pct: {value: 0.03, source: simulate}
+    code: edge/backtest.py simulate()
+    tests: [test_next_open_stop_first, test_missing_entry_does_not_shift, test_backtest_never_fills_on_estimated_bar]
+
+  - id: B3-EXIT01
+    name_zh: 离场
+    evidence: H
+    formula: 止损；或目标 = 实际进场价 ± reward_r × 实际风险（3R 或 5R；雷达页显示的目标按信号日收盘估算）；或持有满 5/10/20 个交易日按收盘平仓；同一天同时碰到止损和目标按止损先算
+    params:
+      reward_r: {value: 3.0, source: config}
+    code: edge/backtest.py simulate()
+    tests: [test_next_open_stop_first, test_short_gap_stop]
+    known_issues: [A13 没有趋势离场或分批；J Law 公开说法：理想目标约 5R，动能股沿 10/20 日均线离场（B）]
+    hypotheses: [H07]
+
+  - id: B3-COST01
+    name_zh: 交易成本（示例值）
+    evidence: H
+    formula: 单边手续费 15bp + 单边滑点 10bp + 年化持仓成本 5%，多空相同
+    params:
+      fee_bps: {value: 15.0, source: costs}
+      slippage_bps: {value: 10.0, source: costs}
+      annual_carry: {value: 0.05, source: costs}
+    code: edge/research.py COSTS
+    tests: [test_costs_and_sizing]
+    known_issues: [A04 不是任何券商的真实报价；没有借券费、股息补偿、汇兑]
+    hypotheses: [H09]
+
+  - id: B3-RISK01
+    name_zh: 每笔风险（仓位计算器）
+    evidence: B
+    formula: 每笔计划最多亏账户净值的 0.3%，按止损距离反推股数（只计算，不下单）
+    params:
+      risk_fraction: {value: 0.003, source: config}
+    code: edge/backtest.py size_position()；手机版仓位计算器
+    tests: [test_costs_and_sizing]
+    known_issues: [J Law 访谈说约 0.3%，低潮期降到 0.15%；Chart Fanatics 例子是 0.35%。仓位风险不是亏损上限（跳空会更多）]
+
+  - id: DATA01
+    name_zh: 分红复权
+    evidence: E
+    formula: 开高低收 × (Adj Close / Close)；成交额用未复权收盘价；缓存只在口径一致时使用
+    params: {}
+    code: edge/data.py adjust_dividends()
+    tests: [test_dividend_adjustment_removes_ex_date_gap, test_cache_stores_unadjusted_and_returns_adjusted, test_old_v02_cache_is_migrated]
+    known_issues: [A02 还缺独立公司行动表；基准不是总收益指数]
+
+  - id: DATA02
+    name_zh: 半日市 / 抽风日占位 K 线修复
+    evidence: E
+    formula: 开高低收相同、成交量 0 的 K 线，若在半日市或收盘价有变动 → 用之前 20 根真实 K 线估计量和振幅并标为估计；收盘不变的全日 K 线仍当停牌。半日市上收盘不变的估计 K 线另标“不确定”（可能是停牌）：当天不扫描，回测持仓当天不出场
+    params: {}
+    code: edge/strategy.py repair_volume_defects()；edge/scanner.py exclusion_reason()；edge/backtest.py simulate()
+    tests: [test_half_day_placeholder_is_repaired_not_suspension, test_unchanged_flat_bar_on_full_session_stays_suspension, test_repair_uses_only_past_bars, test_time_bomb_scan_after_christmas_eve_2026, test_unchanged_half_day_bar_is_flagged_uncertain, test_no_time_exit_on_an_uncertain_half_day, test_scan_skips_a_stock_with_an_uncertain_latest_bar]
+
+  - id: DATA03
+    name_zh: 缺数据不凑数
+    evidence: E
+    formula: 缺最新交易日或近 61 日不完整 → 报错或排除并写明原因；不回退旧缓存、不用合成数据冒充。每日上线：缺最新交易日的股票超过 2 只就不上线，保留上一版（2020 年以来 Yahoo 永久缺口最多同时 2 只）
+    params:
+      MAX_STALE: {value: 2, source: const}
+    code: edge/data.py get_prices()；edge/scanner.py exclusion_reason()；build_site.py release_problem()
+    tests: [test_cache_no_stale_fallback, test_exclusion_reason_names_missing_days_not_suspension, test_benchmark_gap_fails, test_scan_reports_stocks_without_the_latest_bar_as_stale, test_release_gate_codex_case_one_of_95, test_main_exits_nonzero_and_writes_nothing_when_stale]

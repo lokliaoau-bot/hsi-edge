@@ -28,6 +28,11 @@ python build_site.py --mode demo                # 离线合成数据
 
 **重要：** 全池回测（`python research/pooled_backtest.py --mode live`）显示现行规则没有择时优势，扣成本后亏钱。工具目前只适合观察，不适合当买卖信号。
 
+## 方法论和前瞻记录（v0.4）
+- `METHODOLOGY.md`：研发基准（ChatGPT 方法论 v1.0，原文入库）；`docs/METHODOLOGY_REVIEW.md`：Claude 的来源和代码审计核对。
+- 现行规则是**基线 B3**（ChatGPT 定的近似规则，不是 J Law 的规则），逐条登记在 `RULE_REGISTRY.yaml`；改规则先在 `research/PREREGISTRATION.md` 写门槛。
+- 每个交易日的候选自动追加到 `journal` 分支（`runs.csv`、`signals.csv`），只追加不改，用来做真正的前瞻检验。
+
 ## 文档
 - `ENGINEERING_REVIEW.md`：三轮问题、修复、QA及发布验收（第三轮含真实行情）。
 - `AGENTS.md` / `docs/AI_WORKFLOW.md`：所有 AI 的规则与互审上线流程。

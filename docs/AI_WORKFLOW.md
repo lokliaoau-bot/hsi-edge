@@ -25,7 +25,8 @@ tests 跑测试 + 另一个 AI 自动审查
 
 ## 作者
 1. 从最新 `main` 开分支（Claude：`claude/…`，Codex：`codex/…`）。一个 PR 只做一件事。
-2. 先读 `CLAUDE.md`、`AGENTS.md`、`ENGINEERING_REVIEW.md`，不要重复已经处理过的问题。
+2. 先读 `CLAUDE.md`、`AGENTS.md`、`ENGINEERING_REVIEW.md`、`METHODOLOGY.md`，不要重复已经处理过的问题。
+   改规则或参数：先单独开一个 PR，只改 `research/PREREGISTRATION.md`（假设、变体、门槛），合并后再开 PR 改代码、跑数据。
 3. 提交前跑 `python -m pytest -q` 和 `python build_site.py --mode demo --reps 2`，把真实结果写进 PR。
 4. 对审查意见：同意就改并补测试；不同意就写理由和证据，不要默默忽略。
 5. 更新 `IMPLEMENTATION_STATUS.md`。

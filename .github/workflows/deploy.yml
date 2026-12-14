@@ -1,5 +1,6 @@
 # 上线手机版：合并到 main（= 你在 PR 页面按 Merge）后自动运行；每个港股交易日收盘后自动刷新行情；
 # 也可以在 Actions 页面按 “Run workflow” 立即刷新。测试不过或真实行情缺最新交易日 -> 不上线，旧版本继续可用。
+# 上线后再把当天的候选追加到 journal 分支（前瞻记录，只追加；记录失败不影响上线）。
 name: 上线手机版
 on:
   push:
@@ -21,6 +22,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: 读取前瞻记录（只读，用来在手机版显示记录了多少天）
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          ref: journal
+          path: journal
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -34,6 +41,12 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+      - uses: actions/upload-artifact@v4
+        with:
+          name: journal-input
+          path: build/journal_input.json
+          retention-days: 7
+          if-no-files-found: error
   deploy:
     needs: build
     runs-on: ubuntu-latest
@@ -43,3 +56,35 @@ jobs:
     steps:
       - id: pages
         uses: actions/deploy-pages@v4
+  journal:
+    # 前瞻记录：把今天的候选追加到 journal 分支。同一交易日只记第一次，旧记录永远不改。
+    # 只有这一步能写仓库，而且只写 journal 分支；生成网页的那一步是只读的。
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: journal
+          path: journal
+      - uses: actions/download-artifact@v4
+        with:
+          name: journal-input
+          path: build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 追加今天的候选（只用 Python 标准库）
+        run: python -m edge.journal append build/journal_input.json journal
+      - name: 提交到 journal 分支
+        working-directory: journal
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "没有变化"; exit 0; fi
+          git commit -q -m "journal: $(tail -n 1 runs.csv | cut -d, -f2) $(tail -n 1 runs.csv | awk -F, '{print $NF}')"
+          git push origin HEAD:journal

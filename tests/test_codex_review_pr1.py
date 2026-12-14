@@ -82,6 +82,7 @@ def test_release_gate_allows_the_historical_worst_case():
 
 def test_main_exits_nonzero_and_writes_nothing_when_stale(monkeypatch, tmp_path):
     monkeypatch.setattr(build_site, 'OUT', tmp_path / 'site')
+    monkeypatch.setattr(build_site, 'JOURNAL_INPUT', tmp_path / 'build' / 'journal_input.json', raising=False)
     monkeypatch.setattr(build_site, 'build', lambda *a, **k: live_payload(1, [f'S{i}' for i in range(94)]))
     monkeypatch.setattr(sys, 'argv', ['build_site.py', '--mode', 'live'])
     assert build_site.main() == 1
@@ -244,12 +245,14 @@ def test_download_failures_count_against_release_gate():
         raise TimeoutError('yahoo timeout')
     tickers = ['0700.HK', '9988.HK', '1088.HK', '0005.HK', '0388.HK']
     r = scan_market(tickers=tickers, loader=load)
-    assert sorted(r.failed) == sorted(tickers[1:]) and r.stale == []
-    q = {'covered': 1, 'requested': 95, 'stale': [], 'failed': [f'S{i}' for i in range(94)], 'errors': {}}
+    assert sorted(r.stale) == sorted(tickers[1:]) and r.failed == []
+    q = {'covered': 1, 'requested': 95, 'stale': [f'S{i}' for i in range(94)], 'failed': [], 'errors': {}}
     pl = {'meta': {'mode': 'live', 'data_date': '2026-12-11'}, 'quality': q}
     assert build_site.release_problem(pl) is not None
-    pl['quality'] = dict(q, failed=['A', 'B'])
+    pl['quality'] = dict(q, stale=['A', 'B'])
     assert build_site.release_problem(pl) is None
+    pl['quality'] = dict(q, stale=[], failed=['COMPUTATION_ERROR'])
+    assert build_site.release_problem(pl) is not None
 
 
 def test_verdict_needs_enough_matched_random_controls():
@@ -257,4 +260,4 @@ def test_verdict_needs_enough_matched_random_controls():
     res = dict(all=dict(n=30, mean=0.5, t=5.0, clusters=2),
                signal_minus_random=dict(n=2, mean=0.2, t=4.0), random_control_missing=28)
     v = verdict(res)
-    assert v['level'] != 'good' and '样本不足' in v['text']
+    assert v['level'] != 'good' and '配对样本太少' in v['text']

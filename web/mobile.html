@@ -66,6 +66,7 @@ details summary{cursor:pointer;color:var(--accent);margin:4px 0}
 <header>
   <h1>HSI Edge 港股多空雷达 <span id="modeBadge" class="badge"></span></h1>
   <div class="sub" id="stamp"></div>
+  <div class="small" id="freshness" role="status" aria-live="polite"></div>
 </header>
 <main>
   <section class="view" id="v-radar">
@@ -85,7 +86,7 @@ details summary{cursor:pointer;color:var(--accent);margin:4px 0}
       <div class="row"><input id="stockSearch" list="stockList" placeholder="输入代码或名称"><datalist id="stockList"></datalist></div>
       <div id="stockHead" style="margin-top:10px"></div>
       <canvas id="chart" aria-label="日线 K 线图"></canvas>
-      <div class="legend"><span><i style="background:#f2c46d"></i>MA20</span><span><i style="background:#6fb1ff"></i>MA10</span><span><i style="background:#c08cff"></i>MA50</span><span>▲▼ 可进场信号</span><span>● 观察</span><span>虚框 = 半日市估计 K 线</span></div>
+      <div class="legend"><span><i style="background:#f2c46d"></i>MA20</span><span><i style="background:#6fb1ff"></i>MA10</span><span><i style="background:#c08cff"></i>MA50</span><span>▲▼ 技术条件满足</span><span>● 观察</span><span>虚框 = 半日市估计 K 线</span></div>
     </div>
     <div class="card" id="setup"></div>
     <div class="card" id="sizer"></div>
@@ -125,18 +126,18 @@ const term=(label,tip)=>h('span',{class:'term','data-tip':tip},label);
 const fmt=(v,d=2)=>v==null||!isFinite(v)?'—':Number(v).toFixed(d);
 const pct=(v,d=1)=>v==null||!isFinite(v)?'—':(v*100).toFixed(d)+'%';
 const sgn=(v,d=2)=>v==null||!isFinite(v)?'—':(v>0?'+':'')+Number(v).toFixed(d);
-const STATE={READY:'可进场',WATCH:'观察中',NO_SETUP:'无形态'};
+const STATE={READY:'技术条件满足',WATCH:'观察中',NO_SETUP:'无形态'};
 const SIDE={LONG:'做多',SHORT:'做空'};
 const EXIT={STOP:'止损',STOP_GAP:'跳空止损',TARGET:'止盈',TIME:'到期平仓',DEFERRED_TIME:'停牌后到期平仓'};
-const AUDIT={OVERLAP:'已有持仓，跳过',STOP_DISTANCE:'实际止损距离不在 1.5–6%',ENTRY_GAP:'开盘跳空超过 3%，放弃',SUSPENDED_ENTRY:'进场日停牌',ESTIMATED_ENTRY_BAR:'进场日是半日市估计 K 线，不假设成交',MISSING_ENTRY_BAR:'进场日缺行情',MISSING_HELD_BAR:'持仓中缺行情，无法结算',END_OF_DATA:'还在持仓中（未平仓）',UNRESOLVED_POSITION:'前一笔未了结，暂停',AWAITING_NEXT_SESSION:'等下一个交易日开盘',BEFORE_START:'早于起始日',INVALID_SIGNAL:'信号无效',INVALID_PRICE:'价格无效',INVALID_TARGET:'目标无效',NO_NEXT_SESSION:'没有下一交易日'};
+const AUDIT={OVERLAP:'已有持仓，跳过',STOP_DISTANCE:'实际止损距离不在 1.5–6%',ENTRY_GAP:'开盘跳空超过 3%，放弃',SUSPENDED_ENTRY:'进场日停牌',ESTIMATED_ENTRY_BAR:'进场日是半日市估计 K 线，不假设成交',MISSING_ENTRY_BAR:'进场日缺行情',MISSING_HELD_BAR:'持仓中缺行情，无法结算',INVALID_ENTRY_BAR:'进场日行情数据异常，无法确认成交',INVALID_HELD_BAR:'持仓中行情数据异常，无法可靠结算',END_OF_DATA:'还在持仓中（未平仓）',UNRESOLVED_POSITION:'前一笔未了结，暂停',AWAITING_NEXT_SESSION:'等下一个交易日开盘',BEFORE_START:'早于起始日',INVALID_SIGNAL:'信号无效',INVALID_PRICE:'价格无效',INVALID_TARGET:'目标无效',NO_NEXT_SESSION:'没有下一交易日'};
 const STATUS={SKIPPED:'跳过',UNRESOLVED:'未了结',PENDING:'待执行'};
 const TIP={
  R:'R = 这笔交易“计划最多亏的钱”。1R 就是打到止损亏的金额；+3R 表示赚到计划亏损的 3 倍。用 R 比较不同价格的股票更公平。',
  ATR:'ATR（平均真实波幅）= 最近 14 天每天大概波动多少钱。用来判断“离均线近不近”“回调够不够”。',
  RS:'相对强弱 = 这只股票 20 日涨跌幅减去恒指 20 日涨跌幅。正数 = 跑赢大盘，负数 = 跑输。',
- READY:'可进场 = 所有技术条件同时满足：放量突破后缩量回调到均线和突破位附近，今天出现确认 K 线。不是“一定赚钱”，只是条件齐了。',
+ READY:'技术条件满足 = 基线规则（B3）的技术条件在快照日期全部满足：放量突破后缩量回调到均线和突破位附近，出现确认 K 线。这只是 J Law 方法里“技术”那一层的近似，没有检查新闻和题材，也不是买卖信号。',
  WATCH:'观察中 = 最近 15 天内有放量突破（或跌破），但还有条件没满足，下面会写还差什么。',
- META:'META = 多个支撑/阻力在同一价位附近重合（这里指：突破位和 10/20 日均线靠得很近）。思路来自 J Law 的公开分享，参数是本项目自定的研究假设。',
+ META:'META（J Law 官方写作 M.E.T.A.，多重优势区域）= 多个支撑/阻力在同一价位附近重合的进场区域。这里只用了两种：突破位和 10/20 日均线。J Law 没有公开具体数字，这里的参数都是本项目的假设。',
  score:'分数 = 技术条件的打分（满分 100）。只是“条件满足了多少”，不是胜率，也不是概率。',
  t:'t 值 = 结果离“纯属运气”有多远。大约 |t| ≥ 2 才算比较可靠；|t| < 2 说明可能只是运气。',
  random:'随机对照 = 在同一只股票、同方向、同样止损止盈、同样成本下，随便挑日子进场。如果策略打不过随机，说明“选的时机”没有价值。',
@@ -149,8 +150,26 @@ const save=()=>{try{localStorage.setItem('hsi-ui',JSON.stringify({horizon:S.hori
 
 function tipSetup(){const tip=$('tip');document.addEventListener('click',e=>{const t=e.target.closest('.term');if(!t){tip.style.display='none';return}e.preventDefault();tip.textContent=t.dataset.tip;tip.style.display='block';const r=t.getBoundingClientRect(),w=Math.min(300,innerWidth-24);tip.style.maxWidth=w+'px';let x=Math.min(Math.max(12,r.left),innerWidth-w-12),y=r.bottom+8;tip.style.left=x+'px';tip.style.top=y+'px';const th=tip.getBoundingClientRect().height;if(y+th>innerHeight-80)tip.style.top=Math.max(12,r.top-th-8)+'px'})}
 
-function header(){const m=D.meta;$('modeBadge').textContent=m.mode==='live'?'真实行情':'合成演示数据';$('modeBadge').className='badge '+(m.mode==='live'?'live':'demo');
- put($('stamp'),`数据截至 ${m.data_date} 收盘 · 生成于 ${m.built_hkt}（香港时间）· v${m.app} · ${m.code}`)}
+function snapshotStatus(m,now,online){
+ if(m.mode!=='live')return 'demo';
+ const w=m.snapshot||{}, built=Date.parse(m.built_utc),open=Date.parse(w.next_open_utc),close=Date.parse(w.next_close_utc);
+ if(![now,built,open,close].every(Number.isFinite)||open>=close||now<built)return 'unknown';
+ if(now>=close)return 'stale';
+ if(now>=open)return 'historical';
+ if(online===false)return 'offline';
+ return 'dated';
+}
+let snapshotState=null;
+function header(){const m=D.meta;$('modeBadge').textContent=m.mode==='live'?'真实行情快照':'合成演示数据';$('modeBadge').className='badge '+(m.mode==='live'?'live':'demo');
+ put($('stamp'),`数据截至 ${m.data_date} 收盘 · 生成于 ${m.built_hkt}（香港时间）· v${m.app} · ${m.code}`+(m.strategy?` · 规则 ${m.strategy.version}`:''));
+ const state=snapshotStatus(m,Date.now(),navigator.onLine);
+ const labels={demo:'演示数据，不能用于实际交易。',unknown:'无法核实快照时效，仅供历史研究。',stale:'行情已过期：下一交易日已收盘，请刷新；不能作为当前机会。',historical:'下一交易日已开盘：原参考入场窗口已过，仅供历史研究。',offline:'设备报告离线：无法检查是否有更新，仅供历史研究。',dated:'收盘快照，非实时行情；尚未到下一计划交易日开盘，不能保证是服务器最新版。'};
+ const el=$('freshness');el.className='small '+(state==='dated'?'muted':'warn');put(el,labels[state], ' ',h('button',{class:'chip',onclick:()=>location.reload()},'刷新'));
+ return state;
+}
+function updateFreshness(){const before=snapshotState;snapshotState=header();
+ if(before!==null&&before!==snapshotState){list();if(document.getElementById('v-stock').classList.contains('on'))stock()}}
+function planIsDated(){return snapshotState==='dated'||snapshotState==='demo'}
 
 function nameOf(r){return r.name||r.code}
 function research(){return D.research[`h${S.horizon}_r${S.reward}`]||{}}
@@ -162,23 +181,23 @@ function headline(){const rk=D.rank,ready=rk.filter(r=>r.state==='READY'),watch=
  const kids=[h('h2',{},'一句话结论'),
   h('div',{class:'plain'},
    D.meta.mode!=='live'?h('p',{class:'warn'},'⚠ 现在显示的是合成模拟数据，不是真实行情，不能用来判断买卖。'):null,
-   h('p',{},`${D.meta.data_date} 收盘后：`,h('b',{},ready.length?`${ready.length} 只达到进场条件`:'没有股票达到进场条件'),ready.length?`（做多 ${rl}、做空 ${rs}）`:'',`，${watch.length} 只在观察。`),
+   h('p',{},`${D.meta.data_date} 收盘后：`,h('b',{},ready.length?`${ready.length} 只技术条件全部满足`:'没有股票满足全部技术条件'),ready.length?`（做多 ${rl}、做空 ${rs}）`:'',`，${watch.length} 只在观察。`),
    h('p',{},'这套规则过去的表现（默认 20 天 / 3R）：',v.text)),
-  h('div',{class:'kpis'},[['可进场·多',rl,'up'],['可进场·空',rs,'down'],['观察中',watch.length,''],['成功扫描',`${q.covered}/${q.requested}`,'']].map(([k,n,c])=>h('div',{class:'kpi'},h('b',{class:c},String(n)),h('span',{},k))))];
- if(Object.keys(q.errors).length)kids.push(h('p',{class:'small muted',style:'margin:10px 0 0'},`${Object.keys(q.errors).length} 只今天没法扫描（多数是数据源漏了某一天），原因见“说明”页。`));
+  h('div',{class:'kpis'},[['技术满足·多',rl,'up'],['技术满足·空',rs,'down'],['观察中',watch.length,''],['成功扫描',`${q.covered}/${q.requested}`,'']].map(([k,n,c])=>h('div',{class:'kpi'},h('b',{class:c},String(n)),h('span',{},k))))];
+ if(Object.keys(q.errors).length)kids.push(h('p',{class:'small muted',style:'margin:10px 0 0'},`${Object.keys(q.errors).length} 只在本次快照中无法扫描（多数是数据源漏了某一天），原因见“说明”页。`));
  if(q.upcoming_half_days&&q.upcoming_half_days.length)kids.push(h('p',{class:'small muted',style:'margin:4px 0 0'},`即将到来的半日市：${q.upcoming_half_days.join('、')}。当天 Yahoo 只给收盘价，成交量和振幅会按估计值处理并标出。`));
  put(box,...kids)}
 
 function chips(){const mk=(id,key,opts)=>{$(id).replaceChildren(...opts.map(([v,l])=>h('button',{class:'chip'+(S[key]===v?' on':''),onclick:()=>{S[key]=v;chips();list()}},l)))};
- mk('stateChips','state',[['active','可进场 + 观察'],['READY','只看可进场'],['WATCH','只看观察'],['all','全部 '+D.rank.length+' 只']]);
+ mk('stateChips','state',[['active','技术满足 + 观察'],['READY','只看技术满足'],['WATCH','只看观察'],['all','全部 '+D.rank.length+' 只']]);
  mk('sideChips','side',[['all','多空都看'],['LONG','只看做多'],['SHORT','只看做空']])}
 
 function match(r,q){if(!q)return true;q=q.toLowerCase().replace(/^0+/,'');return r.code.replace(/^0+/,'').includes(q)||(r.name||'').toLowerCase().includes(q)||r.sector.includes(q)}
 function list(){const q=S.q.trim();let rows=D.rank.filter(r=>(S.state==='all'||(S.state==='active'?r.state!=='NO_SETUP':r.state===S.state))&&(S.side==='all'||r.side===S.side)&&match(r,q));
  const order={READY:0,WATCH:1,NO_SETUP:2};rows.sort((a,b)=>order[a.state]-order[b.state]||b.score-a.score||a.code.localeCompare(b.code));
- const box=$('list');if(!rows.length){put(box,h('div',{class:'empty'},S.state==='READY'?'今天没有股票达到全部进场条件。这很正常——规则很严格，大多数日子都没有。':'没有符合筛选条件的股票。'));return}
+ const box=$('list');if(!rows.length){put(box,h('div',{class:'empty'},S.state==='READY'?'本次快照没有符合筛选条件的技术形态。':'没有符合筛选条件的股票。'));return}
  put(box,...rows.map(r=>{const side=r.side==='LONG'?'long':r.side==='SHORT'?'short':'none';
-  const why=r.state==='READY'?`明天开盘进场参考：止损 ${fmt(r.stop)}（${pct(r.stop_pct)}），目标 ${fmt(r.target)}`:r.gates.length?'还差：'+r.gates.map(g=>(D.gates_zh[g]||g).replace(/（.*?）/g,'')).join('、'):'';
+  const why=r.state==='READY'?`基线规则的${planIsDated()?'参考':'历史'}计划：止损 ${fmt(r.stop)}（${pct(r.stop_pct)}），目标 ${fmt(r.target)}`:r.gates.length?'还差：'+r.gates.map(g=>(D.gates_zh[g]||g).replace(/（.*?）/g,'')).join('、'):'';
   return h('a',{class:'stock',href:'#stock-'+r.ticker.replace('.HK','')},
    h('div',{class:'top'},h('div',{},h('span',{class:'nm'},nameOf(r)),h('span',{class:'cd'},r.code+' · '+r.sector)),
     h('div',{},r.side in SIDE?h('span',{class:'tag '+side},SIDE[r.side]):null,' ',h('span',{class:'tag '+(r.state==='READY'?'ready':r.state==='WATCH'?'watch':'none')},STATE[r.state]))),
@@ -215,7 +234,7 @@ function drawChart(st,sigs){const c=$('chart'),dpr=devicePixelRatio||1,W=c.clien
 
 function stock(){const t=S.ticker||(D.rank.find(r=>r.state==='READY')||D.rank.find(r=>r.state==='WATCH')||D.rank[0]||{}).ticker;S.ticker=t;
  const r=D.rank.find(x=>x.ticker===t),st=D.stocks[t];
- if(!r||!st){put($('stockHead'),h('p',{class:'muted'},t?(D.quality.errors[t]?'今天无法扫描：'+D.quality.errors[t]:'没有数据'):'没有数据'));['setup','sizer','sigTable'].forEach(id=>put($(id)));drawChart({bars:{d:[]}},[]);return}
+ if(!r||!st){put($('stockHead'),h('p',{class:'muted'},t?(D.quality.errors[t]?'本次快照无法扫描：'+D.quality.errors[t]:'没有数据'):'没有数据'));['setup','sizer','sigTable'].forEach(id=>put($(id)));drawChart({bars:{d:[]}},[]);return}
  $('stockSearch').value=`${r.code} ${nameOf(r)}`;
  const last=st.bars.c.length-1;
  put($('stockHead'),h('div',{class:'top',style:'display:flex;justify-content:space-between;align-items:baseline'},h('div',{},h('b',{style:'font-size:17px'},nameOf(r)),h('span',{class:'muted small'},` ${r.code} · ${r.sector}`)),h('b',{style:'font-size:17px'},fmt(st.bars.raw[last]))),
@@ -223,10 +242,10 @@ function stock(){const t=S.ticker||(D.rank.find(r=>r.state==='READY')||D.rank.fi
   st.est_recent&&st.est_recent.length?h('div',{class:'small muted'},'半日市估计 K 线：'+st.est_recent.join('、')):null);
  drawChart(st,st.signals);
  const side=r.side==='LONG'?'long':'short';
- const setup=[h('h2',{},'现在的状态')];
+ const setup=[h('h2',{},D.meta.data_date+' 收盘形态')];
  if(r.state==='NO_SETUP')setup.push(h('p',{class:'muted'},'最近 15 个交易日没有放量突破或跌破，暂时没有形态。'));
  else{setup.push(h('p',{},h('span',{class:'tag '+side},SIDE[r.side]),' ',h('span',{class:'tag '+(r.state==='READY'?'ready':'watch')},STATE[r.state]),' ',term('分数',TIP.score),` ${r.score}/100`,r.break_date?h('span',{class:'muted small'},` · 突破日 ${r.break_date}`):null));
-  if(r.state==='READY')setup.push(h('div',{class:'plan'},h('div',{},h('span',{},'进场'),'下一交易日开盘（偏离今天收盘超过 3% 就放弃）'),h('div',{},h('span',{},'止损'),`${fmt(r.stop)}（${pct(r.stop_pct)}）`),h('div',{},h('span',{},'目标（3R）'),fmt(r.target)),h('div',{},h('span',{},'最长持有'),'按回测设置 5/10/20 天')));
+  if(r.state==='READY')setup.push(h('p',{class:'small muted'},planIsDated()?'按基线规则的参考计划（研究用，不是买卖建议）：':'历史参考计划：原入场窗口已过或时效无法确认，不是当前交易机会。'),h('div',{class:'plan'},h('div',{},h('span',{},'进场'),(D.meta.snapshot?.next_session||'原下一交易日')+' 开盘（相对信号日收盘偏离超过 3% 则放弃）'),h('div',{},h('span',{},'止损'),`${fmt(r.stop)}（${pct(r.stop_pct)}）`),h('div',{},h('span',{},'目标（3R）'),fmt(r.target)),h('div',{},h('span',{},'最长持有'),'按回测设置 5/10/20 天')));
   if(r.gates.length)setup.push(h('h3',{},'还差这些条件'),h('ul',{class:'gates'},r.gates.map(g=>h('li',{},D.gates_zh[g]||g))))}
  setup.push(h('p',{class:'small muted',style:'margin-top:10px'},'新闻催化剂和券商实际能否做空均未核实。分数不是胜率。'));
  put($('setup'),...setup);
@@ -234,70 +253,94 @@ function stock(){const t=S.ticker||(D.rank.find(r=>r.state==='READY')||D.rank.fi
  const sig=[...st.signals].reverse();
  put($('sigTable'),sig.length?h('table',{},h('thead',{},h('tr',{},['日期','方向','状态','分数','止损','目标','还差'].map(c=>h('th',{},c)))),h('tbody',{},sig.map(s=>h('tr',{},h('td',{},s.date),h('td',{class:s.side==='LONG'?'up':'down'},SIDE[s.side]),h('td',{},STATE[s.state]),h('td',{},s.score),h('td',{},fmt(s.stop)),h('td',{},fmt(s.target)),h('td',{class:'muted'},s.gates.split(';').map(g=>g.trim()).filter(Boolean).length+' 项'))))):h('p',{class:'muted'},'近期没有信号。'))}
 
-function sizer(r,st){const box=$('sizer');const entry0=r.state==='READY'?r.close:st.bars.raw[st.bars.raw.length-1];const stop0=r.state==='READY'&&r.stop?r.stop:null;
- const eq=h('input',{type:'number',inputmode:'decimal',value:S.equity||100000,min:1}),rk=h('input',{type:'number',inputmode:'decimal',value:S.risk||0.3,step:0.05,min:0.01,max:5}),en=h('input',{type:'number',inputmode:'decimal',value:entry0??'',step:'any'}),sp=h('input',{type:'number',inputmode:'decimal',value:stop0??'',step:'any',placeholder:'止损价'}),lot=h('input',{type:'number',inputmode:'numeric',value:r.board_lot||1,min:1}),out=h('div',{class:'plain',style:'margin-top:8px'});
- const calc=()=>{const E=+eq.value,R=+rk.value/100,P=+en.value,X=+sp.value,L=Math.max(1,Math.round(+lot.value)),fee=(D.meta.costs.fee_bps+D.meta.costs.slippage_bps)/1e4;S.equity=E;S.risk=+rk.value;save();
-  if(!(E>0&&R>0&&P>0&&X>0)||P===X){put(out,h('span',{class:'muted'},'填入账户净值、风险比例、进场价和止损价。'));return}
-  const per=Math.abs(P-X)+(P+X)*fee,units=Math.floor(Math.min(E*R/per,E/P)/L)*L;  // same formula as edge/backtest.size_position
-  put(out,units>0?h('span',{},`最多买/卖 `,h('b',{},`${units.toLocaleString()} 股（${units/L} 手）`),`，约 ${Math.round(units*P).toLocaleString()} 港元；打到止损约亏 ${Math.round(units*per).toLocaleString()} 港元（含手续费和滑点估计，不含跳空）。`):h('span',{class:'warn'},'按这个风险比例连 1 手都不够，说明这只股票对你的账户来说止损太宽或每手太贵。'))};
+function positionEstimate(E,R,P,X,L,feeBps,slipBps){
+ if(![E,R,P,X,L,feeBps,slipBps].every(Number.isFinite)||E<=0||R<=0||R>1||P<=0||X<=0||P===X||!Number.isSafeInteger(L)||L<1||feeBps<0||slipBps<0||slipBps>=10000)return null;
+ const side=X<P?1:-1,fee=feeBps/1e4,slip=slipBps/1e4;
+ const entryFill=P*(1+side*slip),stopFill=X*(1-side*slip);
+ const per=side*(entryFill-stopFill)+(entryFill+stopFill)*fee, riskBudget=E*R,notionalPer=Math.max(P,entryFill);
+ if(![per,riskBudget,notionalPer].every(Number.isFinite)||per<=0)return null;
+ const count=Math.min(riskBudget/per,E/notionalPer);
+ if(!Number.isFinite(count)||count>Number.MAX_SAFE_INTEGER)return null;
+ let units=Math.floor(count/L)*L;
+ if(units*per>riskBudget||units*notionalPer>E)units-=L;
+ return {units:Math.max(0,units),per,entryFill,side};
+}
+function sizer(r,st){const box=$('sizer');const entry0=planIsDated()?st.bars.raw[st.bars.raw.length-1]:null;const stop0=planIsDated()&&r.state==='READY'&&r.stop&&r.close&&entry0>0? r.stop*entry0/r.close:null;
+ const eq=h('input',{type:'number',inputmode:'decimal',value:S.equity||100000,min:1}),rk=h('input',{type:'number',inputmode:'decimal',value:S.risk||0.3,step:0.05,min:0.01,max:5}),en=h('input',{type:'number',inputmode:'decimal',value:entry0??'',step:'any'}),sp=h('input',{type:'number',inputmode:'decimal',value:stop0??'',step:'any',placeholder:'止损价'}),lot=h('input',{type:'number',inputmode:'numeric',value:r.board_lot??'',min:1,step:1}),out=h('div',{class:'plain',style:'margin-top:8px'});
+ const calc=()=>{const E=+eq.value,R=+rk.value/100,P=+en.value,X=+sp.value,L=+lot.value;
+  const z=R>=.0001&&R<=.05?positionEstimate(E,R,P,X,L,D.meta.costs.fee_bps,D.meta.costs.slippage_bps):null;
+  if(!z){put(out,h('span',{class:'warn'},'请填写有效的正数价格和账户净值、0.01–5% 风险比例，以及已核实的整数每手股数；进场价不能等于止损价。'));return}
+  S.equity=E;S.risk=+rk.value;save();
+  const {units,per,entryFill,side}=z;
+  put(out,units>0?h('span',{},'按'+(side===1?'做多':'做空')+'估算：',h('b',{},units.toLocaleString()+' 股（'+units/L+' 手）'),'；预计进场名义金额 '+Math.round(units*entryFill).toLocaleString()+' 港元；按模型止损约亏 '+Math.round(units*per).toLocaleString()+' 港元。'):h('span',{class:'warn'},'在当前风险和名义金额预算内不足一手。'))};
  [eq,rk,en,sp,lot].forEach(i=>i.addEventListener('input',calc));
- put(box,h('h2',{},'仓位计算器'),h('p',{class:'small muted'},'按“每笔最多亏账户的百分之几”反推能买多少股。只做计算，不会下单。'),
-  h('div',{class:'plan'},h('label',{},h('span',{},'账户净值（港元）'),eq),h('label',{},h('span',{},'每笔风险 %'),rk),h('label',{},h('span',{},'进场价'),en),h('label',{},h('span',{},'止损价'),sp),h('label',{},h('span',{},'每手股数'),lot)),out);calc()}
+ put(box,h('h2',{},'仓位计算器'),h('p',{class:'small muted'},'现金名义金额不超过净值。按输入止损位置推断多空；手续费和不利滑点按模拟成交价估算，不含融资、借券、汇兑及跳空损失。不是保证亏损上限，不会下单。'),
+  h('div',{class:'plan'},h('label',{},h('span',{},'账户净值（港元）'),eq),h('label',{},h('span',{},'每笔风险 %'),rk),h('label',{},h('span',{},'进场价'),en),h('label',{},h('span',{},'止损价'),sp),h('label',{},h('span',{},'每手股数（核实）'),lot)),out);calc()}
 
 function statLine(s){if(!s||!s.n)return h('span',{class:'muted'},'没有交易');return h('span',{},`${s.n} 笔 · 平均 `,h('b',{class:s.mean>0?'up':'down'},sgn(s.mean)+'R'),` · 胜率 ${pct(s.win_rate,0)} · `,term('t',TIP.t),` ${fmt(s.t,1)}`)}
 function pooledView(){const res=research(),v=res.verdict||{level:'none',text:'暂无'},a=res.all||{},rc=res.random_control,gap=res.signal_minus_random;
  const box=$('pooled');box.className='card lvl-'+v.level;
  const yr=Object.entries(res.by_year||{});
- put(box,h('h2',{},`全池历史回测（${D.quality.covered} 只，2020 年至今）`),h('p',{class:'plain'},v.text),
+ put(box,h('h2',{},`探索性历史回测（本次成功扫描的 ${D.quality.covered} 只）`),h('p',{class:'plain'},v.text),
   h('div',{class:'kpis'},h('div',{class:'kpi'},h('b',{},a.n??0),h('span',{},'完成交易')),h('div',{class:'kpi'},h('b',{class:(a.mean||0)>0?'up':'down'},sgn(a.mean)),h('span',{},'平均 R')),h('div',{class:'kpi'},h('b',{},pct(a.win_rate,0)),h('span',{},'胜率')),h('div',{class:'kpi'},h('b',{},fmt(gap&&gap.t,1)),h('span',{},'比随机 t'))),
   h('table',{style:'margin-top:10px'},h('tbody',{},
    h('tr',{},h('td',{},'全部'),h('td',{},statLine(a))),
-   h('tr',{},h('td',{},'不计成本'),h('td',{},statLine(res.gross))),
+   h('tr',{},h('td',{},'零成本重跑'),h('td',{},statLine(res.gross))),
    h('tr',{},h('td',{},'做多'),h('td',{},statLine(res.long))),
    h('tr',{},h('td',{},'做空'),h('td',{},statLine(res.short))),
    h('tr',{},h('td',{},term('随机进场对照',TIP.random)),h('td',{},statLine(rc))),
    h('tr',{},h('td',{},'策略 − 随机'),h('td',{},gap?h('span',{},h('b',{},sgn(gap.mean)+'R'),` · 95% 区间 ${sgn(gap.ci95&&gap.ci95[0])} ~ ${sgn(gap.ci95&&gap.ci95[1])} · t ${fmt(gap.t,1)}`):'—')))),
-  res.gross&&res.gross.n&&a.n?h('p',{class:'small muted'},`成本（手续费+滑点+持仓费）平均每笔吃掉约 ${fmt((res.gross.mean||0)-(a.mean||0))}R——止损只有 1.5–6%，所以成本占风险的比例很高。`):null,
-  a.ci95?h('p',{class:'small muted'},`平均每笔 95% 区间：${sgn(a.ci95[0])}R ~ ${sgn(a.ci95[1])}R（按进场月份聚类）。`,res.unresolved?` 另有 ${res.unresolved} 笔未了结，未计入。`:''):null,
+  res.gross&&res.gross.n&&a.n?h('p',{class:'small muted'},`零成本组 ${res.gross.n} 笔，有成本组 ${a.n} 笔。滑点会影响成交和初始风险，两个样本可能不同；均值差不是同一笔交易的成本。`):null,
+  res.ready!=null?h('p',{class:'small muted'},`技术条件满足记录 ${res.ready} 次：完成 ${a.n||0}，跳过 ${Object.values(res.skipped||{}).reduce((x,y)=>x+y,0)}，未了结 ${res.unresolved||0}，待下一交易日 ${res.pending||0}。收益只统计完成交易。`):null,
+  res.random_control_requested!=null?h('p',{class:'small muted'},`随机对照完成 ${res.random_control_completed||0}/${res.random_control_requested} 次；有效配对 ${gap&&gap.n||0}/${a.n||0} 笔。未完成对照不计入。`):null,
+  a.ci95?h('p',{class:'small muted'},`平均每笔 95% 区间：${sgn(a.ci95[0])}R ~ ${sgn(a.ci95[1])}R（按进场月份聚类，正态近似）。`):null,
   yr.length?h('details',{},h('summary',{},'按年份看'),h('table',{},h('thead',{},h('tr',{},['年份','笔数','平均R','胜率'].map(c=>h('th',{},c)))),h('tbody',{},yr.map(([y,s])=>h('tr',{},h('td',{},y),h('td',{},s.n),h('td',{class:s.mean>0?'up':'down'},sgn(s.mean)),h('td',{},pct(s.win_rate,0))))))):null)}
 
 function stockBtView(){const t=S.ticker,r=D.rank.find(x=>x.ticker===t),st=D.stocks[t],box=$('stockBt');
  if(!st){put(box,h('h2',{},'单只股票回测'),h('p',{class:'muted'},'先在“个股”页选一只股票。'));return}
  const bt=st.bt[`h${S.horizon}_r${S.reward}`],m=bt.metrics;
- const kids=[h('h2',{},`${nameOf(r)} 单股回测`),h('p',{class:'small muted'},'2020 年至今的全部历史（探索性回推）。单只股票样本很少，看看就好，以上面的全池结果为准。'),
+ const kids=[h('h2',{},`${nameOf(r)} 单股回测`),h('p',{class:'small muted'},'使用当前成分股的可用历史行情（探索性回推）。样本不足时不能据此判断策略有效性。'),
   h('div',{class:'kpis'},h('div',{class:'kpi'},h('b',{},m.trades),h('span',{},'完成')),h('div',{class:'kpi'},h('b',{},m.win_rate==null?'—':pct(m.win_rate,0)),h('span',{},'胜率')),h('div',{class:'kpi'},h('b',{class:(m.mean_r||0)>0?'up':'down'},sgn(m.mean_r)),h('span',{},'平均 R')),h('div',{class:'kpi'},h('b',{},m.skipped+m.unresolved+(m.pending||0)),h('span',{},'跳过/未了结')))];
  if(m.small_sample)kids.push(h('p',{class:'small warn'},`只有 ${m.trades} 笔（少于 30 笔），不能据此判断好坏。`));
  if(bt.trades.length)kids.push(h('div',{class:'scroll'},h('table',{},h('thead',{},h('tr',{},['进场','离场','方向','结果','净 R'].map(c=>h('th',{},c)))),h('tbody',{},[...bt.trades].reverse().map(x=>h('tr',{},h('td',{},x.entry_date),h('td',{},x.exit_date),h('td',{class:x.side==='LONG'?'up':'down'},SIDE[x.side]),h('td',{},EXIT[x.reason]||x.reason),h('td',{class:x.net_r>0?'up':'down'},sgn(x.net_r))))))));
  if(bt.audit.length)kids.push(h('details',{},h('summary',{},`跳过 / 未了结 / 待执行（${bt.audit.length}）`),h('table',{},h('tbody',{},bt.audit.map(a=>h('tr',{},h('td',{},a.signal),h('td',{},STATUS[a.status]||a.status),h('td',{class:'muted'},AUDIT[a.reason]||a.reason)))))));
  put(box,...kids)}
 
+function journalText(j){const link=h('a',{href:'https://github.com/lokliaoau-bot/hsi-edge/tree/journal',target:'_blank',rel:'noopener'},'查看记录');
+ if(!j||!j.days)return h('span',{},'从上线后第一个交易日起，每天把候选自动记进只能追加的日志，将来用来检验（历史回测难免事后诸葛亮）。 ',link);
+ return h('span',{},`已记录 ${j.days} 个交易日（${j.first} 至 ${j.last}），其中技术条件满足 ${j.ready} 次、观察 ${j.watch} 次。按流程只追加；延迟记录不计入，远端提交时间仍须核验。 `,link)}
+
 function about(){const m=D.meta;
  put($('aboutText'),
   h('p',{},'每天港股收盘后，自动检查恒生指数 95 只成分股，找“放量突破后缩量回调”的形态（做空反过来），借鉴 ',term('J Law',TIP.META),' 公开分享的多重优势（METS/META）思路。'),
-  h('p',{},'流程：放量突破 20 日高点（或跌破 20 日低点）→ ',term('观察中',TIP.WATCH),' → 3–15 天内缩量回调到突破位和均线附近、趋势和 ',term('相对强弱',TIP.RS),' 方向对、出现确认 K 线 → ',term('可进场',TIP.READY),'。止损放在回调极值外加 0.25 个 ',term('ATR',TIP.ATR),'，目标 3 倍或 5 倍 ',term('风险（R）',TIP.R),'。'),
-  h('p',{},h('b',{},'只做研究和提醒，不会自动下单，不是投资建议。'),'阈值是本项目的研究假设，不是 J Law 官方规则。'));
+  h('p',{},'流程：放量突破 20 日高点（或跌破 20 日低点）→ ',term('观察中',TIP.WATCH),' → 3–15 天内缩量回调到突破位和均线附近、趋势和 ',term('相对强弱',TIP.RS),' 方向对、出现确认 K 线 → ',term('技术条件满足',TIP.READY),'。止损放在回调极值外加 0.25 个 ',term('ATR',TIP.ATR),'，目标 3 倍或 5 倍 ',term('风险（R）',TIP.R),'。'),
+  h('p',{},h('b',{},'这套是“基线规则 B3”：'),'ChatGPT 当初定的近似规则。J Law 官方术语表没有给任何数字，所以 20 日新高、1.5 倍成交量、缩量到 70% 等全是本项目的假设，不是 J Law 的规则；也没有检查新闻和题材（他方法里的“认知”“直觉”两层）。真实回测它不赚钱，现在保留作对照和观察。'),
+  h('p',{},'方法论和核对结论：',h('a',{href:'https://github.com/lokliaoau-bot/hsi-edge/blob/main/METHODOLOGY.md',target:'_blank',rel:'noopener'},'METHODOLOGY.md'),' · ',h('a',{href:'https://github.com/lokliaoau-bot/hsi-edge/blob/main/docs/METHODOLOGY_REVIEW.md',target:'_blank',rel:'noopener'},'核对附注'),' · ',h('a',{href:'https://github.com/lokliaoau-bot/hsi-edge/blob/main/RULE_REGISTRY.yaml',target:'_blank',rel:'noopener'},'规则登记册')),
+  h('p',{},h('b',{},'只做研究和提醒，不会自动下单，不是投资建议。')));
  const q=D.quality,errs=Object.entries(q.errors);
  put($('quality'),h('table',{},h('tbody',{},
    h('tr',{},h('td',{},'行情来源'),h('td',{},m.source)),h('tr',{},h('td',{},'价格口径'),h('td',{},m.basis==='dividend_adjusted_v1'?'分红复权（避免除息被当成跌破）；成交额用未复权价':m.basis)),
    h('tr',{},h('td',{},'成分股名单'),h('td',{},`恒指 ${m.universe_asof} 快照（95 只）`)),h('tr',{},h('td',{},'名称/每手/可卖空'),h('td',{},`港交所证券名单 ${m.hkex_asof}`)),
    h('tr',{},h('td',{},'成功扫描'),h('td',{},`${q.covered} / ${q.requested}`)),
+   h('tr',{},h('td',{},'前瞻记录'),h('td',{},journalText(m.journal))),
    h('tr',{},h('td',{},'回测成本'),h('td',{},`单边手续费 ${m.costs.fee_bps}bp + 滑点 ${m.costs.slippage_bps}bp + 年化持仓成本 ${m.costs.annual_carry*100}%（示例，不是你券商的报价）`)))),
-  errs.length?h('div',{},h('h3',{},'今天没法扫描的股票'),h('ul',{class:'small'},errs.map(([t,e])=>{const r=D.rank.find(x=>x.ticker===t);return h('li',{},`${t}：${e}`)}))):h('p',{class:'small muted'},'今天所有股票都扫描成功。'));
+  errs.length?h('div',{},h('h3',{},'本次快照无法扫描的股票'),h('ul',{class:'small'},errs.map(([t,e])=>{const r=D.rank.find(x=>x.ticker===t);return h('li',{},`${t}：${e}`)}))):h('p',{class:'small muted'},'本次快照所有股票都扫描成功。'));
  put($('caveats'),...D.caveats.map(c=>h('li',{},c)),h('li',{},'没有接入新闻、行业主题和券商的实际做空/借券数据，这些都显示为“未核实”。'),h('li',{},'Yahoo 行情是非官方接口，可能延迟、缺失或被修正；缺数据时宁可不扫描，也不拿旧数据凑。'))}
 
 function route(){const hs=location.hash.slice(1)||'radar';let [v,arg]=hs.startsWith('stock-')?['stock',hs.slice(6)+'.HK']:hs.split('/');  // #stock-0700 (old #stock/0700.HK still works)
  if(!['radar','sector','stock','research','about'].includes(v))v='radar';
- if(v==='stock'&&arg)S.ticker=decodeURIComponent(arg);
+ if(v==='stock'&&arg){try{S.ticker=decodeURIComponent(arg)}catch(e){S.ticker=null}}
  document.querySelectorAll('section.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v));document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));
  if(v==='stock')stock();if(v==='research'){pooledView();stockBtView()}scrollTo(0,0)}
 
 function init(){if(!D){put(document.querySelector('main'),h('div',{class:'card'},h('h2',{},'还没有数据'),h('p',{},'这是模板文件。运行 python build_site.py 生成带数据的 site/index.html。')));return}
- header();headline();chips();list();sectors();stockOptions();about();tipSetup();
+ updateFreshness();headline();chips();list();sectors();stockOptions();about();tipSetup();
  $('search').addEventListener('input',e=>{S.q=e.target.value;list()});
  $('stockSearch').addEventListener('change',e=>{const t=findTicker(e.target.value);if(t)location.hash='#stock-'+t.replace('.HK','')});
  $('horizon').value=S.horizon;$('reward').value=S.reward;
  for(const id of['horizon','reward'])$(id).addEventListener('change',e=>{S[id]=e.target.value;save();pooledView();stockBtView()});
  $('costLine').textContent=`成本：单边 ${D.meta.costs.fee_bps}bp 手续费 + ${D.meta.costs.slippage_bps}bp 滑点 + 年化 ${D.meta.costs.annual_carry*100}% 持仓成本。T 日收盘出信号，T+1 开盘进场。`;
+ setInterval(updateFreshness,30000);addEventListener('online',updateFreshness);addEventListener('offline',updateFreshness);document.addEventListener('visibilitychange',()=>{if(!document.hidden)updateFreshness()});
  addEventListener('hashchange',route);addEventListener('resize',()=>{if(location.hash.startsWith('#stock'))stock()});route();
  if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{})}
 init();
