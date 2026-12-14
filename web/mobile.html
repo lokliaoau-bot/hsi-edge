@@ -93,6 +93,7 @@ details summary{cursor:pointer;color:var(--accent);margin:4px 0}
     <div class="card"><h2>最近信号</h2><div class="scroll" id="sigTable"></div></div>
   </section>
   <section class="view" id="v-research">
+    <div class="card" id="h07"></div>
     <div class="card">
       <h2>回测设置</h2>
       <div class="row"><label class="small muted">最长持有<select id="horizon"><option value="5">5 个交易日</option><option value="10">10 个交易日</option><option value="20" selected>20 个交易日</option></select></label>
@@ -296,6 +297,32 @@ function pooledView(){const res=research(),v=res.verdict||{level:'none',text:'�
   a.ci95?h('p',{class:'small muted'},`平均每笔 95% 区间：${sgn(a.ci95[0])}R ~ ${sgn(a.ci95[1])}R（按进场月份聚类，正态近似）。`):null,
   yr.length?h('details',{},h('summary',{},'按年份看'),h('table',{},h('thead',{},h('tr',{},['年份','笔数','平均R','胜率'].map(c=>h('th',{},c)))),h('tbody',{},yr.map(([y,s])=>h('tr',{},h('td',{},y),h('td',{},s.n),h('td',{class:s.mean>0?'up':'down'},sgn(s.mean)),h('td',{},pct(s.win_rate,0))))))):null)}
 
+function h07View(){const box=$('h07'),P=(D.prereg||{}).h07||{},runs=P.runs||[],g=P.gate||{};
+ const last=p=>[...runs].reverse().find(r=>r.period===p),dev=last('dev'),test=last('test'),run=test||dev;
+ const intro=h('p',{class:'small muted'},'进场完全不变（基线 B3 的同一批信号），只比较“什么时候卖”。四种卖法和及格线在看数据之前就写死了。先用 2020–2023 年的真实行情考一次（开发期），及格了才准用 2024 年以后的数据再考一次（锁定检验期），而且只能考一次。');
+ if(!run){box.className='card lvl-none';put(box,h('h2',{},'预注册实验 H07：换卖法能不能少亏？'),intro,h('p',{class:'muted'},'还没有真实行情的运行记录。'));return}
+ let lvl='bad',text;
+ if(test&&test.final){const f=test.final;lvl=f.hypothesis?(f.signal?'good':'mixed'):'bad';
+  text=f.hypothesis?`${f.variant} 两期都及格：换这种卖法确实比对照好。`+(f.signal?'而且扣成本后两期都赚钱。':'但策略本身扣成本后仍不赚钱，只能当观察工具。'):`${f.variant} 在锁定检验期没有及格，“换卖法能改善”不成立。`}
+ else if(dev&&dev.selected){lvl='mixed';text=`${dev.selected} 通过开发期，按规则还要跑一次锁定检验期。这还不是最终结论。`}
+ else text='没有一种卖法及格。在 B3 的进场上，换成跟均线走或把目标放大到 5R，都没有可靠地少亏。按规则不跑锁定检验期，这个假设到此结束。';
+ box.className='card lvl-'+lvl;const d0=dev||run;
+ const row=v=>{const d=v.delta||{};return h('div',{style:'padding:9px 0;border-top:1px solid var(--line)'},
+  h('div',{},h('b',{},v.name+' '),v.rule,' ',v.control?null:h('span',{class:'badge '+(v.passed?'up':'down')},v.passed?'及格':'不及格')),
+  h('div',{class:'small muted',style:'margin-top:3px'},`${v.own.n} 笔 · 平均每笔 `,h('b',{class:(v.own.mean||0)>0?'up':'down'},sgn(v.own.mean)+'R'),
+   v.control?'':h('span',{},' · 同一批进场比对照多赚 ',h('b',{class:(d.mean||0)>0?'up':'down'},sgn(d.mean)+'R'),`（${d.n} 对，t ${fmt(d.t,1)}）`)))};
+ const show=r=>h('div',{style:'margin-top:8px'},r.variants.map(row));
+ const ctl=d0.variants.find(v=>v.control)||{own:{}};
+ put(box,h('h2',{},'预注册实验 H07：换卖法能不能少亏？'),h('p',{class:'plain'},h('b',{},text)),intro,
+  h('p',{class:'small muted'},`${d0.period==='dev'?'开发期':'检验期'}数据截至 ${d0.data_date} · ${d0.loaded} 只股票有数据（${d0.failed} 只缺历史）· 代码 ${d0.code} · 运行于 ${(d0.run_utc||'').slice(0,10)}`),
+  show(d0),test&&test!==d0?h('div',{},h('h3',{},'锁定检验期'),show(test)):null,
+  h('p',{class:'small'},'怎么读：“比对照多赚”只比同一批进场的交易，对照是固定 3R、最多 20 天。对照自己平均每笔 ',h('b',{class:'down'},sgn(ctl.own.mean)+'R'),'，也就是每笔准备亏 1,000 港元，平均反而亏约 '+(ctl.own.mean!=null?Math.round(-ctl.own.mean*1000):'—')+' 港元。'),
+  h('details',{},h('summary',{},'及格线（事先写定）'),h('ul',{class:'small'},
+   h('li',{},`同一批进场至少 ${g.min_n} 对`),h('li',{},`比对照每笔多赚至少 +${fmt(g.min_delta,2)}R，而且 `,term('t',TIP.t),` ≥ ${g.dev_t}`),
+   h('li',{},'2020–2021、2022–2023 两段都要多赚'),h('li',{},`成本加到 ${g.cost_mult} 倍还要多赚`),
+   h('li',{},`锁定检验期：至少 ${g.test_min_n} 对、多赚为正且 t ≥ ${g.test_t}；只能跑一次`))),
+  h('p',{class:'small muted'},'研究记录只追加、不删改，失败的也保留：',h('a',{href:P.ledger_url,target:'_blank',rel:'noopener'},'查看全部记录'),'。这是历史研究，不是买卖建议。'))}
+
 function stockBtView(){const t=S.ticker,r=D.rank.find(x=>x.ticker===t),st=D.stocks[t],box=$('stockBt');
  if(!st){put(box,h('h2',{},'单只股票回测'),h('p',{class:'muted'},'先在“个股”页选一只股票。'));return}
  const bt=st.bt[`h${S.horizon}_r${S.reward}`],m=bt.metrics;
@@ -331,7 +358,7 @@ function route(){const hs=location.hash.slice(1)||'radar';let [v,arg]=hs.startsW
  if(!['radar','sector','stock','research','about'].includes(v))v='radar';
  if(v==='stock'&&arg){try{S.ticker=decodeURIComponent(arg)}catch(e){S.ticker=null}}
  document.querySelectorAll('section.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v));document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));
- if(v==='stock')stock();if(v==='research'){pooledView();stockBtView()}scrollTo(0,0)}
+ if(v==='stock')stock();if(v==='research'){h07View();pooledView();stockBtView()}scrollTo(0,0)}
 
 function init(){if(!D){put(document.querySelector('main'),h('div',{class:'card'},h('h2',{},'还没有数据'),h('p',{},'这是模板文件。运行 python build_site.py 生成带数据的 site/index.html。')));return}
  updateFreshness();headline();chips();list();sectors();stockOptions();about();tipSetup();

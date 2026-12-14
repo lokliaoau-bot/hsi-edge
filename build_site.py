@@ -26,7 +26,7 @@ from edge.backtest import metrics, simulate
 from edge.calendar import half_days, journal_window, snapshot_window
 from edge.data import BASIS, ROOT
 from edge.research import CAVEATS, COSTS, pooled, verdict
-from edge import journal
+from edge import h07, journal
 from edge.scanner import scan_market
 from edge.strategy import STRATEGY_ID, STRATEGY_NAME_ZH, STRATEGY_VERSION, Config
 
@@ -43,6 +43,8 @@ MAX_STALE = 2
 TEMPLATE = ROOT / 'web' / 'mobile.html'
 JOURNAL_DIR = ROOT / 'journal'                 # `journal` branch checkout (deploy workflow); optional
 JOURNAL_INPUT = ROOT / 'build' / 'journal_input.json'
+RESULTS = ROOT / 'research' / 'results'       # pre-registered real-data runs, copied verbatim from research-ledger
+LEDGER_URL = 'https://github.com/lokliaoau-bot/hsi-edge/tree/research-ledger'
 GATES_ZH = {
     'retrace': '回调幅度不够（离突破后的高/低点不到 0.5 个 ATR）',
     'quiet': '回调时没有缩量（近 3 日均量超过突破日的 70%）',
@@ -122,6 +124,72 @@ def clean_json(obj):
     return obj
 
 
+def _stat(s: dict | None) -> dict:
+    s = s or {}
+    return dict(n=s.get('n', 0), mean=num(s.get('mean')), t=num(s.get('t'), 2), ci95=[num(x) for x in s.get('ci95') or []] or None)
+
+
+def h07_runs(results_dir: Path = RESULTS) -> dict:
+    """H07 records committed from the research-ledger branch, for display only.
+
+    Real data only. The pass/fail shown is recomputed here with the registered gates (h07.decide); a locked
+    test's final verdict is recomputed from it and its development record (h07.final_verdict). A record
+    whose stored decision or final verdict disagrees, or a test without its development record, stops the
+    build: the app must never show a verdict the pre-registered rules do not give. Nothing is run, chosen
+    or re-estimated here."""
+    records = {}
+    for path in sorted(results_dir.glob('H07-*.json')):
+        res = json.loads(path.read_text(encoding='utf-8'))
+        if res.get('mode') != 'live' or res.get('hypothesis') != h07.HYPOTHESIS or res.get('run_id') != path.stem:
+            raise ValueError(f'{path.name}: not a real-data H07 record')
+        records[path.stem] = res
+    decisions = {}
+    for run_id, res in records.items():
+        dec = h07.decide(res)
+        stored = res.get('decision') or {}
+        if dec['per_variant'] != stored.get('per_variant') or dec['selected'] != stored.get('selected'):
+            raise ValueError(f'{run_id}: stored decision differs from the registered gates')
+        decisions[run_id] = dec
+    runs = []
+    for run_id, res in records.items():
+        dec = decisions[run_id]
+        final = None
+        if res['period'] == 'test':
+            # The two-period verdict is recomputed from both records, never taken from the stored field.
+            dev_id = res.get('dev_run_id')
+            if dev_id not in records or records[dev_id]['period'] != 'dev':
+                raise ValueError(f'{run_id}: locked test without its development record')
+            dev_dec = decisions[dev_id]
+            if not dev_dec['selected']:
+                raise ValueError(f'{run_id}: development record selected no variant')
+            final = h07.final_verdict(dev_dec, dec, dev_dec['selected'])
+            stored = res.get('final') or {}
+            if [stored.get(k) for k in ('variant', 'hypothesis', 'signal')] != [final[k] for k in ('variant', 'hypothesis', 'signal')]:
+                raise ValueError(f'{run_id}: stored final verdict differs from the registered gates')
+        elif res.get('final') is not None:
+            raise ValueError(f'{run_id}: final verdict outside a locked test record')
+        variants = []
+        for name, rec in res['variants'].items():
+            row = dict(name=name, rule=h07.VARIANTS[name]['zh'], control=name == h07.CONTROL, own=_stat(rec['own']),
+                       win_rate=num(rec['own'].get('win_rate'), 3), own_cost15=_stat(rec.get('own_cost15')),
+                       unresolved=rec.get('unresolved', 0))
+            if name != h07.CONTROL:
+                row.update(delta=_stat(rec['delta']), delta_cost15=_stat(rec['delta_cost15']),
+                           halves={k: _stat(v) for k, v in (rec.get('delta_halves') or {}).items()},
+                           passed=dec['per_variant'][name]['hypothesis'])
+            variants.append(row)
+        runs.append(dict(run_id=res['run_id'], period=res['period'], run_utc=res.get('run_utc'),
+                         data_date=res.get('data_date'), code=str(res.get('code_sha', ''))[:7],
+                         loaded=res.get('loaded'), failed=len(res.get('failures') or {}),
+                         passed=dec['passed'], selected=dec['selected'],
+                         final=None if not final else dict(variant=final['variant'], hypothesis=final['hypothesis'],
+                                                           signal=final['signal']),
+                         dev_run_id=res.get('dev_run_id'),
+                         variants=variants, summary_zh=h07.plain_summary(res)))
+    runs.sort(key=lambda r: r['run_utc'] or '')
+    return dict(runs=runs, gate=dict(h07.GATE), ledger_url=LEDGER_URL)
+
+
 def build(mode: str, refresh: bool, reps: int) -> dict:
     scan = scan_market(mode, refresh=refresh)
     names = pd.read_csv(ROOT / 'data' / 'hkex_securities.csv', dtype={'code': str}).set_index('code')
@@ -159,7 +227,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
         rank=rows,
         sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
         stocks={t: stock_payload(f, scan.signals[t]) for t, f in scan.features.items()},
-        research=research, caveats=CAVEATS, gates_zh=GATES_ZH)
+        research=research, prereg=dict(h07=h07_runs()), caveats=CAVEATS, gates_zh=GATES_ZH)
     return clean_json(payload)
 
 
