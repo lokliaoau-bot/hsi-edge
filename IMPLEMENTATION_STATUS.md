@@ -1,5 +1,12 @@
 # 实施状态（v0.4 + 第 2 步代码，2026-12-13，Claude Code）
 
+## ChatGPT v1.2 加固包移植（2026-12-14，Claude 独立复核；排在 PR #13 之后，未合并）
+
+- 来源：ChatGPT 交接包 HSI-Edge-v1.2（patches/from-pr13.patch），基底为 PR #13 头 21f238a（树 ef76bff），原样应用，结果树 74a62b0 与交接包目标一致；`python verify.py` 120 项清单通过。只做工程加固：输入校验更严（重复日期、布尔/非正原始收盘、XHKG 日历 61 日完整性）、做多现金含进场费的仓位上限（Python 与手机版一致）、逐股执行台账核对、随机对照按交易独立定种子（exploratory-calendar-v2）、多空分列配对差、同一批成交的成本拆分、演示数据不出结论、H07 范围与代码哈希加严（哈希新增 requirements-lock.txt、RULE_REGISTRY.yaml、edge/__init__.py；须 HEAD 等于远端 main）。未改 B3 规则、分数、止损、成本、退出参数或预注册。
+- 实测（Python 3.13.18，requirements-lock.txt，离线）：`python -m pytest -q` 383 passed（PR #13 同环境 226 passed）；`python -m qa.compare_baseline <交接包>/reference/v11` 113 组、7,215 行信号、339 次回放、差异 0；另用同一脚本对 95 只合成股票直接比对 PR #13 与本分支的信号及 5/20 日固定、60 日 MA20 回放，逐字节相同；`python -m qa.benchmark_scan` 信号哈希 e2aad2a4…1c21，全池合成扫描中位 6.22 s → 2.00 s；`python -m research.review_evidence`、`research.null_stress`、`research.accuracy_demo`、`research/h07_exits.py --mode demo --period test`、`build_site.py --mode demo --reps 2`（95/95）均成功；Node 核对六组演示数据全部通过。
+- 未验证：沙箱连不上 Yahoo，没有真实行情构建或研究运行。更严的输入检查可能让个别股票报错或使整次构建停止（宁停不错）；恒指缺任一计划交易日时，全部股票后续约 61 个交易日不出信号。合并后首次每日构建需核对报错。
+- 顺序：必须在 H07 开发期真实运行之前合并（H07 代码哈希覆盖本次改动文件；先跑后合会让开发期结果无法解锁检验期）。回退：未合并则无影响；合并后用 git revert 撤销该提交并重跑测试。
+
 ## v0.4 审查增量（2026-12-13，独立修复分支；未合并）
 
 - P0：普通行情请求异常、空结果或缺最新日都计入原有 MAX_STALE 发布门槛；已知历史缺口、停牌等正常排除仍单列。意外计算异常单列 failed，禁止发布，且不会留下部分成功的覆盖记录。

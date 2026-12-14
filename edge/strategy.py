@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
+from numbers import Integral, Real
 import numpy as np
 import pandas as pd
 
@@ -6,7 +7,7 @@ import pandas as pd
 # Every rule and default is registered in RULE_REGISTRY.yaml; tests/test_registry.py keeps them in sync.
 # Change a rule only after its hypothesis and pass gate are merged in research/PREREGISTRATION.md, and bump the version.
 STRATEGY_ID = 'B3'
-STRATEGY_VERSION = 'B3-v0.2-r3'
+STRATEGY_VERSION = 'B3-v0.2-r4'
 STRATEGY_NAME_ZH = 'v0.2 技术基线（近似规则，不是 J Law 原规则）'
 
 @dataclass(frozen=True)
@@ -24,8 +25,34 @@ class Config:
     reward_r: float = 3.
 
     def __post_init__(self):
+        for field in fields(self):
+            value = getattr(self, field.name)
+            if (isinstance(value, bool) or not isinstance(value, Real) or not np.isfinite(value)
+                    or (field.type is int and not isinstance(value, Integral))):
+                raise ValueError(f'Invalid strategy configuration: {field.name}')
         if not (self.breakout_window >= 2 and self.max_age >= 3 and self.volume_multiple > 0 and 0 < self.pullback_volume_ratio <= 1 and self.zone_atr > 0 and 0 <= self.min_score <= 100 and 0 < self.min_stop_pct <= self.max_stop_pct < 1 and self.min_turnover >= 0 and 0 < self.risk_fraction <= 1 and self.reward_r > 0):
             raise ValueError("Invalid strategy configuration")
+
+
+def inside_band(value, low, high):
+    """Inclusive fractional limits. Guard cancellation in (price - stop) / price."""
+    eps = 8 * np.finfo(float).eps
+    return bool(np.isfinite(value) and low - eps <= value <= high + eps)
+
+
+def validate_session_keys(f):
+    """Reject ambiguous daily records. Only the source can resolve conflicting revisions."""
+    if f.index.hasnans or not f.index.is_unique or not f.columns.is_unique:
+        raise ValueError('missing or duplicate trading date / duplicate price column')
+
+
+def numeric_bars(frame):
+    """Treat boolean provider fields as missing before pandas coerces them to 1/0."""
+    numeric = frame.copy()
+    for col in numeric.select_dtypes(include=['object', 'bool']).columns:
+        flags = numeric[col].map(lambda v: isinstance(v, (bool, np.bool_)))
+        numeric[col] = numeric[col].mask(flags)
+    return numeric.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan)
 
 
 def clean(frame):
@@ -35,11 +62,14 @@ def clean(frame):
     if f.index.tz is not None:
         f.index = f.index.tz_convert("Asia/Hong_Kong").tz_localize(None)
     f.index = f.index.normalize()
-    f = f.sort_index().loc[lambda x: ~x.index.duplicated(keep='last')]
+    validate_session_keys(f)
+    f = f.sort_index()
     cols = ['open','high','low','close','volume']
     # close_raw: unadjusted close kept beside dividend-adjusted OHLC (live data); est_bar: repaired placeholder.
     extra = [c for c in ('close_raw',) if c in f.columns]
-    f = f[cols+extra].apply(pd.to_numeric, errors="coerce").replace([np.inf,-np.inf],np.nan).dropna()
+    f = numeric_bars(f[cols+extra]).dropna()
+    if extra:
+        f = f.loc[f.close_raw > 0]
     return f.loc[(f[cols[:4]] > 0).all(axis=1) & (f.volume >= 0) & (f.high >= f[['open','close','low']].max(axis=1)) & (f.low <= f[['open','close','high']].min(axis=1))]
 
 
@@ -88,7 +118,11 @@ def features(frame, benchmark, cfg=Config(), half_days=None):
     bench = clean(benchmark).close
     b = bench.reindex(f.index)
     # Keep real session gaps visible: no signal on a broken trailing 60-session window.
-    observed = pd.Series(1, index=f.index).reindex(bench.index, fill_value=0)
+    from .calendar import sessions
+    # Both providers may be missing the same day. Use the planned sessions
+    # as denominator instead of allowing a common hole to disappear.
+    calendar = sessions(f.index[0], f.index[-1]) if len(f) else pd.DatetimeIndex([])
+    observed = (f.volume.gt(0) & b.notna()).reindex(calendar, fill_value=False)
     complete = observed.rolling(61).sum().eq(61).reindex(f.index, fill_value=False)
     f["calendar_complete"] = complete & f.volume.gt(0).rolling(61).sum().eq(61)
     c, h, l, v = f.close, f.high, f.low, f.volume
@@ -119,50 +153,99 @@ def features(frame, benchmark, cfg=Config(), half_days=None):
     return f
 
 
+SIGNAL_FIELDS = (
+    'date side score state close stop stop_pct anchor break_date rvol_break '
+    'pullback_ratio rs20 rs60 weekly liquid catalyst reasons target failed_gates'
+).split()
+_REQUIRED = ['atr', 'rs20', 'rs60', 'ma20', 'ma50', 'slope20', 'slope50',
+             'turnover20', 'weekly_ma10', 'weekly_slope']
+
+
+def _evaluate(r, br, side, prev_close, anchor, extreme, pullback, structure_ok, cfg):
+    """Evaluate one mature candidate. A single ordered gate map determines both state and explanation."""
+    retrace = side * (extreme - r.close) >= .5 * r.atr
+    quiet = br.volume > 0 and r.volume3 <= cfg.pullback_volume_ratio * br.volume
+    ma_near = any(abs(r.close - value) <= cfg.zone_atr * r.atr
+                  for value in (r.ma20, r.ema20, r.ma10) if np.isfinite(value))
+    anchor_near = abs(r.close - anchor) <= cfg.zone_atr * r.atr
+    trend = side * r.slope20 > 0 and side * (r.ma20 - r.ma50) > 0
+    medium = side * r.slope50 > 0
+    weekly = side * (r.weekly_close - r.weekly_ma10) > 0 and side * r.weekly_slope > 0
+    rs20, rs60 = side * r.rs20 > 0, side * r.rs60 > 0
+    trigger = side * (r.close - r.open) > 0 and side * (r.close - prev_close) > 0
+    liquid = r.turnover20 >= cfg.min_turnover and r.volume > 0 and bool(r.calendar_complete)
+
+    parts = dict(breakout=20, quiet=15 * int(quiet), meta=20 * int(ma_near and anchor_near),
+                 trend=10 * int(trend) + 5 * int(medium), rs=10 * int(rs20) + 5 * int(rs60),
+                 weekly=10 * int(weekly), trigger=5 * int(trigger))
+    score = sum(parts.values())
+    boundary = min if side == 1 else max
+    stop = boundary(pullback, anchor, r.ma20, r.ema20) - side * .25 * r.atr
+    stop_pct = side * (r.close - stop) / r.close
+    gates = dict(retrace=retrace, quiet=quiet, ma_near=ma_near, anchor_near=anchor_near,
+                 structure=structure_ok, trend=trend, rs20=rs20, trigger=trigger,
+                 liquid_calendar=liquid,
+                 stop_range=inside_band(stop_pct, cfg.min_stop_pct, cfg.max_stop_pct) and stop > 0,
+                 score=score >= cfg.min_score)
+    failed = [k for k, met in gates.items() if not met]
+    return dict(score=score, state='WATCH' if failed else 'READY', stop=stop, stop_pct=stop_pct,
+                pullback_ratio=r.volume3/br.volume if br.volume else np.nan,
+                rs20=r.rs20, rs60=r.rs60, weekly=weekly, liquid=liquid,
+                reasons='; '.join(k for k, value in parts.items() if value),
+                target=r.close + side * cfg.reward_r * abs(r.close-stop), failed_gates='; '.join(failed))
+
+
 def signals(f, cfg=Config()):
-    """Chronological setup detection; only observations at or before each signal date."""
-    rows=[]
-    for side in (1,-1):
-        label='LONG' if side==1 else 'SHORT'
-        breaks=f['long_break' if side==1 else 'short_break'].to_numpy()
-        last=None
-        for i,(date,r) in enumerate(f.iterrows()):
-            if breaks[i]: last=i
-            if last is not None and (i-last>cfg.max_age or (i>last and side*(r.close-(f.iloc[last].prev_high if side==1 else f.iloc[last].prev_low)) < -cfg.zone_atr*r.atr)):
-                last=None
-            if i<60 or last is None or i-last>cfg.max_age:
+    """B3 streaming state. Each direction visits each row once, without future windows.
+
+    The directional extreme includes the breakout. The adverse pullback extreme
+    and structure test start on the following bar. Age still counts observed bars.
+    """
+    if not f.index.is_monotonic_increasing or not f.index.is_unique:
+        raise ValueError('signal features require unique chronological dates')
+    if not len(f):
+        return pd.DataFrame(columns=SIGNAL_FIELDS)
+    usable = np.isfinite(f[_REQUIRED].to_numpy(dtype=float, na_value=np.nan)).all(axis=1)
+    usable &= f.atr.to_numpy(dtype=float, na_value=np.nan) > 0
+    closes = f.close.to_numpy()
+    rows = []
+    for side, label in ((1, 'LONG'), (-1, 'SHORT')):
+        last = None
+        for i, r in enumerate(f.itertuples(index=False)):
+            breakout = r.long_break if side == 1 else r.short_break
+            if breakout:
+                last, br = i, r
+                anchor = br.prev_high if side == 1 else br.prev_low
+                extreme = br.high if side == 1 else br.low
+                pullback = np.inf if side == 1 else -np.inf
+                structure_ok = True
+            if last is None:
                 continue
-            if i-last<3:
-                br=f.iloc[last]; rows.append(dict(date=date,side=label,score=20,state='WATCH',close=r.close,anchor=br.prev_high if side==1 else br.prev_low,break_date=f.index[last],rvol_break=br.rvol,catalyst='UNVERIFIED',reasons='breakout',failed_gates='waiting_pullback')); continue
-            if not np.isfinite(r[['atr','rs20','rs60','ma20','ma50','slope20','slope50','turnover20','weekly_ma10','weekly_slope']].astype(float)).all() or r.atr<=0:
+            age = i - last
+            if age > cfg.max_age:
+                last = None
                 continue
-            br=f.iloc[last]; window=f.iloc[last+1:i+1]
-            anchor=br.prev_high if side==1 else br.prev_low
-            extreme=f.iloc[last:i+1].high.max() if side==1 else f.iloc[last:i+1].low.min()
-            retrace=side*(extreme-r.close) >= .5*r.atr
-            quiet=br.volume>0 and r.volume3<=cfg.pullback_volume_ratio*br.volume
-            # MA and EMA form one family, not independent votes.
-            ma_zone=[r.ma20,r.ema20,r.ma10]
-            ma_near=any(abs(r.close-x)<=cfg.zone_atr*r.atr for x in ma_zone if np.isfinite(x))
-            anchor_near=abs(r.close-anchor)<=cfg.zone_atr*r.atr
-            structure_ok=side*(r.close-anchor)>=-cfg.zone_atr*r.atr
-            # No close through breakout anchor beyond buffer during pullback.
-            structure_ok=structure_ok and (side*(window.close-anchor)>=-cfg.zone_atr*window.atr).all()
-            trend=side*r.slope20>0 and side*(r.ma20-r.ma50)>0
-            medium=side*r.slope50>0
-            weekly=side*(r.weekly_close-r.weekly_ma10)>0 and side*r.weekly_slope>0
-            rs20=side*r.rs20>0; rs60=side*r.rs60>0
-            trigger=side*(r.close-r.open)>0 and side*(r.close-f.iloc[i-1].close)>0
-            liquid=r.turnover20>=cfg.min_turnover and r.volume>0 and bool(r.calendar_complete)
-            # Scores describe technical evidence, not probabilities. No catalyst score in V0.1.
-            parts={'breakout':20,'quiet':15*int(quiet),'meta':20*int(ma_near and anchor_near),'trend':10*int(trend)+5*int(medium),'rs':10*int(rs20)+5*int(rs60),'weekly':10*int(weekly),'trigger':5*int(trigger)}
-            score=sum(parts.values())
-            stop=(min(window.low.min(),anchor,r.ma20,r.ema20)-.25*r.atr if side==1 else max(window.high.max(),anchor,r.ma20,r.ema20)+.25*r.atr)
-            stop_pct=side*(r.close-stop)/r.close
-            eligible=bool(retrace and quiet and ma_near and anchor_near and structure_ok and trend and rs20 and trigger and liquid and cfg.min_stop_pct<=stop_pct<=cfg.max_stop_pct and score>=cfg.min_score and stop>0)
-            gates={'retrace':retrace,'quiet':quiet,'ma_near':ma_near,'anchor_near':anchor_near,'structure':structure_ok,'trend':trend,'rs20':rs20,'trigger':trigger,'liquid_calendar':liquid,'stop_range':cfg.min_stop_pct<=stop_pct<=cfg.max_stop_pct and stop>0,'score':score>=cfg.min_score}
-            rows.append(dict(failed_gates='; '.join(k for k,val in gates.items() if not val),date=date,side=label,score=score,state='READY' if eligible else 'WATCH',close=r.close,stop=stop,stop_pct=stop_pct,anchor=anchor,break_date=f.index[last],rvol_break=br.rvol,pullback_ratio=r.volume3/br.volume if br.volume else np.nan,rs20=r.rs20,rs60=r.rs60,weekly=weekly,liquid=liquid,catalyst='UNVERIFIED',reasons='; '.join(k for k,val in parts.items() if val),target=r.close+side*cfg.reward_r*abs(r.close-stop)))
-    return pd.DataFrame(rows,columns=['date','side','score','state','close','stop','stop_pct','anchor','break_date','rvol_break','pullback_ratio','rs20','rs60','weekly','liquid','catalyst','reasons','target','failed_gates'])
+            if age:
+                distance = side * (r.close - anchor)
+                if distance < -cfg.zone_atr * r.atr:
+                    last = None
+                    continue
+                structure_ok = structure_ok and distance >= -cfg.zone_atr * r.atr
+                if side == 1:
+                    extreme, pullback = max(extreme, r.high), min(pullback, r.low)
+                else:
+                    extreme, pullback = min(extreme, r.low), max(pullback, r.high)
+            if i < 60:
+                continue
+            if age < 3:
+                evidence = dict(score=20, state='WATCH', reasons='breakout', failed_gates='waiting_pullback')
+            elif usable[i]:
+                evidence = _evaluate(r, br, side, closes[i-1], anchor, extreme, pullback, structure_ok, cfg)
+            else:
+                continue
+            rows.append(dict(date=f.index[i], side=label, close=r.close, anchor=anchor,
+                             break_date=f.index[last], rvol_break=br.rvol, catalyst='UNVERIFIED', **evidence))
+    return pd.DataFrame(rows, columns=SIGNAL_FIELDS)
 
 
 def sector_context(all_features, universe, date):

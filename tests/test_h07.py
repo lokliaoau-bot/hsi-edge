@@ -247,11 +247,11 @@ def test_locked_period_needs_30_pairs():
 
 
 def test_final_verdict_needs_both_periods():
-    dev = dict(per_variant={'E02b': dict(hypothesis=True, signal=False)})
-    test = dict(per_variant={'E02b': dict(hypothesis=True, signal=True)})
+    dev = dict(period='dev', selected='E02b', per_variant={'E02b': dict(hypothesis=True, signal=False)})
+    test = dict(period='test', per_variant={'E02b': dict(hypothesis=True, signal=True)})
     v = h07.final_verdict(dev, test, 'E02b')
     assert v['hypothesis'] and not v['signal']            # development absolute gate failed -> no signal
-    v = h07.final_verdict(dict(per_variant={'E02b': dict(hypothesis=False, signal=False)}), test, 'E02b')
+    v = h07.final_verdict(dict(period='dev', selected='E02b', per_variant={'E02b': dict(hypothesis=False, signal=False)}), test, 'E02b')
     assert not v['hypothesis']
     with pytest.raises(ValueError):
         h07.final_verdict(dev, test, 'E01')

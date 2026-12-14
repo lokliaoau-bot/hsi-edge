@@ -188,8 +188,10 @@ def dev_result(selected_pass=True):
 def ledger_with_dev(tmp_path, res, meta=META):
     _, work = make_remote(tmp_path)
     led = Ledger(work)
+    # A run produced by the verified runner binds its own identity to the reservation.
+    meta = dict(meta, code_sha=meta['main_sha'])
     rid = led.reserve('H07', 'dev', meta)
-    led.complete(rid, res, 'dev')
+    led.complete(rid, dict(res, run_id=rid, **meta), 'dev')
     return led, rid
 
 

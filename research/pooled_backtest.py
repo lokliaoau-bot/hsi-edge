@@ -21,6 +21,8 @@ def main() -> int:
     p.add_argument('--reps', type=int, default=20)
     p.add_argument('--out', default=None)
     a = p.parse_args()
+    if a.mode == 'demo':
+        print('合成数据流程测试。以下数值只用于核对程序。')
     scan = scan_market(a.mode)
     report = dict(mode=a.mode, data_date=str(scan.date.date()), covered=len(scan.features),
                   requested=len(scan.requested), excluded=scan.errors, costs=COSTS, caveats=CAVEATS,
@@ -29,7 +31,7 @@ def main() -> int:
     for horizon in (5, 10, 20):
         for reward in (3.0, 5.0):
             res = pooled(scan, horizon, reward, a.reps)
-            res['verdict'] = verdict(res)
+            res['verdict'] = verdict(res, mode=a.mode)
             key = f'h{horizon}_r{int(reward)}'
             report['results'][key] = res
             r, gap = res['all'], res.get('signal_minus_random', {})

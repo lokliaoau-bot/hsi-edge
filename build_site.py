@@ -141,7 +141,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
     for h in HORIZONS:
         for rr in REWARDS:
             res = pooled(scan, h, rr, reps)
-            res['verdict'] = verdict(res)
+            res['verdict'] = verdict(res, mode=mode)
             research[f'h{h}_r{int(rr)}'] = res
     now = pd.Timestamp.now(tz='UTC')
     upcoming = [day(d) for d in half_days() if scan.date < d <= scan.date + pd.Timedelta(days=120)]
@@ -181,7 +181,7 @@ def release_problem(payload: dict) -> str | None:
 def page_json(payload: dict) -> str:
     """JSON safe inside <script type="application/json">: every '<' becomes the JSON escape \\u003c,
     so neither '</script' nor '<!--' can appear, and JSON.parse returns the original text."""
-    return json.dumps(payload, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
+    return json.dumps(payload, allow_nan=False, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
 
 
 def write_site(payload: dict) -> Path:
@@ -190,7 +190,7 @@ def write_site(payload: dict) -> Path:
     html = TEMPLATE.read_text(encoding='utf-8')
     assert html.count('__HSI_DATA__') == 1, 'template must contain exactly one __HSI_DATA__ placeholder'
     stamp = payload['meta']['built_utc']
-    (OUT / 'index.html').write_text(html.replace('__HSI_DATA__', data).replace('__BUILD_STAMP__', stamp), encoding='utf-8')
+    (OUT / 'index.html').write_text(html.replace('__BUILD_STAMP__', stamp).replace('__HSI_DATA__', data), encoding='utf-8')
     for name in ('manifest.webmanifest', 'sw.js'):
         text = (ROOT / 'web' / name).read_text(encoding='utf-8').replace('__BUILD_STAMP__', stamp)
         (OUT / name).write_text(text, encoding='utf-8')

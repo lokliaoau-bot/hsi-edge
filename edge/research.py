@@ -1,8 +1,8 @@
 """Pooled research statistics shared by research/pooled_backtest.py and build_site.py.
 
 Question answered: do READY signals beat random entries in the same stock, same side, same
-realized stop % at the fill, same target R, same horizon and same costs? The random control keeps
-the payoff shape fixed and removes only the signal's timing.
+realized stop % at the fill, same target R, same horizon and same costs? Control dates need not share
+market conditions. Conditioning on completion and repeated draws can bias the comparison.
 
 Limits: current constituents applied to past data (survivorship bias); single-stock,
 non-overlapping trades (not a portfolio); cross-stock trades overlap in time, so standard
@@ -10,7 +10,11 @@ errors cluster by entry month.
 """
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import replace
+import hashlib
+import json
+from numbers import Integral, Real
 
 import numpy as np
 import pandas as pd
@@ -25,7 +29,7 @@ CAVEATS = ['用今天的成分股回推 2020 年起的历史，有幸存者偏�
            '不同股票的交易在时间上重叠，所以 t 值按进场月份聚类计算；95% 区间为正态近似，不等于样本外验证',
            '全池回测仅包含今天成功扫描的股票，历史样本会受今天的数据可用性影响',
            '零成本组独立重新执行，滑点可改变成交资格及风险距离，不能把两组均值差直接称为手续费',
-           '随机对照使用全历史可选日期且只统计完成交易，属于探索性对照，并非预注册的 H01 匹配实验']
+           '随机对照在全历史有放回抽样，只统计完成交易，重复抽样不能增加独立样本，属于探索性对照，并非预注册的 H01 匹配实验']
 
 
 def cluster_stats(values: pd.Series, clusters: pd.Series) -> dict:
@@ -33,7 +37,13 @@ def cluster_stats(values: pd.Series, clusters: pd.Series) -> dict:
 
     With fewer than two clusters there is no between-cluster variance to estimate, and a standard
     error that is zero up to rounding is not evidence: in both cases se, t and ci95 are None."""
+    if isinstance(values, pd.Series) and isinstance(clusters, pd.Series) and not values.index.equals(clusters.index):
+        raise ValueError('cluster labels are not aligned to observations')
     x = np.asarray(values, float)
+    labels = pd.Series(clusters)
+    if (x.ndim != 1 or len(x) != len(labels) or not np.isfinite(x).all()
+            or labels.isna().any() or labels.astype(str).str.strip().isin(['', 'NaT', 'nan']).any()):
+        raise ValueError('invalid observations or missing cluster labels')
     n = len(x)
     k = int(pd.Series(clusters).nunique())
     m = float(x.mean()) if n else None
@@ -58,14 +68,43 @@ def summarize(tr: pd.DataFrame) -> dict:
     return s
 
 
+def reconcile(ready, trades):
+    """Bind one simulate() audit to one ticker. Refuse silent attrition and orphan exits."""
+    keys = ['signal_date', 'side']
+    audit = trades.attrs['audit']
+    source = ready.loc[ready.state.eq('READY'), ['date','side']].rename(columns={'date':'signal_date'})
+
+    def ids(table):
+        if table[keys].isna().any().any() or table.duplicated(keys).any():
+            raise ValueError('missing or duplicate signal')
+        return set(table[keys].itertuples(index=False, name=None))
+
+    if (ids(source) != ids(audit) or ids(audit.loc[audit.status.eq('CLOSED')]) != ids(trades)
+            or not audit.status.isin(['CLOSED','UNRESOLVED','SKIPPED','PENDING']).all()):
+        raise ValueError('execution ledger mismatch')
+    if len(trades):
+        entry = trades.set_index(keys).entry_date
+        logged = audit.loc[audit.status.eq('CLOSED')].set_index(keys).entry_date.reindex(entry.index)
+        if entry.isna().any() or not entry.eq(logged).all():
+            raise ValueError('entry mismatch')
+    return Counter(audit.status)
+
+
 def all_trades(scan, horizon: int, cfg: Config, *, audit_counts=None, **costs):
     """Run simulate() for every covered stock; return (trades, unresolved, skipped counts)."""
     costs = {**COSTS, **costs}
     parts, unresolved, skipped = [], 0, {}
-    pending = 0
+    pending = ready = 0
     for t, f in scan.features.items():
         tr = simulate(f, scan.signals[t], cfg, horizon, **costs)
         audit = tr.attrs['audit']
+        count = int(scan.signals[t].state.eq('READY').sum())
+        if (len(audit) != count or audit.status.eq('CLOSED').sum() != len(tr)
+                or not audit.status.isin(['CLOSED','SKIPPED','UNRESOLVED','PENDING']).all()
+                or audit.reason.isna().any()):
+            raise ValueError(f'{t}: READY audit does not reconcile')
+        reconcile(scan.signals[t], tr)
+        ready += count
         unresolved += int(audit.status.eq('UNRESOLVED').sum())
         pending += int(audit.status.eq('PENDING').sum())
         for k, v in audit.loc[audit.status.eq('SKIPPED'), 'reason'].value_counts().items():
@@ -76,7 +115,7 @@ def all_trades(scan, horizon: int, cfg: Config, *, audit_counts=None, **costs):
             parts.append(part)
     trades = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
     if audit_counts is not None:
-        audit_counts.update(pending=pending, ready=len(trades)+unresolved+pending+sum(skipped.values()))
+        audit_counts.update(pending=pending, ready=ready)
     return trades, unresolved, skipped
 
 
@@ -96,36 +135,103 @@ def control_signal(f: pd.DataFrame, cal: pd.DatetimeIndex, d, side_label: str, s
                               stop=entry * (1 - side * stop_pct))])
 
 
+CONTROL_VERSION = 'exploratory-calendar-v2'
+
+
+def _count(n):
+    return isinstance(n, Integral) and not isinstance(n, bool) and n >= 0
+
+
+def _draw_stream(seed, tr):
+    # No hash() salt, row index, unrelated symbol or process-local state.
+    key = [CONTROL_VERSION, int(seed), str(tr.ticker), pd.Timestamp(tr.signal_date).isoformat(), tr.side]
+    digest = hashlib.sha256(json.dumps(key, separators=(',', ':')).encode()).digest()
+    return np.random.default_rng(int.from_bytes(digest[:16], 'big'))
+
+
 def random_control(scan, trades: pd.DataFrame, horizon: int, cfg: Config, reps: int, seed: int) -> pd.DataFrame:
-    """For each real trade: `reps` random entry days in the same stock, same side and realized stop %.
-    A trade whose stock has no room for a random entry (short history, early exit) gets no control
-    rows; pooled() reports how many, instead of failing the whole build."""
-    rng = np.random.default_rng(seed)
-    rows, cal_cache = [], {}
+    """Exploratory, date-unmatched draws with replacement, conditional on a completed fill.
+    A full horizon includes the entry session. Record failures and repeated dates explicitly.
+    This is neither an executable control nor the H01/S01 test.
+    """
+    if not all(map(_count, (reps, seed, horizon))) or not horizon:
+        raise ValueError('invalid repetitions, seed or horizon')
+    if not trades.empty and (not trades.index.is_unique or trades.index.hasnans or
+            trades.duplicated(['ticker', 'side', 'signal_date']).any() or
+            not trades.side.isin(['LONG', 'SHORT']).all() or
+            trades[['ticker', 'signal_date']].isna().any().any()):
+        raise ValueError('invalid control pairing keys')
+    rows, windows = [], {}
+    rejected = Counter()
+    attempts = no_window = 0
+    fills = set()
     for tr in trades.itertuples():
         f = scan.features[tr.ticker]
-        cal = cal_cache.setdefault(tr.ticker, sessions(f.index[0], f.index[-1]))
+        if tr.ticker not in windows:
+            cal = sessions(f.index[0], f.index[-1])
+            # Keep 60 observations for warm-up. Count future time by scheduled sessions.
+            pool = f.index[60:]
+            pool = pool[pool <= cal[-horizon-1]] if len(cal) > horizon else pool[:0]
+            windows[tr.ticker] = cal, pool
+        cal, pool = windows[tr.ticker]
+        if not len(pool):
+            no_window += 1
+            continue
+        rng = _draw_stream(seed, tr)
         side = 1 if tr.side == 'LONG' else -1
         stop_pct = side * (tr.entry - tr.stop) / tr.entry
-        pool = f.index[60:-horizon - 1]
-        if len(pool) == 0:
-            continue
         got = 0
         for _ in range(reps * 3):
             if got >= reps:
                 break
+            attempts += 1
             sig = control_signal(f, cal, pool[rng.integers(len(pool))], tr.side, stop_pct)
             if sig is None:
+                rejected['MISSING_ENTRY_BAR'] += 1
                 continue
             out = simulate(f, sig, cfg, horizon, session_index=cal, **COSTS)
-            if len(out):
-                rows.append(dict(trade_id=tr.Index, ticker=tr.ticker, side=tr.side,
-                                 entry_date=out.entry_date.iloc[0], net_r=float(out.net_r.iloc[0])))
-                got += 1
-    return pd.DataFrame(rows)
+            if out.empty:
+                rejected[out.attrs['audit'].iloc[0].reason] += 1
+                continue
+            entry_date = out.entry_date.iloc[0]
+            fills.add((tr.Index, entry_date))
+            rows.append(dict(trade_id=tr.Index, ticker=tr.ticker, side=tr.side,
+                             entry_date=entry_date, net_r=float(out.net_r.iloc[0])))
+            got += 1
+    result = pd.DataFrame(rows)
+    result.attrs['audit'] = dict(version=CONTROL_VERSION, seed=int(seed), attempts=attempts,
+                                 rejected=dict(rejected), no_window=no_window, distinct_fills=len(fills))
+    return result
+
+
+def friction_breakdown(trades: pd.DataFrame) -> dict:
+    """On the *same realized paths*, in units of the original filled risk.
+    The quote move is before friction at the existing trigger prices. No counterfactual re-entry.
+    """
+    if trades.empty:
+        return dict(n=0)
+    side = trades.side.map({'LONG': 1., 'SHORT': -1.}).to_numpy(float)
+    e, x, stop, days, net = trades[['entry','exit','stop','days','net_r']].to_numpy(float).T
+    risk = side * (e - stop)
+    if (not np.isfinite([risk, e, x, days, net]).all() or (risk <= 0).any() or
+            (e <= 0).any() or (x <= 0).any() or (days < 1).any()):
+        raise ValueError('invalid filled trade')
+    slip = COSTS['slippage_bps'] / 10000
+    quote_e = e / (1 + side * slip)
+    quote_x = x / (1 - side * slip)
+    move = side * (quote_x - quote_e) / risk
+    slippage = slip * (quote_e + quote_x) / risk
+    fee = (e + x) * COSTS['fee_bps'] / 10000 / risk
+    carry = e * COSTS['annual_carry'] * days / 365 / risk
+    if not np.allclose(move - slippage - fee - carry, net, atol=1e-10, rtol=1e-10):
+        raise ValueError('costs do not reconcile to reported net R')
+    return dict(n=len(trades), quote_move_r=float(move.mean()), slippage_r=float(slippage.mean()),
+                fee_r=float(fee.mean()), carry_r=float(carry.mean()), net_r=float(net.mean()))
 
 
 def pooled(scan, horizon: int, reward: float, reps: int = 20, cfg: Config = Config()) -> dict:
+    if not _count(reps):
+        raise ValueError('repetitions must be a non-negative integer')
     cfg = replace(cfg, reward_r=reward)
     audit = {}
     trades, unresolved, skipped = all_trades(scan, horizon, cfg, audit_counts=audit)
@@ -136,9 +242,12 @@ def pooled(scan, horizon: int, reward: float, reps: int = 20, cfg: Config = Conf
     res['gross'] = summarize(gross)  # independent zero-cost replay; not a same-trade cost attribution
     res['long'] = summarize(trades[trades.side == 'LONG'])
     res['short'] = summarize(trades[trades.side == 'SHORT'])
+    res['same_trades'] = {name: friction_breakdown(group) for name, group in (
+        ('all', trades), ('long', trades[trades.side == 'LONG']), ('short', trades[trades.side == 'SHORT']))}
     res['by_year'] = {str(y): summarize(g) for y, g in trades.groupby(trades.entry_date.dt.year)}
     if reps > 0:
         ctrl = random_control(scan, trades, horizon, cfg, reps, seed=horizon * 10 + int(reward))
+        res['random_control_audit'] = ctrl.attrs.get('audit')
         res['random_control_missing'] = len(trades)
         res['random_control_requested'] = len(trades) * reps
         res['random_control_completed'] = len(ctrl)
@@ -147,15 +256,40 @@ def pooled(scan, horizon: int, reward: float, reps: int = 20, cfg: Config = Conf
             paired = trades.net_r - ctrl.groupby('trade_id').net_r.mean().reindex(trades.index)
             ok = paired.notna()
             res['random_control_missing'] = int((~ok).sum())   # trades with no room for a random entry
-            res['signal_minus_random'] = cluster_stats(paired[ok], trades.entry_date[ok].dt.to_period('M').astype(str))
+            groups = trades.entry_date.dt.to_period('M').astype(str)
+            res['signal_minus_random'] = cluster_stats(paired[ok], groups[ok])
+            res['paired_by_side'] = {}
+            for side in ('LONG','SHORT'):
+                within = trades.side.eq(side)
+                matched = within & ok
+                res['paired_by_side'][side] = dict(
+                    total=int(within.sum()), missing=int((within & ~ok).sum()),
+                    gap=cluster_stats(paired[matched], groups[matched]))
     return res
 
 
-def verdict(res: dict) -> dict:
+def _valid_stat(stat):
+    n, m, t = stat.get('n', 0), stat.get('mean'), stat.get('t')
+    if not _count(n):
+        return False
+    if not n:
+        return m is None and t is None
+    if any(isinstance(x, bool) or not isinstance(x, Real) or not np.isfinite(x)
+           for x in ([m] if t is None else [m, t])):
+        return False
+    return t is None or np.sign(t) == np.sign(m)
+
+
+def verdict(res: dict, *, mode='live') -> dict:
     """Plain-language reading of one pooled result. Thresholds fixed here, before any new data."""
     a, gap = res.get('all', {}), res.get('signal_minus_random', {})
     n, mean, t = a.get('n', 0), a.get('mean'), a.get('t')
     gt = gap.get('t')
+    if mode != 'live':
+        return dict(level='none', text='合成演示或未知数据来源，只核对流程，不评价盈利或择时。')
+    if (not _valid_stat(a) or not _valid_stat(gap) or gap.get('n', 0) > n
+            or not _count(res.get('unresolved', 0))):
+        return dict(level='none', text='统计字段无效或配对数量不一致，暂停判断。')
     if not n or mean is None:
         return dict(level='none', text='历史上没有完成的交易，无法评估。')
     if n < 30:
@@ -170,8 +304,10 @@ def verdict(res: dict) -> dict:
         return dict(level='none', text=f'历史上平均每笔 {mean:+.2f} 倍风险；只有 {paired_n}/{n} 笔交易具有有效随机对照，配对样本太少，不下择时结论。')
     beats_random = gt is not None and gt >= 2
     profitable = t is not None and t >= 2 and mean > 0
+    if beats_random and res.get('unresolved', 0):
+        return dict(level='none', text='还有持仓结果未确定，只展示已完成样本，不作正面判断。')
     if profitable and beats_random:
-        return dict(level='good', text=f'历史上平均每笔赚 {mean:+.2f} 倍风险，且在 {paired_n}/{n} 笔有效配对中明显好于随机进场（t={gt:.1f}）。注意幸存者偏差。')
+        return dict(level='good', text=f'历史上平均每笔赚 {mean:+.2f} 倍风险，且在 {paired_n}/{n} 笔有效配对中明显好于随机进场（t={gt:.1f}）。探索统计有幸存者偏差，只用于观察。')
     if beats_random:
         return dict(level='mixed', text=f'在 {paired_n}/{n} 笔有效配对中择时比随机进场好（t={gt:.1f}），但扣成本后平均每笔 {mean:+.2f} 倍风险，尚无可靠盈利证据。')
     loses = t is not None and t <= -2
