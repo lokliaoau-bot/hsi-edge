@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1724">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="HSI Edge">
+<meta name="build-stamp" content="__BUILD_STAMP__">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>HSI Edge 港股多空雷达</title>
+<meta name="claude:search" content="Phone app that scans the 95 Hang Seng Index stocks every trading day for long and short breakout-pullback setups, in Chinese. Shows a plain-language conclusion, a radar list, candlestick charts, sector strength, backtests compared with random entry, and a position size calculator. Dark mobile layout with bottom tabs; also called HSI Edge or 港股多空雷达.">
+<style>
+:root{color-scheme:dark;--bg:#0f1724;--panel:#172235;--panel2:#1e2c44;--line:#2d3d57;--text:#e8eef8;--muted:#9aa9bf;--accent:#6fb1ff;--up:#3fc48f;--down:#f2707a;--warn:#ffcf7a;--gray:#7d8aa0}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+header{padding:calc(12px + env(safe-area-inset-top)) 16px 8px;position:sticky;top:0;background:rgba(15,23,36,.96);backdrop-filter:blur(6px);z-index:5;border-bottom:1px solid var(--line)}
+header h1{margin:0;font-size:19px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header .sub{color:var(--muted);font-size:12px;margin-top:2px}
+.badge{display:inline-block;font-size:11px;padding:2px 7px;border-radius:999px;background:var(--panel2);color:var(--muted);border:1px solid var(--line);font-weight:500;white-space:nowrap}
+.badge.live{color:#bfe3ff;border-color:#3b6fa3}.badge.demo{color:#ffd1d1;border-color:#a34b4b;background:#3a1f25}
+main{padding:12px 12px calc(84px + env(safe-area-inset-bottom));max-width:860px;margin:auto}
+section.view{display:none}section.view.on{display:block}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin:0 0 12px}
+.card h2{font-size:16px;margin:0 0 8px}.card h3{font-size:14px;margin:12px 0 6px;color:var(--muted)}
+.plain{font-size:15.5px;line-height:1.65}.plain b{color:#fff}
+.lvl-good{border-left:4px solid var(--up)}.lvl-bad{border-left:4px solid var(--down)}.lvl-mixed{border-left:4px solid var(--warn)}.lvl-none{border-left:4px solid var(--gray)}
+.muted{color:var(--muted)}.small{font-size:12.5px}.warn{color:var(--warn)}.up{color:var(--up)}.down{color:var(--down)}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+.kpi{background:var(--panel2);border-radius:10px;padding:8px 6px;text-align:center}.kpi b{display:block;font-size:20px}.kpi span{font-size:11.5px;color:var(--muted)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px}
+.chip{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:999px;padding:6px 12px;font:inherit;font-size:13.5px}
+.chip.on{background:#25528a;border-color:#3d79c2;color:#fff}
+input,select{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:9px 10px;width:100%}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:1}
+.stock{display:block;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:8px;color:inherit;text-decoration:none}
+.stock .top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.stock .nm{font-weight:600;font-size:15.5px}.stock .cd{color:var(--muted);font-size:12.5px;margin-left:4px}
+.tag{font-size:12px;padding:2px 8px;border-radius:6px;font-weight:600;white-space:nowrap}
+.tag.long{background:rgba(63,196,143,.15);color:var(--up)}.tag.short{background:rgba(242,112,122,.15);color:var(--down)}.tag.none{background:var(--panel2);color:var(--muted)}
+.tag.ready{background:#2b5d2f;color:#d9ffd9}.tag.watch{background:#4b4223;color:#ffe9b0}
+.bar{height:6px;background:var(--panel2);border-radius:3px;overflow:hidden;margin:7px 0 4px}.bar i{display:block;height:100%;background:var(--accent)}
+.why{font-size:12.5px;color:var(--muted);margin-top:3px}
+table{border-collapse:collapse;width:100%;font-size:12.5px}th,td{padding:7px 5px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--muted);font-weight:500}td{font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+canvas{width:100%;height:300px;display:block;background:#111b2b;border-radius:10px}
+.plan{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;font-size:14px}.plan div span{color:var(--muted);font-size:12px;display:block}
+ul.gates{margin:6px 0 0;padding-left:18px;font-size:13.5px}ul.gates li{margin:2px 0}
+nav.tabs{position:fixed;bottom:0;left:0;right:0;display:flex;background:rgba(15,23,36,.97);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:6}
+nav.tabs a{flex:1;text-align:center;padding:9px 0 8px;color:var(--muted);text-decoration:none;font-size:12px}nav.tabs a b{display:block;font-size:19px;line-height:1.1}
+nav.tabs a.on{color:var(--accent)}
+.term{border-bottom:1px dotted var(--muted);cursor:help}
+#tip{position:fixed;z-index:20;max-width:300px;background:#263856;color:#fff;border:1px solid #42618f;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.55;box-shadow:0 8px 24px rgba(0,0,0,.45);display:none}
+.empty{color:var(--muted);text-align:center;padding:24px 8px}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin:6px 2px 0}.legend i{display:inline-block;width:12px;height:3px;vertical-align:middle;margin-right:4px}
+.sector{margin:10px 0}.sector .lbl{display:flex;justify-content:space-between;font-size:13.5px}.sector .twin{display:flex;align-items:center;gap:6px;margin-top:4px}
+.sector .axis{flex:1;height:10px;background:var(--panel2);border-radius:5px;position:relative;overflow:hidden}.sector .axis i{position:absolute;top:0;bottom:0}.sector .axis:after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--muted)}
+details summary{cursor:pointer;color:var(--accent);margin:4px 0}
+@media(min-width:700px){.kpis{grid-template-columns:repeat(4,1fr)}canvas{height:380px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>HSI Edge 港股多空雷达 <span id="modeBadge" class="badge"></span></h1>
+  <div class="sub" id="stamp"></div>
+</header>
+<main>
+  <section class="view" id="v-radar">
+    <div class="card" id="headline"></div>
+    <div class="chips" id="stateChips"></div>
+    <div class="chips" id="sideChips"></div>
+    <input id="search" type="search" placeholder="搜索代码或名称，如 0700 / 腾讯 / 騰訊" autocomplete="off">
+    <div id="list" style="margin-top:10px"></div>
+  </section>
+  <section class="view" id="v-sector">
+    <div class="card"><h2>行业强弱</h2>
+      <p class="small muted">每个行业里成分股 20 日涨跌幅减去恒指 20 日涨跌幅的<span class="term" data-tip="把行业里每只股票的“相对恒指强弱”排队，取中间那个。比平均数更不容易被一两只暴涨暴跌的股票带偏。">中位数</span>；右边是站上 20 日均线的股票比例。只是相对表现，<b>不是</b>资金流入流出。</p>
+      <div id="sectors"></div></div>
+  </section>
+  <section class="view" id="v-stock">
+    <div class="card">
+      <div class="row"><input id="stockSearch" list="stockList" placeholder="输入代码或名称"><datalist id="stockList"></datalist></div>
+      <div id="stockHead" style="margin-top:10px"></div>
+      <canvas id="chart" aria-label="日线 K 线图"></canvas>
+      <div class="legend"><span><i style="background:#f2c46d"></i>MA20</span><span><i style="background:#6fb1ff"></i>MA10</span><span><i style="background:#c08cff"></i>MA50</span><span>▲▼ 可进场信号</span><span>● 观察</span><span>虚框 = 半日市估计 K 线</span></div>
+    </div>
+    <div class="card" id="setup"></div>
+    <div class="card" id="sizer"></div>
+    <div class="card"><h2>最近信号</h2><div class="scroll" id="sigTable"></div></div>
+  </section>
+  <section class="view" id="v-research">
+    <div class="card">
+      <h2>回测设置</h2>
+      <div class="row"><label class="small muted">最长持有<select id="horizon"><option value="5">5 个交易日</option><option value="10">10 个交易日</option><option value="20" selected>20 个交易日</option></select></label>
+      <label class="small muted">止盈目标<select id="reward"><option value="3" selected>3 倍风险（3R）</option><option value="5">5 倍风险（5R）</option></select></label></div>
+      <p class="small muted" id="costLine"></p>
+    </div>
+    <div class="card" id="pooled"></div>
+    <div class="card" id="stockBt"></div>
+  </section>
+  <section class="view" id="v-about">
+    <div class="card"><h2>这个工具在做什么</h2><div class="plain" id="aboutText"></div></div>
+    <div class="card"><h2>数据质量</h2><div id="quality"></div></div>
+    <div class="card"><h2>必须知道的限制</h2><ul class="small" id="caveats"></ul></div>
+  </section>
+</main>
+<nav class="tabs" id="tabs">
+  <a href="#radar" data-v="radar"><b>◎</b>雷达</a>
+  <a href="#sector" data-v="sector"><b>▦</b>行业</a>
+  <a href="#stock" data-v="stock"><b>⌇</b>个股</a>
+  <a href="#research" data-v="research"><b>∑</b>回测</a>
+  <a href="#about" data-v="about"><b>ⓘ</b>说明</a>
+</nav>
+<div id="tip" role="tooltip"></div>
+<script id="hsi-data" type="application/json">__HSI_DATA__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+function h(tag,attrs,...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs||{})){if(v==null||v===false)continue;if(k==='class')e.className=v;else if(k==='text')e.textContent=v;else if(k.startsWith('on'))e.addEventListener(k.slice(2),v);else e.setAttribute(k,v===true?'':v)}for(const c of kids.flat()){if(c==null||c===false)continue;e.append(c instanceof Node?c:document.createTextNode(String(c)))}return e}
+const put=(el,...k)=>el.replaceChildren(...k.flat().filter(x=>x!=null&&x!==false));  // replaceChildren(null) would print "null"
+const term=(label,tip)=>h('span',{class:'term','data-tip':tip},label);
+const fmt=(v,d=2)=>v==null||!isFinite(v)?'—':Number(v).toFixed(d);
+const pct=(v,d=1)=>v==null||!isFinite(v)?'—':(v*100).toFixed(d)+'%';
+const sgn=(v,d=2)=>v==null||!isFinite(v)?'—':(v>0?'+':'')+Number(v).toFixed(d);
+const STATE={READY:'可进场',WATCH:'观察中',NO_SETUP:'无形态'};
+const SIDE={LONG:'做多',SHORT:'做空'};
+const EXIT={STOP:'止损',STOP_GAP:'跳空止损',TARGET:'止盈',TIME:'到期平仓',DEFERRED_TIME:'停牌后到期平仓'};
+const AUDIT={OVERLAP:'已有持仓，跳过',STOP_DISTANCE:'实际止损距离不在 1.5–6%',ENTRY_GAP:'开盘跳空超过 3%，放弃',SUSPENDED_ENTRY:'进场日停牌',ESTIMATED_ENTRY_BAR:'进场日是半日市估计 K 线，不假设成交',MISSING_ENTRY_BAR:'进场日缺行情',MISSING_HELD_BAR:'持仓中缺行情，无法结算',END_OF_DATA:'还在持仓中（未平仓）',UNRESOLVED_POSITION:'前一笔未了结，暂停',AWAITING_NEXT_SESSION:'等下一个交易日开盘',BEFORE_START:'早于起始日',INVALID_SIGNAL:'信号无效',INVALID_PRICE:'价格无效',INVALID_TARGET:'目标无效',NO_NEXT_SESSION:'没有下一交易日'};
+const STATUS={SKIPPED:'跳过',UNRESOLVED:'未了结',PENDING:'待执行'};
+const TIP={
+ R:'R = 这笔交易“计划最多亏的钱”。1R 就是打到止损亏的金额；+3R 表示赚到计划亏损的 3 倍。用 R 比较不同价格的股票更公平。',
+ ATR:'ATR（平均真实波幅）= 最近 14 天每天大概波动多少钱。用来判断“离均线近不近”“回调够不够”。',
+ RS:'相对强弱 = 这只股票 20 日涨跌幅减去恒指 20 日涨跌幅。正数 = 跑赢大盘，负数 = 跑输。',
+ READY:'可进场 = 所有技术条件同时满足：放量突破后缩量回调到均线和突破位附近，今天出现确认 K 线。不是“一定赚钱”，只是条件齐了。',
+ WATCH:'观察中 = 最近 15 天内有放量突破（或跌破），但还有条件没满足，下面会写还差什么。',
+ META:'META = 多个支撑/阻力在同一价位附近重合（这里指：突破位和 10/20 日均线靠得很近）。思路来自 J Law 的公开分享，参数是本项目自定的研究假设。',
+ score:'分数 = 技术条件的打分（满分 100）。只是“条件满足了多少”，不是胜率，也不是概率。',
+ t:'t 值 = 结果离“纯属运气”有多远。大约 |t| ≥ 2 才算比较可靠；|t| < 2 说明可能只是运气。',
+ random:'随机对照 = 在同一只股票、同方向、同样止损止盈、同样成本下，随便挑日子进场。如果策略打不过随机，说明“选的时机”没有价值。',
+ short:'港交所指定可卖空证券：在香港市场可以合法卖空。差价合约（CFD）能否做空、借券费多少，要看你的券商。'
+};
+const D=(()=>{try{return JSON.parse($('hsi-data').textContent)}catch(e){return null}})();
+const S={state:'active',side:'all',q:'',ticker:null,horizon:'20',reward:'3'};
+try{Object.assign(S,JSON.parse(localStorage.getItem('hsi-ui')||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem('hsi-ui',JSON.stringify({horizon:S.horizon,reward:S.reward,equity:S.equity,risk:S.risk}))}catch(e){}};
+
+function tipSetup(){const tip=$('tip');document.addEventListener('click',e=>{const t=e.target.closest('.term');if(!t){tip.style.display='none';return}e.preventDefault();tip.textContent=t.dataset.tip;tip.style.display='block';const r=t.getBoundingClientRect(),w=Math.min(300,innerWidth-24);tip.style.maxWidth=w+'px';let x=Math.min(Math.max(12,r.left),innerWidth-w-12),y=r.bottom+8;tip.style.left=x+'px';tip.style.top=y+'px';const th=tip.getBoundingClientRect().height;if(y+th>innerHeight-80)tip.style.top=Math.max(12,r.top-th-8)+'px'})}
+
+function header(){const m=D.meta;$('modeBadge').textContent=m.mode==='live'?'真实行情':'合成演示数据';$('modeBadge').className='badge '+(m.mode==='live'?'live':'demo');
+ put($('stamp'),`数据截至 ${m.data_date} 收盘 · 生成于 ${m.built_hkt}（香港时间）· v${m.app} · ${m.code}`)}
+
+function nameOf(r){return r.name||r.code}
+function research(){return D.research[`h${S.horizon}_r${S.reward}`]||{}}
+
+function headline(){const rk=D.rank,ready=rk.filter(r=>r.state==='READY'),watch=rk.filter(r=>r.state==='WATCH'),q=D.quality;
+ const rl=ready.filter(r=>r.side==='LONG').length,rs=ready.filter(r=>r.side==='SHORT').length;
+ const res=D.research.h20_r3||{},v=res.verdict||{level:'none',text:'暂无回测结论。'};
+ const box=$('headline');box.className='card lvl-'+(v.level||'none');
+ const kids=[h('h2',{},'一句话结论'),
+  h('div',{class:'plain'},
+   D.meta.mode!=='live'?h('p',{class:'warn'},'⚠ 现在显示的是合成模拟数据，不是真实行情，不能用来判断买卖。'):null,
+   h('p',{},`${D.meta.data_date} 收盘后：`,h('b',{},ready.length?`${ready.length} 只达到进场条件`:'没有股票达到进场条件'),ready.length?`（做多 ${rl}、做空 ${rs}）`:'',`，${watch.length} 只在观察。`),
+   h('p',{},'这套规则过去的表现（默认 20 天 / 3R）：',v.text)),
+  h('div',{class:'kpis'},[['可进场·多',rl,'up'],['可进场·空',rs,'down'],['观察中',watch.length,''],['成功扫描',`${q.covered}/${q.requested}`,'']].map(([k,n,c])=>h('div',{class:'kpi'},h('b',{class:c},String(n)),h('span',{},k))))];
+ if(Object.keys(q.errors).length)kids.push(h('p',{class:'small muted',style:'margin:10px 0 0'},`${Object.keys(q.errors).length} 只今天没法扫描（多数是数据源漏了某一天），原因见“说明”页。`));
+ if(q.upcoming_half_days&&q.upcoming_half_days.length)kids.push(h('p',{class:'small muted',style:'margin:4px 0 0'},`即将到来的半日市：${q.upcoming_half_days.join('、')}。当天 Yahoo 只给收盘价，成交量和振幅会按估计值处理并标出。`));
+ put(box,...kids)}
+
+function chips(){const mk=(id,key,opts)=>{$(id).replaceChildren(...opts.map(([v,l])=>h('button',{class:'chip'+(S[key]===v?' on':''),onclick:()=>{S[key]=v;chips();list()}},l)))};
+ mk('stateChips','state',[['active','可进场 + 观察'],['READY','只看可进场'],['WATCH','只看观察'],['all','全部 '+D.rank.length+' 只']]);
+ mk('sideChips','side',[['all','多空都看'],['LONG','只看做多'],['SHORT','只看做空']])}
+
+function match(r,q){if(!q)return true;q=q.toLowerCase().replace(/^0+/,'');return r.code.replace(/^0+/,'').includes(q)||(r.name||'').toLowerCase().includes(q)||r.sector.includes(q)}
+function list(){const q=S.q.trim();let rows=D.rank.filter(r=>(S.state==='all'||(S.state==='active'?r.state!=='NO_SETUP':r.state===S.state))&&(S.side==='all'||r.side===S.side)&&match(r,q));
+ const order={READY:0,WATCH:1,NO_SETUP:2};rows.sort((a,b)=>order[a.state]-order[b.state]||b.score-a.score||a.code.localeCompare(b.code));
+ const box=$('list');if(!rows.length){put(box,h('div',{class:'empty'},S.state==='READY'?'今天没有股票达到全部进场条件。这很正常——规则很严格，大多数日子都没有。':'没有符合筛选条件的股票。'));return}
+ put(box,...rows.map(r=>{const side=r.side==='LONG'?'long':r.side==='SHORT'?'short':'none';
+  const why=r.state==='READY'?`明天开盘进场参考：止损 ${fmt(r.stop)}（${pct(r.stop_pct)}），目标 ${fmt(r.target)}`:r.gates.length?'还差：'+r.gates.map(g=>(D.gates_zh[g]||g).replace(/（.*?）/g,'')).join('、'):'';
+  return h('a',{class:'stock',href:'#stock-'+r.ticker.replace('.HK','')},
+   h('div',{class:'top'},h('div',{},h('span',{class:'nm'},nameOf(r)),h('span',{class:'cd'},r.code+' · '+r.sector)),
+    h('div',{},r.side in SIDE?h('span',{class:'tag '+side},SIDE[r.side]):null,' ',h('span',{class:'tag '+(r.state==='READY'?'ready':r.state==='WATCH'?'watch':'none')},STATE[r.state]))),
+   h('div',{class:'bar'},h('i',{style:`width:${Math.max(0,Math.min(100,r.score))}%`})),
+   h('div',{class:'small muted'},`分数 ${r.score} · 收盘 ${fmt(r.close)} · 20日相对恒指 ${pct(r.rs20)}`),
+   why?h('div',{class:'why'},why):null)}))}
+
+function sectors(){const rows=[...D.sectors].sort((a,b)=>(b.rs20_median??-9)-(a.rs20_median??-9));const max=Math.max(.05,...rows.map(r=>Math.abs(r.rs20_median||0)));
+ put($('sectors'),...rows.map(r=>{const v=r.rs20_median,w=v==null?0:Math.abs(v)/max*50;
+  return h('div',{class:'sector'},h('div',{class:'lbl'},h('b',{},r.sector),h('span',{class:'muted small'},`覆盖 ${r.coverage}/${r.total}`)),
+   h('div',{class:'twin'},h('div',{class:'axis'},v==null?null:h('i',{style:`${v>=0?'left:50%':'right:50%'};width:${w}%;background:${v>=0?'var(--up)':'var(--down)'}`})),h('span',{class:'small '+(v>=0?'up':'down'),style:'width:64px;text-align:right'},pct(v))),
+   h('div',{class:'small muted'},`站上 20 日均线：${pct(r.above_ma20,0)}`))}))}
+
+function stockOptions(){const dl=$('stockList');put(dl,...D.rank.map(r=>h('option',{value:`${r.code} ${nameOf(r)}`})))}
+function findTicker(text){text=(text||'').trim();if(!text)return null;const code=(text.match(/^\d{1,5}/)||[''])[0];const r=D.rank.find(x=>code?x.code.replace(/^0+/,'')===code.replace(/^0+/,''):(x.name||'').includes(text));return r?r.ticker:null}
+
+function drawChart(st,sigs){const c=$('chart'),dpr=devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;c.width=W*dpr;c.height=H*dpr;const x=c.getContext('2d');x.scale(dpr,dpr);x.clearRect(0,0,W,H);
+ const b=st.bars,n=b.d.length;if(!n)return;const padR=46,top=10,volH=H*.18,priceH=H-volH-34;
+ const lows=b.l.concat(b.ma20,b.ma50,b.ma10).filter(v=>v!=null),highs=b.h.concat(b.ma20,b.ma50,b.ma10).filter(v=>v!=null);
+ let lo=Math.min(...lows),hi=Math.max(...highs);const pad=(hi-lo)*.04;lo-=pad;hi+=pad;
+ const y=v=>top+(hi-v)/(hi-lo||1)*priceH,dx=(W-padR)/n,cx=i=>(i+.5)*dx;
+ x.font='11px system-ui';x.fillStyle='#8797ae';x.strokeStyle='#22314a';x.lineWidth=1;
+ for(let k=0;k<5;k++){const v=lo+(hi-lo)*k/4;x.beginPath();x.moveTo(0,y(v));x.lineTo(W-padR,y(v));x.stroke();x.fillText(v>=100?v.toFixed(0):v.toFixed(2),W-padR+4,y(v)+4)}
+ const vmax=Math.max(...b.v.filter(v=>v!=null),1),vb=top+priceH+18;
+ for(let i=0;i<n;i++){const up=b.c[i]>=b.o[i],col=up?'#3fc48f':'#f2707a';x.strokeStyle=x.fillStyle=col;
+  if(b.est[i]){x.setLineDash([3,2]);x.strokeRect(cx(i)-dx*.35,y(b.h[i]),dx*.7,Math.max(2,y(b.l[i])-y(b.h[i])));x.setLineDash([]);continue}
+  x.beginPath();x.moveTo(cx(i),y(b.h[i]));x.lineTo(cx(i),y(b.l[i]));x.stroke();
+  const bt=Math.min(y(b.o[i]),y(b.c[i])),bh=Math.max(1,Math.abs(y(b.o[i])-y(b.c[i])));x.fillRect(cx(i)-Math.max(1,dx*.32),bt,Math.max(1.5,dx*.64),bh);
+  x.globalAlpha=.45;const vh=(b.v[i]||0)/vmax*volH;x.fillRect(cx(i)-Math.max(1,dx*.32),vb+volH-vh,Math.max(1.5,dx*.64),vh);x.globalAlpha=1}
+ for(const[key,col]of[['ma10','#6fb1ff'],['ma20','#f2c46d'],['ma50','#c08cff']]){x.strokeStyle=col;x.lineWidth=1.4;x.beginPath();let on=false;b[key].forEach((v,i)=>{if(v==null){on=false;return}on?x.lineTo(cx(i),y(v)):x.moveTo(cx(i),y(v));on=true});x.stroke()}
+ const idx=new Map(b.d.map((d,i)=>[d,i]));x.font='12px system-ui';
+ for(const s of sigs){const i=idx.get(s.date);if(i==null)continue;if(s.state==='READY'){x.fillStyle=s.side==='LONG'?'#3fc48f':'#f2707a';x.fillText(s.side==='LONG'?'▲':'▼',cx(i)-5,s.side==='LONG'?y(b.l[i])+14:y(b.h[i])-4)}else{x.fillStyle='#ffcf7a';x.beginPath();x.arc(cx(i),s.side==='LONG'?y(b.l[i])+6:y(b.h[i])-6,2,0,7);x.fill()}}
+ x.fillStyle='#8797ae';x.font='11px system-ui';x.fillText(b.d[0],2,H-4);const last=b.d[n-1];x.fillText(last,W-padR-x.measureText(last).width,H-4)}
+
+function stock(){const t=S.ticker||(D.rank.find(r=>r.state==='READY')||D.rank.find(r=>r.state==='WATCH')||D.rank[0]||{}).ticker;S.ticker=t;
+ const r=D.rank.find(x=>x.ticker===t),st=D.stocks[t];
+ if(!r||!st){put($('stockHead'),h('p',{class:'muted'},t?(D.quality.errors[t]?'今天无法扫描：'+D.quality.errors[t]:'没有数据'):'没有数据'));['setup','sizer','sigTable'].forEach(id=>put($(id)));drawChart({bars:{d:[]}},[]);return}
+ $('stockSearch').value=`${r.code} ${nameOf(r)}`;
+ const last=st.bars.c.length-1;
+ put($('stockHead'),h('div',{class:'top',style:'display:flex;justify-content:space-between;align-items:baseline'},h('div',{},h('b',{style:'font-size:17px'},nameOf(r)),h('span',{class:'muted small'},` ${r.code} · ${r.sector}`)),h('b',{style:'font-size:17px'},fmt(st.bars.raw[last]))),
+  h('div',{class:'small muted'},`20日相对恒指 ${pct(r.rs20)} · 60日 ${pct(r.rs60)} · 每手 ${r.board_lot??'—'} 股 · `,r.short_designated==='Y'?term('港交所可卖空',TIP.short):'可卖空资格未知'),
+  st.est_recent&&st.est_recent.length?h('div',{class:'small muted'},'半日市估计 K 线：'+st.est_recent.join('、')):null);
+ drawChart(st,st.signals);
+ const side=r.side==='LONG'?'long':'short';
+ const setup=[h('h2',{},'现在的状态')];
+ if(r.state==='NO_SETUP')setup.push(h('p',{class:'muted'},'最近 15 个交易日没有放量突破或跌破，暂时没有形态。'));
+ else{setup.push(h('p',{},h('span',{class:'tag '+side},SIDE[r.side]),' ',h('span',{class:'tag '+(r.state==='READY'?'ready':'watch')},STATE[r.state]),' ',term('分数',TIP.score),` ${r.score}/100`,r.break_date?h('span',{class:'muted small'},` · 突破日 ${r.break_date}`):null));
+  if(r.state==='READY')setup.push(h('div',{class:'plan'},h('div',{},h('span',{},'进场'),'下一交易日开盘（偏离今天收盘超过 3% 就放弃）'),h('div',{},h('span',{},'止损'),`${fmt(r.stop)}（${pct(r.stop_pct)}）`),h('div',{},h('span',{},'目标（3R）'),fmt(r.target)),h('div',{},h('span',{},'最长持有'),'按回测设置 5/10/20 天')));
+  if(r.gates.length)setup.push(h('h3',{},'还差这些条件'),h('ul',{class:'gates'},r.gates.map(g=>h('li',{},D.gates_zh[g]||g))))}
+ setup.push(h('p',{class:'small muted',style:'margin-top:10px'},'新闻催化剂和券商实际能否做空均未核实。分数不是胜率。'));
+ put($('setup'),...setup);
+ sizer(r,st);
+ const sig=[...st.signals].reverse();
+ put($('sigTable'),sig.length?h('table',{},h('thead',{},h('tr',{},['日期','方向','状态','分数','止损','目标','还差'].map(c=>h('th',{},c)))),h('tbody',{},sig.map(s=>h('tr',{},h('td',{},s.date),h('td',{class:s.side==='LONG'?'up':'down'},SIDE[s.side]),h('td',{},STATE[s.state]),h('td',{},s.score),h('td',{},fmt(s.stop)),h('td',{},fmt(s.target)),h('td',{class:'muted'},s.gates.split(';').map(g=>g.trim()).filter(Boolean).length+' 项'))))):h('p',{class:'muted'},'近期没有信号。'))}
+
+function sizer(r,st){const box=$('sizer');const entry0=r.state==='READY'?r.close:st.bars.raw[st.bars.raw.length-1];const stop0=r.state==='READY'&&r.stop?r.stop:null;
+ const eq=h('input',{type:'number',inputmode:'decimal',value:S.equity||100000,min:1}),rk=h('input',{type:'number',inputmode:'decimal',value:S.risk||0.3,step:0.05,min:0.01,max:5}),en=h('input',{type:'number',inputmode:'decimal',value:entry0??'',step:'any'}),sp=h('input',{type:'number',inputmode:'decimal',value:stop0??'',step:'any',placeholder:'止损价'}),lot=h('input',{type:'number',inputmode:'numeric',value:r.board_lot||1,min:1}),out=h('div',{class:'plain',style:'margin-top:8px'});
+ const calc=()=>{const E=+eq.value,R=+rk.value/100,P=+en.value,X=+sp.value,L=Math.max(1,Math.round(+lot.value)),fee=(D.meta.costs.fee_bps+D.meta.costs.slippage_bps)/1e4;S.equity=E;S.risk=+rk.value;save();
+  if(!(E>0&&R>0&&P>0&&X>0)||P===X){put(out,h('span',{class:'muted'},'填入账户净值、风险比例、进场价和止损价。'));return}
+  const per=Math.abs(P-X)+(P+X)*fee,units=Math.floor(Math.min(E*R/per,E/P)/L)*L;  // same formula as edge/backtest.size_position
+  put(out,units>0?h('span',{},`最多买/卖 `,h('b',{},`${units.toLocaleString()} 股（${units/L} 手）`),`，约 ${Math.round(units*P).toLocaleString()} 港元；打到止损约亏 ${Math.round(units*per).toLocaleString()} 港元（含手续费和滑点估计，不含跳空）。`):h('span',{class:'warn'},'按这个风险比例连 1 手都不够，说明这只股票对你的账户来说止损太宽或每手太贵。'))};
+ [eq,rk,en,sp,lot].forEach(i=>i.addEventListener('input',calc));
+ put(box,h('h2',{},'仓位计算器'),h('p',{class:'small muted'},'按“每笔最多亏账户的百分之几”反推能买多少股。只做计算，不会下单。'),
+  h('div',{class:'plan'},h('label',{},h('span',{},'账户净值（港元）'),eq),h('label',{},h('span',{},'每笔风险 %'),rk),h('label',{},h('span',{},'进场价'),en),h('label',{},h('span',{},'止损价'),sp),h('label',{},h('span',{},'每手股数'),lot)),out);calc()}
+
+function statLine(s){if(!s||!s.n)return h('span',{class:'muted'},'没有交易');return h('span',{},`${s.n} 笔 · 平均 `,h('b',{class:s.mean>0?'up':'down'},sgn(s.mean)+'R'),` · 胜率 ${pct(s.win_rate,0)} · `,term('t',TIP.t),` ${fmt(s.t,1)}`)}
+function pooledView(){const res=research(),v=res.verdict||{level:'none',text:'暂无'},a=res.all||{},rc=res.random_control,gap=res.signal_minus_random;
+ const box=$('pooled');box.className='card lvl-'+v.level;
+ const yr=Object.entries(res.by_year||{});
+ put(box,h('h2',{},`全池历史回测（${D.quality.covered} 只，2020 年至今）`),h('p',{class:'plain'},v.text),
+  h('div',{class:'kpis'},h('div',{class:'kpi'},h('b',{},a.n??0),h('span',{},'完成交易')),h('div',{class:'kpi'},h('b',{class:(a.mean||0)>0?'up':'down'},sgn(a.mean)),h('span',{},'平均 R')),h('div',{class:'kpi'},h('b',{},pct(a.win_rate,0)),h('span',{},'胜率')),h('div',{class:'kpi'},h('b',{},fmt(gap&&gap.t,1)),h('span',{},'比随机 t'))),
+  h('table',{style:'margin-top:10px'},h('tbody',{},
+   h('tr',{},h('td',{},'全部'),h('td',{},statLine(a))),
+   h('tr',{},h('td',{},'不计成本'),h('td',{},statLine(res.gross))),
+   h('tr',{},h('td',{},'做多'),h('td',{},statLine(res.long))),
+   h('tr',{},h('td',{},'做空'),h('td',{},statLine(res.short))),
+   h('tr',{},h('td',{},term('随机进场对照',TIP.random)),h('td',{},statLine(rc))),
+   h('tr',{},h('td',{},'策略 − 随机'),h('td',{},gap?h('span',{},h('b',{},sgn(gap.mean)+'R'),` · 95% 区间 ${sgn(gap.ci95&&gap.ci95[0])} ~ ${sgn(gap.ci95&&gap.ci95[1])} · t ${fmt(gap.t,1)}`):'—')))),
+  res.gross&&res.gross.n&&a.n?h('p',{class:'small muted'},`成本（手续费+滑点+持仓费）平均每笔吃掉约 ${fmt((res.gross.mean||0)-(a.mean||0))}R——止损只有 1.5–6%，所以成本占风险的比例很高。`):null,
+  a.ci95?h('p',{class:'small muted'},`平均每笔 95% 区间：${sgn(a.ci95[0])}R ~ ${sgn(a.ci95[1])}R（按进场月份聚类）。`,res.unresolved?` 另有 ${res.unresolved} 笔未了结，未计入。`:''):null,
+  yr.length?h('details',{},h('summary',{},'按年份看'),h('table',{},h('thead',{},h('tr',{},['年份','笔数','平均R','胜率'].map(c=>h('th',{},c)))),h('tbody',{},yr.map(([y,s])=>h('tr',{},h('td',{},y),h('td',{},s.n),h('td',{class:s.mean>0?'up':'down'},sgn(s.mean)),h('td',{},pct(s.win_rate,0))))))):null)}
+
+function stockBtView(){const t=S.ticker,r=D.rank.find(x=>x.ticker===t),st=D.stocks[t],box=$('stockBt');
+ if(!st){put(box,h('h2',{},'单只股票回测'),h('p',{class:'muted'},'先在“个股”页选一只股票。'));return}
+ const bt=st.bt[`h${S.horizon}_r${S.reward}`],m=bt.metrics;
+ const kids=[h('h2',{},`${nameOf(r)} 单股回测`),h('p',{class:'small muted'},'2020 年至今的全部历史（探索性回推）。单只股票样本很少，看看就好，以上面的全池结果为准。'),
+  h('div',{class:'kpis'},h('div',{class:'kpi'},h('b',{},m.trades),h('span',{},'完成')),h('div',{class:'kpi'},h('b',{},m.win_rate==null?'—':pct(m.win_rate,0)),h('span',{},'胜率')),h('div',{class:'kpi'},h('b',{class:(m.mean_r||0)>0?'up':'down'},sgn(m.mean_r)),h('span',{},'平均 R')),h('div',{class:'kpi'},h('b',{},m.skipped+m.unresolved+(m.pending||0)),h('span',{},'跳过/未了结')))];
+ if(m.small_sample)kids.push(h('p',{class:'small warn'},`只有 ${m.trades} 笔（少于 30 笔），不能据此判断好坏。`));
+ if(bt.trades.length)kids.push(h('div',{class:'scroll'},h('table',{},h('thead',{},h('tr',{},['进场','离场','方向','结果','净 R'].map(c=>h('th',{},c)))),h('tbody',{},[...bt.trades].reverse().map(x=>h('tr',{},h('td',{},x.entry_date),h('td',{},x.exit_date),h('td',{class:x.side==='LONG'?'up':'down'},SIDE[x.side]),h('td',{},EXIT[x.reason]||x.reason),h('td',{class:x.net_r>0?'up':'down'},sgn(x.net_r))))))));
+ if(bt.audit.length)kids.push(h('details',{},h('summary',{},`跳过 / 未了结 / 待执行（${bt.audit.length}）`),h('table',{},h('tbody',{},bt.audit.map(a=>h('tr',{},h('td',{},a.signal),h('td',{},STATUS[a.status]||a.status),h('td',{class:'muted'},AUDIT[a.reason]||a.reason)))))));
+ put(box,...kids)}
+
+function about(){const m=D.meta;
+ put($('aboutText'),
+  h('p',{},'每天港股收盘后，自动检查恒生指数 95 只成分股，找“放量突破后缩量回调”的形态（做空反过来），借鉴 ',term('J Law',TIP.META),' 公开分享的多重优势（METS/META）思路。'),
+  h('p',{},'流程：放量突破 20 日高点（或跌破 20 日低点）→ ',term('观察中',TIP.WATCH),' → 3–15 天内缩量回调到突破位和均线附近、趋势和 ',term('相对强弱',TIP.RS),' 方向对、出现确认 K 线 → ',term('可进场',TIP.READY),'。止损放在回调极值外加 0.25 个 ',term('ATR',TIP.ATR),'，目标 3 倍或 5 倍 ',term('风险（R）',TIP.R),'。'),
+  h('p',{},h('b',{},'只做研究和提醒，不会自动下单，不是投资建议。'),'阈值是本项目的研究假设，不是 J Law 官方规则。'));
+ const q=D.quality,errs=Object.entries(q.errors);
+ put($('quality'),h('table',{},h('tbody',{},
+   h('tr',{},h('td',{},'行情来源'),h('td',{},m.source)),h('tr',{},h('td',{},'价格口径'),h('td',{},m.basis==='dividend_adjusted_v1'?'分红复权（避免除息被当成跌破）；成交额用未复权价':m.basis)),
+   h('tr',{},h('td',{},'成分股名单'),h('td',{},`恒指 ${m.universe_asof} 快照（95 只）`)),h('tr',{},h('td',{},'名称/每手/可卖空'),h('td',{},`港交所证券名单 ${m.hkex_asof}`)),
+   h('tr',{},h('td',{},'成功扫描'),h('td',{},`${q.covered} / ${q.requested}`)),
+   h('tr',{},h('td',{},'回测成本'),h('td',{},`单边手续费 ${m.costs.fee_bps}bp + 滑点 ${m.costs.slippage_bps}bp + 年化持仓成本 ${m.costs.annual_carry*100}%（示例，不是你券商的报价）`)))),
+  errs.length?h('div',{},h('h3',{},'今天没法扫描的股票'),h('ul',{class:'small'},errs.map(([t,e])=>{const r=D.rank.find(x=>x.ticker===t);return h('li',{},`${t}：${e}`)}))):h('p',{class:'small muted'},'今天所有股票都扫描成功。'));
+ put($('caveats'),...D.caveats.map(c=>h('li',{},c)),h('li',{},'没有接入新闻、行业主题和券商的实际做空/借券数据，这些都显示为“未核实”。'),h('li',{},'Yahoo 行情是非官方接口，可能延迟、缺失或被修正；缺数据时宁可不扫描，也不拿旧数据凑。'))}
+
+function route(){const hs=location.hash.slice(1)||'radar';let [v,arg]=hs.startsWith('stock-')?['stock',hs.slice(6)+'.HK']:hs.split('/');  // #stock-0700 (old #stock/0700.HK still works)
+ if(!['radar','sector','stock','research','about'].includes(v))v='radar';
+ if(v==='stock'&&arg)S.ticker=decodeURIComponent(arg);
+ document.querySelectorAll('section.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v));document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));
+ if(v==='stock')stock();if(v==='research'){pooledView();stockBtView()}scrollTo(0,0)}
+
+function init(){if(!D){put(document.querySelector('main'),h('div',{class:'card'},h('h2',{},'还没有数据'),h('p',{},'这是模板文件。运行 python build_site.py 生成带数据的 site/index.html。')));return}
+ header();headline();chips();list();sectors();stockOptions();about();tipSetup();
+ $('search').addEventListener('input',e=>{S.q=e.target.value;list()});
+ $('stockSearch').addEventListener('change',e=>{const t=findTicker(e.target.value);if(t)location.hash='#stock-'+t.replace('.HK','')});
+ $('horizon').value=S.horizon;$('reward').value=S.reward;
+ for(const id of['horizon','reward'])$(id).addEventListener('change',e=>{S[id]=e.target.value;save();pooledView();stockBtView()});
+ $('costLine').textContent=`成本：单边 ${D.meta.costs.fee_bps}bp 手续费 + ${D.meta.costs.slippage_bps}bp 滑点 + 年化 ${D.meta.costs.annual_carry*100}% 持仓成本。T 日收盘出信号，T+1 开盘进场。`;
+ addEventListener('hashchange',route);addEventListener('resize',()=>{if(location.hash.startsWith('#stock'))stock()});route();
+ if('serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{})}
+init();
+</script>
+</body>
+</html>

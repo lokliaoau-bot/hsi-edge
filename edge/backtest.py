@@ -27,12 +27,14 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
         if blocked: record('SKIPPED','UNRESOLVED_POSITION'); continue
         if side is None or d not in cal or d not in f.index: record('SKIPPED','INVALID_SIGNAL'); continue
         j=cal.get_loc(d)+1
-        if j>=len(cal): record('SKIPPED','NO_NEXT_SESSION'); continue
+        if j>=len(cal): record('PENDING','AWAITING_NEXT_SESSION'); continue
         entry_date=cal[j]
         if entry_date<=free_at: record('SKIPPED','OVERLAP',entry_date); continue
         if entry_date not in f.index: record('SKIPPED','MISSING_ENTRY_BAR',entry_date); continue
         bar=f.loc[entry_date]; raw=float(bar.open); slip=slippage_bps/10000
         if bar.volume<=0: record('SKIPPED','SUSPENDED_ENTRY',entry_date); continue
+        # Repaired half-day placeholder: the real open is unknown, so no fill is assumed.
+        if bool(bar.get('est_bar',False)): record('SKIPPED','ESTIMATED_ENTRY_BAR',entry_date); continue
         if not np.isfinite([raw,r.close,r.stop]).all() or min(raw,r.close,r.stop)<=0: record('SKIPPED','INVALID_PRICE',entry_date); continue
         if abs(raw/r.close-1)>max_gap_pct: record('SKIPPED','ENTRY_GAP',entry_date); continue
         entry=raw*(1+side*slip); stop=float(r.stop); risk=side*(entry-stop)
@@ -45,11 +47,15 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
             if day not in f.index: reason='MISSING_HELD_BAR'; break
             bar=f.loc[day]
             if bar.volume<=0: continue
-            if side*(bar.open-stop)<=0: exit_raw=bar.open; reason='STOP_GAP'; break
-            if side*(bar.open-target)>=0: exit_raw=target; reason='TARGET'; break
-            if k>expiry: exit_raw=bar.open; reason='DEFERRED_TIME'; break
-            stop_hit=bar.low<=stop if side==1 else bar.high>=stop
-            target_hit=bar.high>=target if side==1 else bar.low<=target
+            # Unchanged half-day bar may be a suspension: assume no exit that day (as for volume 0).
+            if bool(bar.get('est_uncertain',False)): continue
+            # Estimated half-day bar: only the close is real; never trade on the estimated range.
+            o,h,l=(bar.close,)*3 if bool(bar.get('est_bar',False)) else (bar.open,bar.high,bar.low)
+            if side*(o-stop)<=0: exit_raw=o; reason='STOP_GAP'; break
+            if side*(o-target)>=0: exit_raw=target; reason='TARGET'; break
+            if k>expiry: exit_raw=o; reason='DEFERRED_TIME'; break
+            stop_hit=l<=stop if side==1 else h>=stop
+            target_hit=h>=target if side==1 else l<=target
             if stop_hit: exit_raw=stop; reason='STOP'; break
             if target_hit: exit_raw=target; reason='TARGET'; break
             if k==expiry: exit_raw=bar.close; reason='TIME'; break
@@ -65,7 +71,7 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
 
 def metrics(trades):
     audit=trades.attrs.get('audit',pd.DataFrame(columns=AUDIT)); unresolved=int(audit.status.eq('UNRESOLVED').sum())
-    result=dict(trades=len(trades),skipped=int(audit.status.eq('SKIPPED').sum()),unresolved=unresolved,win_rate=None,mean_r=None,profit_factor=None,small_sample=len(trades)<30)
+    result=dict(trades=len(trades),skipped=int(audit.status.eq('SKIPPED').sum()),unresolved=unresolved,pending=int(audit.status.eq('PENDING').sum()),win_rate=None,mean_r=None,profit_factor=None,small_sample=len(trades)<30)
     if not trades.empty:
         x=trades.net_r; loss=-x[x<0].sum()
         result.update(win_rate=float((x>0).mean()),mean_r=float(x.mean()),profit_factor=float(x[x>0].sum()/loss) if loss else None)

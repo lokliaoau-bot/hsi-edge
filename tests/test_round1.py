@@ -47,7 +47,8 @@ def test_cache_no_stale_fallback(monkeypatch,tmp_path):
     from edge.data import get_prices
     class Ticker:
         def __init__(self,t): pass
-        def history(self,**kw): return demo('0700.HK').loc[:'2026-12-10']
+        def history(self,**kw):
+            d=demo('0700.HK').loc[:'2026-12-10']; return d.assign(**{'Adj Close':d.close})  # yfinance auto_adjust=False shape
     monkeypatch.setitem(sys.modules,'yfinance',types.SimpleNamespace(Ticker=Ticker))
     p=tmp_path/'test.sqlite'; a=get_prices('0700.HK','live',now='2026-12-10T18:00:00+08:00',db_path=p)
     assert a.index[-1]==pd.Timestamp('2026-12-10')

@@ -30,12 +30,54 @@ def clean(frame):
     f.index = f.index.normalize()
     f = f.sort_index().loc[lambda x: ~x.index.duplicated(keep='last')]
     cols = ['open','high','low','close','volume']
-    f = f[cols].apply(pd.to_numeric, errors="coerce").replace([np.inf,-np.inf],np.nan).dropna()
+    # close_raw: unadjusted close kept beside dividend-adjusted OHLC (live data); est_bar: repaired placeholder.
+    extra = [c for c in ('close_raw',) if c in f.columns]
+    f = f[cols+extra].apply(pd.to_numeric, errors="coerce").replace([np.inf,-np.inf],np.nan).dropna()
     return f.loc[(f[cols[:4]] > 0).all(axis=1) & (f.volume >= 0) & (f.high >= f[['open','close','low']].max(axis=1)) & (f.low <= f[['open','close','high']].min(axis=1))]
 
 
-def features(frame, benchmark, cfg=Config()):
-    f = clean(frame)
+def repair_volume_defects(f, half_days=()):
+    """Yahoo prints HKEX half-day sessions (and some feed outages, e.g. 2024-01-15) as flat
+    zero-volume placeholder bars. They are not suspensions: the close is real, O/H/L/V are lost.
+
+    Rule (same as the user's ASX radar, round 7): a flat zero-volume bar whose close differs from
+    the previous close traded that day; on a scheduled half-day it traded even if unchanged.
+    Keep the close, estimate volume and range as HALF the median of the previous 20 real bars,
+    and flag est_bar=True. Estimates are not data. Flat zero-volume bars with an unchanged close
+    on a full session stay as suspensions. Uses only the bar itself and earlier bars.
+
+    An unchanged flat bar on a half-day is ambiguous: the stock may have traded flat, or been
+    suspended (an open exchange does not prove a stock traded). It is still estimated so rolling
+    windows stay usable, but flagged est_uncertain: the scan skips the stock that day and the
+    backtest assumes no fill and no exit on it, exactly as for a suspension."""
+    f = f.copy()
+    f['est_bar'] = False
+    f['est_uncertain'] = False
+    flat0 = (f.volume <= 0) & (f.open == f.high) & (f.high == f.low) & (f.low == f.close)
+    if not flat0.any():
+        return f
+    prev_close = f.close.shift()
+    on_half_day = f.index.isin(pd.DatetimeIndex(half_days))
+    moved = prev_close.notna() & (f.close != prev_close)        # price moved: it traded
+    cand = flat0 & (moved | on_half_day)
+    real = ~flat0
+    vol_med = f.volume[real].rolling(20, min_periods=5).median().reindex(f.index).ffill()
+    rng_med = (f.high - f.low)[real].rolling(20, min_periods=5).median().reindex(f.index).ffill()
+    ok = cand & vol_med.gt(0) & rng_med.notna()
+    half = .25 * rng_med[ok]
+    f.loc[ok, 'volume'] = .5 * vol_med[ok]
+    f.loc[ok, 'high'] = f.close[ok] + half
+    f.loc[ok, 'low'] = (f.close[ok] - half).clip(lower=f.close[ok] * .5)
+    f.loc[ok, 'est_bar'] = True
+    f.loc[ok & ~moved, 'est_uncertain'] = True
+    return f
+
+
+def features(frame, benchmark, cfg=Config(), half_days=None):
+    if half_days is None:
+        from .calendar import half_days as scheduled
+        half_days = scheduled()
+    f = repair_volume_defects(clean(frame), half_days)
     bench = clean(benchmark).close
     b = bench.reindex(f.index)
     # Keep real session gaps visible: no signal on a broken trailing 60-session window.
@@ -50,7 +92,8 @@ def features(frame, benchmark, cfg=Config()):
     f['slope50'] = f.ma50 / f.ma50.shift(5) - 1
     f['atr'] = pd.concat([h-l,(h-c.shift()).abs(),(l-c.shift()).abs()],axis=1).max(axis=1).rolling(14).mean()
     f['rvol'] = v / v.shift().rolling(20).mean().replace(0,np.nan)
-    f['turnover20'] = (c*v).rolling(20).median()
+    # Turnover in real HKD: unadjusted close when available (dividend adjustment rescales old prices).
+    f['turnover20'] = ((f.close_raw if 'close_raw' in f else c)*v).rolling(20).median()
     for n in (20,60):
         # Same stock dates for benchmark, no forward fill. Missing comparison -> NaN.
         f[f'rs{n}'] = c.pct_change(n,fill_method=None) - b.pct_change(n,fill_method=None)

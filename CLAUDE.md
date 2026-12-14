@@ -1,4 +1,24 @@
-# Claude Code 接手 — v0.2 当前入口
+# Claude Code 接手 — v0.3 当前入口（2026-12-12 更新）
+**先读** `AGENTS.md`（所有 AI 共用规则）→ `docs/AI_WORKFLOW.md`（Claude↔Codex 互审、用户只按 Merge、合并即上线）→ `ENGINEERING_REVIEW.md` 第三轮 → `IMPLEMENTATION_STATUS.md`。
+
+## PR #1 Codex 审查（2026-12-12）
+Codex 在 @04c6373 提 2 个 P0 + 4 个 P1，Claude 全部修复并补 24 个测试（67 passed），其中“任一只缺最新行情就不上线”改为“超过 2 只才不上线”，证据见 ENGINEERING_REVIEW.md。随机对照修正后已重算全池回测。
+
+## v0.3 已完成（第三轮，Claude Code）
+- 真实 Yahoo 行情首次验收：92/95 覆盖；电脑版真实 HTTP 验收通过。
+- 修复：半日市占位 K 线定时炸弹（2026-12-24 起会全部排除）、分红复权、排除原因、PENDING、港交所名称/每手/可卖空。43 tests。
+- 全池回测 + 随机对照：现行规则**无择时优势、扣成本后每笔约 −0.27R（t −3.6）**。手机版首屏照实显示。
+- 手机版 `build_site.py` → `site/index.html`（PWA 单文件）；GitHub Actions：`tests.yml` / `deploy.yml` / `claude.yml`。
+
+## 下一步（需要用户决定的先问）
+1. ✅ 2026-12-12 用户同意后已建公开仓库 `lokliaoau-bot/hsi-edge`、开 Pages（GitHub Actions），第一个 PR #1（Claude 作者，待 Codex 审查、用户 Merge）。手机网址 https://lokliaoau-bot.github.io/hsi-edge/ 。用户还需一次性授权 Codex 和 Claude（见 docs/AI_WORKFLOW.md）。
+2. 策略改进必须先开 Issue：写下假设、改哪条规则、通过门槛（例如全池比随机进场 t ≥ 2 且扣成本后均值 > 0），**再**跑 `research/pooled_backtest.py`。不要看完结果再挑参数。
+3. 2028 年起的半日市靠 exchange_calendars 推算，每年底检查 `half_days()` 是否含下一年的日期。
+
+---
+以下为 v0.2（ChatGPT）原入口，保留作历史：
+
+## v0.2 入口（历史）
 先阅读 README.md、ENGINEERING_REVIEW.md、STRATEGY.md、IMPLEMENTATION_STATUS.md，再读历史文件。历史 CLAUDE_v01_history.md 中已完成事项不要重复执行；现行文档优先。
 
 用户目标：J Law-inspired 港股 HSI 多空研究软件，95只股票池快照，日线/周线，5/10/20日；中文，可解释、不自动下单。以正式软件工程流程持续迭代，不能从零重写。
