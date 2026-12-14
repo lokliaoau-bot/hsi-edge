@@ -12,11 +12,11 @@
 
 strategy:
   id: B3
-  version: B3-v0.2-r3
+  version: B3-v0.2-r4
   name_zh: v0.2 技术基线（ChatGPT 定的近似规则；第三轮和 Codex 审查修了数据缺陷，规则本身没改）
   status: baseline        # 基线：保留作对照，不是买卖信号
   methodology: METHODOLOGY.md 第 17 章实验矩阵 B3；第 19 章 A05–A14
-  real_data_result: research/results/pooled_round3_review.json（20 天/3R：551 笔，−0.27R，t −3.6；比随机进场 −0.13R，t −1.8，不显著。随机对照按 Codex 审查修正后重算）
+  previous_r3_result_only: research/results/pooled_round3_review.json（20 天/3R：551 笔，−0.27R，t −3.6；比随机进场 −0.13R，t −1.8，不显著。随机对照按 Codex 审查修正后重算）
 
 # params 里每个参数：value = 登记值；source = 去哪里核对（config = edge.strategy.Config 默认值，
 # costs = edge.research.COSTS，simulate = edge.backtest.simulate 的默认参数，const = 写死在代码里，测试不自动核对）
@@ -61,7 +61,7 @@ rules:
     formula: 收盘离突破后的最高点（做空：最低点）至少 0.5 个 ATR
     params:
       min_retrace_atr: {value: 0.5, source: const}
-    code: edge/strategy.py signals() retrace
+    code: edge/strategy.py signals() + _evaluate() retrace
     known_issues: [没有回调深度占推进幅度的比例、也没有回调时长]
 
   - id: B3-PB02
@@ -71,7 +71,7 @@ rules:
     formula: 含当天在内的近 3 日均量 ≤ 0.70 × 突破日成交量
     params:
       pullback_volume_ratio: {value: 0.70, source: config}
-    code: edge/strategy.py signals() quiet
+    code: edge/strategy.py signals() + _evaluate() quiet
     known_issues: [A06 确认日放量会被误排；突破日异常放量会夸大“缩量”；没有和正常成交量比]
     hypotheses: [H02]
 
@@ -82,7 +82,7 @@ rules:
     formula: 收盘离 MA10、MA20、EMA20 任意一条不超过 0.75 个 ATR（三条算同一族）
     params:
       zone_atr: {value: 0.75, source: config}
-    code: edge/strategy.py signals() ma_near
+    code: edge/strategy.py signals() + _evaluate() ma_near
     known_issues: [A07 只有“均线族 + 突破位”两族代理；没有趋势线、箱体、跳空边界、周线结构]
     hypotheses: [H03]
 
@@ -92,7 +92,7 @@ rules:
     formula: 收盘离突破位（前 20 日最高/最低价）不超过 0.75 个 ATR
     params:
       zone_atr: {value: 0.75, source: config}
-    code: edge/strategy.py signals() anchor_near
+    code: edge/strategy.py signals() + _evaluate() anchor_near
     hypotheses: [H03]
 
   - id: B3-ST01
@@ -101,14 +101,14 @@ rules:
     formula: 回调期间每天收盘都没有反向穿过突破位超过 0.75 个 ATR
     params:
       zone_atr: {value: 0.75, source: config}
-    code: edge/strategy.py signals() structure_ok
+    code: edge/strategy.py signals() + _evaluate() structure_ok
 
   - id: B3-TR01
     name_zh: 趋势方向
     evidence: H
     formula: 门槛：MA20 五日斜率方向对 且 MA20 在 MA50 上方（做空反之）；加分：MA50 斜率方向对
     params: {}
-    code: edge/strategy.py signals() trend / medium
+    code: edge/strategy.py signals() + _evaluate() trend / medium
     known_issues: [不是 Weinstein 30 周阶段，也不是 Minervini 趋势模板]
     hypotheses: [H06]
 
@@ -135,7 +135,7 @@ rules:
     evidence: H
     formula: 当天收阳且收盘高于前一天收盘（做空：收阴且低于前收）
     params: {}
-    code: edge/strategy.py signals() trigger
+    code: edge/strategy.py signals() + _evaluate() trigger
 
   - id: B3-LIQ01
     name_zh: 流动性与数据完整
@@ -156,7 +156,7 @@ rules:
       stop_buffer_atr: {value: 0.25, source: const}
       min_stop_pct: {value: 0.015, source: config}
       max_stop_pct: {value: 0.06, source: config}
-    code: edge/strategy.py signals() stop
+    code: edge/strategy.py signals() + _evaluate() stop
     known_issues: [A07 即使命中的是 MA10，止损也总看 MA20/EMA20；J Law 公开说法止损约 3%–5%（B）]
 
   - id: B3-SCORE01
@@ -165,7 +165,7 @@ rules:
     formula: 突破 20 + 缩量 15 + 区域 20 + 趋势 10/5 + 相对强弱 10/5 + 周线 10 + 确认 5；“技术条件满足”需要 ≥ 70 且全部硬门槛通过
     params:
       min_score: {value: 70, source: config}
-    code: edge/strategy.py signals() parts / eligible
+    code: edge/strategy.py signals() + _evaluate() parts / eligible
     known_issues: [A12 权重是自定的；分数只是“条件满足多少”，不是胜率或概率；部分条件既是门槛又加分]
 
   - id: B3-ENTRY01
@@ -175,7 +175,8 @@ rules:
     params:
       max_gap_pct: {value: 0.03, source: simulate}
     code: edge/backtest.py simulate()
-    tests: [test_next_open_stop_first, test_missing_entry_does_not_shift, test_backtest_never_fills_on_estimated_bar]
+    numeric_policy: 比例端点采用 8 倍 float64 机器精度的绝对容差，信号和执行共用，未改变参数
+    tests: [test_next_open_stop_first, test_missing_entry_does_not_shift, test_backtest_never_fills_on_estimated_bar, test_exact_gap_is_allowed, test_stop_limits, test_missing_signal_price_is_audited]
 
   - id: B3-EXIT01
     name_zh: 离场

@@ -1,9 +1,10 @@
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import hashlib
 import numpy as np
 import pandas as pd
-from .strategy import clean
+from .strategy import clean, numeric_bars, validate_session_keys
 from .calendar import sessions,last_completed
 ROOT=Path(__file__).resolve().parents[1]
 BENCHMARK='^HSI'
@@ -30,13 +31,16 @@ BASIS='dividend_adjusted_v1'  # OHLC x (Adj Close / Close); close_raw kept unadj
 PRICE_DECIMALS=4  # yfinance returns float32 noise (24.450001); HK ticks are >= 0.001
 
 
-def _normalize(raw):
+def _normalize(raw, *, cutoff=None):
     """Lower-case columns; Hong Kong calendar dates as a naive, sorted, unique index."""
     f=raw.copy(); f.columns=[str(c).lower() for c in f.columns]
     f.index=pd.to_datetime(f.index,errors='raise')
     if f.index.tz is not None: f.index=f.index.tz_convert('Asia/Hong_Kong').tz_localize(None)
     f.index=f.index.normalize().rename(None)
-    return f.sort_index().loc[lambda x: ~x.index.duplicated(keep='last')]
+    if cutoff is not None:
+        f = f.loc[f.index.isna() | (f.index <= cutoff)]
+    validate_session_keys(f)
+    return f.sort_index()
 
 
 def adjust_dividends(raw):
@@ -49,11 +53,12 @@ def adjust_dividends(raw):
     """
     f=_normalize(raw)
     if 'adj close' not in f: raise ValueError('行情缺少 Adj Close，无法做分红复权')
-    close=pd.to_numeric(f.close,errors='coerce'); adj=pd.to_numeric(f['adj close'],errors='coerce')
+    f=numeric_bars(f[['open','high','low','close','volume','adj close']])
+    close, adj = f.close, f['adj close']
     usable=np.isfinite(close)&np.isfinite(adj)&(close>0)
     f=f.loc[usable]; factor=adj[usable]/close[usable]
     if (factor<=0).any() or (factor>1.0001).any(): raise ValueError('复权因子异常（不在 0–1 之间）')
-    out=f[['open','high','low','close','volume']].apply(pd.to_numeric,errors='coerce')
+    out=f[['open','high','low','close','volume']].copy()
     out['close_raw']=out.close.round(PRICE_DECIMALS)
     for c in ('open','high','low','close'): out[c]=(out[c]*factor).round(PRICE_DECIMALS)
     return out
@@ -71,7 +76,7 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
     if mode!='live': raise ValueError('Unknown data mode')
     if ticker not in set(universe().ticker)|{BENCHMARK}: raise ValueError('Ticker outside universe')
     expected=last_completed(now); db=DB if db_path is None else db_path
-    with sqlite3.connect(db,timeout=15) as conn:
+    with closing(sqlite3.connect(db,timeout=15)) as conn, conn:
         _ensure_schema(conn)
         # A later snapshot can contain revised adjustment factors even in older rows.
         # This cache is latest-only, not a historical point-in-time database.
@@ -112,6 +117,36 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
         f.attrs.update(fetched_at=fetched,source='yfinance',basis=BASIS); return f
 
 
+def _research_cache(db, ticker, cutoff):
+    """Only reuse a validated prefix reaching the cutoff. Never repair or mutate a research cache.
+
+    A shorter provider response may be legitimate (e.g. a delisting). A short
+    cache alone cannot establish that, so request the bounded history again.
+    """
+    path = Path(db)
+    if not path.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=15)) as conn:
+            conn.execute('BEGIN')
+            meta = conn.execute('SELECT source,basis FROM cache_metadata WHERE ticker=?', (ticker,)).fetchone()
+            if meta != ('yfinance', BASIS):
+                return None
+            prefix = pd.read_sql_query(
+                'SELECT date,open,high,low,close,adj_close AS "adj close",volume FROM bars '
+                'WHERE ticker=? AND date<=? ORDER BY date', conn,
+                params=(ticker, cutoff.date().isoformat()), parse_dates=['date']).set_index('date')
+        if prefix.empty or prefix.index[-1] != cutoff:
+            return None
+        result = clean(adjust_dividends(prefix))
+        if not result.index.equals(prefix.index) or not result.index.isin(sessions(result.index[0],cutoff)).all():
+            return None
+    except (sqlite3.Error, pd.errors.DatabaseError, ValueError, TypeError, KeyError):
+        return None
+    result.attrs.update(source='yfinance', basis=BASIS, cutoff=str(cutoff.date()))
+    return result
+
+
 def get_history(ticker, cutoff, mode='live', refresh=False, *, db_path=None):
     """Price history for research (H07 and later pre-registered studies), cut at `cutoff` BEFORE
     any adjustment, cleaning or validation.
@@ -127,21 +162,14 @@ def get_history(ticker, cutoff, mode='live', refresh=False, *, db_path=None):
     if mode=='demo': return demo(ticker).loc[:cutoff]
     if mode!='live': raise ValueError('Unknown data mode')
     if ticker not in set(universe().ticker)|{BENCHMARK}: raise ValueError('Ticker outside universe')
-    raw=None
     if not refresh:
-        db=DB if db_path is None else db_path
-        if Path(db).exists():
-            with sqlite3.connect(db,timeout=15) as conn:
-                _ensure_schema(conn)
-                meta=conn.execute('SELECT source,basis FROM cache_metadata WHERE ticker=?',(ticker,)).fetchone()
-                if meta==('yfinance',BASIS):
-                    raw=pd.read_sql_query('SELECT date,open,high,low,close,adj_close AS "adj close",volume FROM bars WHERE ticker=? AND date<=? ORDER BY date',
-                                          conn,params=(ticker,cutoff.date().isoformat()),parse_dates=['date']).set_index('date')
-    if raw is None or raw.empty:
-        import yfinance as yf
-        end=(cutoff+pd.Timedelta(days=1)).date().isoformat()
-        raw=yf.Ticker(ticker).history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15)
-    raw=_normalize(raw).loc[:cutoff]                  # cut first: later rows never reach any check
+        cached = _research_cache(DB if db_path is None else db_path, ticker, cutoff)
+        if cached is not None:
+            return cached
+    import yfinance as yf
+    end=(cutoff+pd.Timedelta(days=1)).date().isoformat()
+    raw=yf.Ticker(ticker).history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15)
+    raw=_normalize(raw, cutoff=cutoff)                  # cut first: later rows never reach any check
     if raw.empty: raise StaleDataError(f'{ticker}：{cutoff.date()} 以前没有行情')
     f=clean(adjust_dividends(raw))
     if f.empty: raise StaleDataError(f'{ticker}：{cutoff.date()} 以前没有可用行情')

@@ -257,7 +257,7 @@ function positionEstimate(E,R,P,X,L,feeBps,slipBps){
  if(![E,R,P,X,L,feeBps,slipBps].every(Number.isFinite)||E<=0||R<=0||R>1||P<=0||X<=0||P===X||!Number.isSafeInteger(L)||L<1||feeBps<0||slipBps<0||slipBps>=10000)return null;
  const side=X<P?1:-1,fee=feeBps/1e4,slip=slipBps/1e4;
  const entryFill=P*(1+side*slip),stopFill=X*(1-side*slip);
- const per=side*(entryFill-stopFill)+(entryFill+stopFill)*fee, riskBudget=E*R,notionalPer=Math.max(P,entryFill);
+ const per=side*(entryFill-stopFill)+(entryFill+stopFill)*fee, riskBudget=E*R,notionalPer=Math.max(P,entryFill,side===1?entryFill*(1+fee):0);
  if(![per,riskBudget,notionalPer].every(Number.isFinite)||per<=0)return null;
  const count=Math.min(riskBudget/per,E/notionalPer);
  if(!Number.isFinite(count)||count>Number.MAX_SAFE_INTEGER)return null;
@@ -274,7 +274,7 @@ function sizer(r,st){const box=$('sizer');const entry0=planIsDated()?st.bars.raw
   const {units,per,entryFill,side}=z;
   put(out,units>0?h('span',{},'按'+(side===1?'做多':'做空')+'估算：',h('b',{},units.toLocaleString()+' 股（'+units/L+' 手）'),'；预计进场名义金额 '+Math.round(units*entryFill).toLocaleString()+' 港元；按模型止损约亏 '+Math.round(units*per).toLocaleString()+' 港元。'):h('span',{class:'warn'},'在当前风险和名义金额预算内不足一手。'))};
  [eq,rk,en,sp,lot].forEach(i=>i.addEventListener('input',calc));
- put(box,h('h2',{},'仓位计算器'),h('p',{class:'small muted'},'现金名义金额不超过净值。按输入止损位置推断多空；手续费和不利滑点按模拟成交价估算，不含融资、借券、汇兑及跳空损失。不是保证亏损上限，不会下单。'),
+ put(box,h('h2',{},'仓位计算器'),h('p',{class:'small muted'},'做多预算包含进场手续费，做空仅估算名义金额，不代表可用保证金。按输入止损位置推断多空；手续费和不利滑点按模拟成交价估算，不含融资、借券、汇兑及跳空损失。不是保证亏损上限，不会下单。'),
   h('div',{class:'plan'},h('label',{},h('span',{},'账户净值（港元）'),eq),h('label',{},h('span',{},'每笔风险 %'),rk),h('label',{},h('span',{},'进场价'),en),h('label',{},h('span',{},'止损价'),sp),h('label',{},h('span',{},'每手股数（核实）'),lot)),out);calc()}
 
 function statLine(s){if(!s||!s.n)return h('span',{class:'muted'},'没有交易');return h('span',{},`${s.n} 笔 · 平均 `,h('b',{class:s.mean>0?'up':'down'},sgn(s.mean)+'R'),` · 胜率 ${pct(s.win_rate,0)} · `,term('t',TIP.t),` ${fmt(s.t,1)}`)}

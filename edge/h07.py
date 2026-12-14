@@ -137,6 +137,9 @@ def evaluate(features: dict, signals: dict, period: str, data_date, cfg: Config 
     """Variants (default all; the locked test period runs only the control and the selected one)
     at 1x and 1.5x costs: own statistics and paired deltas vs the control."""
     names = list(VARIANTS) if names is None else [CONTROL] + [n for n in names if n != CONTROL]
+    _check_scope(period, names)
+    if len(set(names)) != len(names):
+        raise ValueError('repeated H07 variant')
     out = dict(hypothesis=HYPOTHESIS, period=period, variants={})
     runs = {}
     for name in names:
@@ -201,14 +204,43 @@ def _pos(x):
     return x is not None and x > 0
 
 
+def _validate_stats(stat):
+    n = stat.get('n')
+    if type(n) is not int or n < 0:
+        raise ValueError('invalid H07 count')
+    for k in ('mean', 't'):
+        v = stat.get(k)
+        if v is None:
+            if k == 'mean' and n:
+                raise ValueError('missing H07 mean')
+            continue
+        if not n or type(v) not in (int, float) or not math.isfinite(v):
+            raise ValueError('invalid H07 statistic')
+
+
+def _check_scope(period, names):
+    keys = set(names)
+    if period == 'dev' and keys == set(VARIANTS):
+        return
+    if period == 'test' and CONTROL in keys and len(keys) == 2 and keys <= set(VARIANTS):
+        return
+    raise ValueError('H07 requires the complete development set or one locked comparison')
+
+
 def decide(res: dict) -> dict:
     """Apply the pre-registered two-level gates. No thresholds are computed from the data."""
     period, rows, passed = res['period'], {}, []
+    _check_scope(period, res['variants'])
+    _validate_stats(res['variants'][CONTROL]['own'])
     for name, rec in res['variants'].items():
         if name == CONTROL:
             continue
         d, d15, own, own15 = rec['delta'], rec['delta_cost15'], rec['own'], rec['own_cost15']
+        for stat in (d, d15, own, own15):
+            _validate_stats(stat)
         if period == 'dev':
+            for stat in (rec.get('delta_halves') or {}).values():
+                _validate_stats(stat)
             halves = rec.get('delta_halves') or {}
             hyp = (d.get('n', 0) >= GATE['min_n'] and d.get('mean') is not None and d['mean'] >= GATE['min_delta']
                    and d.get('t') is not None and d['t'] >= GATE['dev_t']
@@ -227,7 +259,7 @@ def decide(res: dict) -> dict:
     if passed:
         best = max(res['variants'][n]['delta']['t'] for n in passed)
         selected = next(n for n in SIMPLER_FIRST if n in passed and res['variants'][n]['delta']['t'] == best)
-    return dict(scope='single_period', per_variant=rows, passed=passed, selected=selected)
+    return dict(scope='single_period', period=period, per_variant=rows, passed=passed, selected=selected)
 
 
 def final_verdict(dev_decision: dict, test_decision: dict, selected: str) -> dict:
@@ -236,9 +268,15 @@ def final_verdict(dev_decision: dict, test_decision: dict, selected: str) -> dic
     is never a conclusion."""
     if selected not in SIMPLER_FIRST:
         raise ValueError(f'未登记的变体：{selected}')
+    if dev_decision.get('selected') != selected:
+        raise ValueError('locked variant differs from development selection')
+    if (dev_decision.get('period') != 'dev' or test_decision.get('period') != 'test'
+            or set(test_decision['per_variant']) != {selected}):
+        raise ValueError('incorrect H07 decision scope')
     dv, tv = dev_decision['per_variant'][selected], test_decision['per_variant'][selected]
-    return dict(scope='final', variant=selected, hypothesis=bool(dv['hypothesis'] and tv['hypothesis']),
-                signal=bool(dv['signal'] and tv['signal']),
+    hypothesis = dv['hypothesis'] is True and tv['hypothesis'] is True
+    return dict(scope='final', variant=selected, hypothesis=hypothesis,
+                signal=hypothesis and dv['signal'] is True and tv['signal'] is True,
                 parts=dict(dev=dv, test=tv))
 
 

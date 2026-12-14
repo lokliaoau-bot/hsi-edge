@@ -83,7 +83,8 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
             if latest.empty:
                 stock_rows=[dict(ticker=t,date=date,side='—',score=0,state='NO_SETUP',close=f.close.iloc[-1],rs20=f.rs20.iloc[-1],rs60=f.rs60.iloc[-1],catalyst='UNVERIFIED',failed_gates='no active setup')]
             else:
-                stock_rows=latest.assign(ticker=t).to_dict('records')
+                # WATCH before day three has no score breakdown but still has observable RS.
+                stock_rows=latest.assign(ticker=t,rs20=f.rs20.iloc[-1],rs60=f.rs60.iloc[-1]).to_dict('records')
             fs[t]=f; ss[t]=s; rows.extend(stock_rows)
         except StaleDataError as e:
             errors[t]=str(e)

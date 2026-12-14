@@ -1,16 +1,28 @@
 """Conservative daily-bar execution research. No broker orders."""
+from numbers import Real
+
 import numpy as np
 import pandas as pd
-from .strategy import Config
+from .strategy import Config, inside_band
 from .calendar import sessions
 
 COLS=['signal_date','entry_date','exit_date','side','score','entry','stop','target','exit','reason','net_r','net_return','days']
 AUDIT=['signal_date','side','status','reason','entry_date']
 
+def _number(v):
+    return isinstance(v, Real) and not isinstance(v, (bool, np.bool_))
+
+
 def _valid_bar(bar):
     """Data-integrity check, not an advance prediction of intraday prices."""
     try:
-        o,h,l,c,v = (float(bar[k]) for k in ('open','high','low','close','volume'))
+        values = [bar[k] for k in ('open','high','low','close','volume')]
+        if not all(map(_number, values)):
+            return False
+        if any(not isinstance(bar.get(k, False), (bool, np.bool_))
+               for k in ('est_bar','est_uncertain')):
+            return False
+        o,h,l,c,v = map(float, values)
     except (KeyError, TypeError, ValueError, OverflowError):
         return False
     return bool(np.isfinite([o,h,l,c,v]).all() and min(o,h,l,c)>0 and v>=0
@@ -35,12 +47,16 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
     if exit_rule not in EXIT_RULES: raise ValueError(f'Unknown exit rule: {exit_rule}')
     trail=None if exit_rule=='fixed' else exit_rule
     if trail and trail not in f.columns: raise ValueError(f'{trail} column required for exit rule {exit_rule}')
-    if not isinstance(horizon,int) or horizon<1 or not all(np.isfinite(vals)) or min(vals)<0 or slippage_bps>=10000: raise ValueError('Invalid execution parameters')
+    if type(horizon) is not int or horizon<1 or not all(map(_number, vals)) or not all(np.isfinite(vals)) or min(vals)<0 or slippage_bps>=10000: raise ValueError('Invalid execution parameters')
     rows=[]; audit=[]; free_at=pd.Timestamp.min; blocked=False
     if not f.index.is_monotonic_increasing or not f.index.is_unique: raise ValueError('Invalid bar index')
     cal=pd.DatetimeIndex(session_index) if session_index is not None else (sessions(f.index[0],f.index[-1]) if len(f) else pd.DatetimeIndex([]))
     if not cal.is_unique or not cal.is_monotonic_increasing: raise ValueError('Invalid session index')
-    ready=sig.loc[sig.state.eq('READY')].sort_values(['date','score'],ascending=[True,False])
+    ready = sig.loc[sig.state.eq('READY')].copy()
+    ready['date'] = pd.to_datetime(ready.date, errors='coerce')
+    if ready.duplicated(['date','side']).any():
+        raise ValueError('duplicate READY within one instrument')
+    ready = ready.sort_values(['date','score'], ascending=[True,False])
     for r in ready.itertuples():
         d=pd.Timestamp(r.date); side={'LONG':1,'SHORT':-1}.get(r.side)
         def record(status,reason,entry_date=pd.NaT):
@@ -58,11 +74,20 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
         raw=float(bar.open); slip=slippage_bps/10000
         if bar.volume<=0: record('SKIPPED','SUSPENDED_ENTRY',entry_date); continue
         # Repaired half-day placeholder: the real open is unknown, so no fill is assumed.
-        if bool(bar.get('est_bar',False)): record('SKIPPED','ESTIMATED_ENTRY_BAR',entry_date); continue
-        if not np.isfinite([raw,r.close,r.stop]).all() or min(raw,r.close,r.stop)<=0: record('SKIPPED','INVALID_PRICE',entry_date); continue
-        if abs(raw/r.close-1)>max_gap_pct: record('SKIPPED','ENTRY_GAP',entry_date); continue
-        entry=raw*(1+side*slip); stop=float(r.stop); risk=side*(entry-stop)
-        if not cfg.min_stop_pct<=risk/entry<=cfg.max_stop_pct: record('SKIPPED','STOP_DISTANCE',entry_date); continue
+        if bar.get('est_bar',False) or bar.get('est_uncertain',False):
+            record('SKIPPED','ESTIMATED_ENTRY_BAR',entry_date)
+            continue
+        try:
+            if any(isinstance(p, (bool, np.bool_)) for p in (r.close, r.stop)):
+                raise ValueError('boolean price')
+            close, stop = float(r.close), float(r.stop)
+        except (TypeError, ValueError, OverflowError):
+            record('SKIPPED','INVALID_PRICE',entry_date)
+            continue
+        if not np.isfinite([raw,close,stop]).all() or min(raw,close,stop)<=0: record('SKIPPED','INVALID_PRICE',entry_date); continue
+        if not inside_band(abs(raw/close-1),0,max_gap_pct): record('SKIPPED','ENTRY_GAP',entry_date); continue
+        entry=raw*(1+side*slip); risk=side*(entry-stop)
+        if not inside_band(risk/entry,cfg.min_stop_pct,cfg.max_stop_pct): record('SKIPPED','STOP_DISTANCE',entry_date); continue
         target=entry+side*cfg.reward_r*risk if trail is None else np.nan   # trend exits have no target
         if trail is None and (not np.isfinite(target) or target<=0): record('SKIPPED','INVALID_TARGET',entry_date); continue
         expiry=j+horizon-1; exit_raw=None; reason='END_OF_DATA'; trend_exit=False
@@ -116,10 +141,14 @@ def size_position(equity,entry,stop,risk_fraction=.003,lot=1,max_notional_fracti
     """Illustrative cash-position sizing; entry/stop are quoted prices, not guaranteed fills.
 
     Use the same adverse slippage and fee-on-fill convention as simulate(). Cap both
-    quoted and estimated filled entry notional. No leverage, financing or gap guarantee.
+    quoted and estimated filled entry notional. Cash longs also reserve the entry fee.
+    Short figures are not margin estimates. No financing or gap guarantee.
     """
+    inputs = (equity, entry, stop, risk_fraction, lot, max_notional_fraction, fee_bps, slippage_bps)
+    if any(isinstance(v, (bool, np.bool_)) for v in inputs):
+        return 0
     try:
-        equity,entry,stop,risk_fraction,lot,max_notional_fraction,fee_bps,slippage_bps = map(float, (equity,entry,stop,risk_fraction,lot,max_notional_fraction,fee_bps,slippage_bps))
+        equity,entry,stop,risk_fraction,lot,max_notional_fraction,fee_bps,slippage_bps = map(float, inputs)
     except (TypeError, ValueError, OverflowError):
         return 0
     vals=[equity,entry,stop,risk_fraction,lot,max_notional_fraction,fee_bps,slippage_bps]
@@ -131,10 +160,11 @@ def size_position(equity,entry,stop,risk_fraction=.003,lot=1,max_notional_fracti
     risk_budget=equity*risk_fraction; notional_budget=equity*max_notional_fraction
     notional_per_unit=max(entry,entry_fill)
     if not np.isfinite([per_unit,risk_budget,notional_budget,notional_per_unit]).all() or per_unit<=0: return 0
-    count=min(risk_budget/per_unit,notional_budget/notional_per_unit)
+    cash_per_unit = entry_fill * (1+fee) if side == 1 else notional_per_unit
+    count = min(risk_budget/per_unit, notional_budget/notional_per_unit, equity/cash_per_unit)
     if not np.isfinite(count) or count>2**53-1: return 0  # safe integer parity with the mobile calculator
     units=int(count//lot)*int(lot)
     # Protect against floating-point rounding at a board-lot boundary.
-    if units*per_unit>risk_budget or units*notional_per_unit>notional_budget:
+    if units*per_unit>risk_budget or units*notional_per_unit>notional_budget or units*cash_per_unit>equity:
         units-=int(lot)
     return max(0,units)

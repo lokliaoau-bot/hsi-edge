@@ -45,7 +45,7 @@ REMOTE_REPO = 'github.com/lokliaoau-bot/hsi-edge'
 # refuses the locked test run.
 CODE_FILES = ['edge/h07.py', 'edge/h07_protocol.py', 'edge/backtest.py', 'edge/strategy.py', 'edge/calendar.py',
               'edge/research.py', 'edge/data.py', 'edge/ledger.py', 'data/hsi_constituents.csv',
-              'research/h07_exits.py']
+              'research/h07_exits.py', 'requirements-lock.txt', 'RULE_REGISTRY.yaml', 'edge/__init__.py']
 FIELDS = ['run_id', 'run_utc', 'hypothesis', 'variant', 'period', 'commit', 'data_date', 'n', 'mean_r', 't',
           'delta_r', 'delta_t', 'decision', 'notes']
 
@@ -71,8 +71,13 @@ def code_hash(root: Path = ROOT) -> str:
 def verify_preregistration(root: Path = ROOT, remote: str = 'origin', expect_repo: str | None = REMOTE_REPO) -> dict:
     """Fail closed unless the live remote main carries the H07 pre-registration and this checkout uses it verbatim."""
     url = (git(root, 'remote', 'get-url', remote) or '').strip()
-    if expect_repo and expect_repo not in url:
-        raise Refused(f'未运行：远端 {remote} 不是 {expect_repo}（{url or "无"}）')
+    if expect_repo:
+        host, path = expect_repo.split('/', 1)
+        allowed = {base + suffix for base in (f'https://{host}/{path}', f'git@{host}:{path}',
+                   f'ssh://git@{host}/{path}') for suffix in ('', '.git')}
+        push_url = (git(root, 'remote', 'get-url', '--push', '--all', remote) or '').strip()
+        if url not in allowed or push_url not in allowed:
+            raise Refused(f'未运行：读写远端不是 {expect_repo}')
     live = git(root, 'ls-remote', remote, 'refs/heads/main')
     if not live or not live.split():
         raise Refused('未运行：连不上远端 main，无法核对预注册')
@@ -86,6 +91,14 @@ def verify_preregistration(root: Path = ROOT, remote: str = 'origin', expect_rep
     main_bytes = subprocess.run(['git', 'show', f'{sha}:{PREREG}'], cwd=root, capture_output=True, check=True).stdout
     if (root / PREREG).read_bytes() != main_bytes:
         raise Refused('未运行：本地的 research/PREREGISTRATION.md 和远端 main 不一致（门槛可能被改过）')
+    if expect_repo:
+        if (git(root, 'rev-parse', 'HEAD') or '').strip() != sha:
+            raise Refused('未运行：执行版本不是远端 main')
+        for rel in CODE_FILES:
+            version = subprocess.run(['git', 'show', f'{sha}:{rel}'], cwd=root, capture_output=True)
+            path = root / rel
+            if version.returncode or not path.is_file() or path.read_bytes() != version.stdout:
+                raise Refused(f'未运行：{rel} 与远端版本不符')
     return dict(main_sha=sha, prereg_sha256=hashlib.sha256(main_bytes).hexdigest())
 
 
@@ -102,7 +115,14 @@ def trusted_dev(ledger: Ledger, run_id: str, meta: dict) -> tuple[str, dict]:
         raise Refused('未运行：开发期跑的时候用的预注册和现在的不一样')
     if row['code_hash'] != meta['code_hash']:
         raise Refused('未运行：开发期之后实验代码改过；锁定检验期必须用同一份代码')
-    recomputed = h07.decide(res)
+    if (res.get('run_id') != run_id or any(not row.get(k) or res.get(k) != row[k]
+            for k in ('prereg_sha256','code_hash','code_sha','main_sha'))
+            or row['code_sha'] != row['main_sha']):
+        raise Refused('未运行：开发期结果与登记的身份不一致')
+    try:
+        recomputed = h07.decide(res)
+    except (TypeError, ValueError, KeyError, OverflowError, AttributeError) as e:
+        raise Refused('未运行：开发期统计字段缺失或无效') from e
     if recomputed['selected'] != (res.get('decision') or {}).get('selected') or \
             recomputed['per_variant'] != (res.get('decision') or {}).get('per_variant'):
         raise Refused('未运行：记录里的开发期结论和按数据重算的不一致')
@@ -123,7 +143,7 @@ def load_prefix(mode: str, period: str, refresh: bool = False, loader=None, tick
     is filtered by today's scan."""
     from edge.calendar import last_completed
     from edge.data import BENCHMARK, get_history, universe
-    from edge.strategy import Config, features, signals
+    from edge.strategy import Config, features, signals, clean
     cfg = cfg or Config()
     _, end = h07.period_bounds(period, last_completed(pd.Timestamp.now(tz='UTC')))
     if loader is None:
@@ -139,6 +159,8 @@ def load_prefix(mode: str, period: str, refresh: bool = False, loader=None, tick
     # its 61-session completeness gate pass, and would distort relative strength. Refuse the whole run.
     if not sessions(bench.index[0], bench.index[-1]).equals(bench.index):
         raise ValueError('恒指历史缺少交易日或含非交易日 K 线，不运行')
+    if not clean(bench).index.equals(bench.index):
+        raise ValueError('恒指存在无效行情，不运行')
     data_date = bench.index[-1]
     _, end = h07.period_bounds(period, data_date)
     bench = bench.loc[:end]
@@ -146,6 +168,10 @@ def load_prefix(mode: str, period: str, refresh: bool = False, loader=None, tick
     for t in (tickers if tickers is not None else universe().ticker.tolist()):
         try:
             raw = loader(t, mode, refresh).loc[:end]          # cut BEFORE any feature is computed
+            if (not raw.index.is_unique or not raw.index.is_monotonic_increasing or
+                    (len(raw) and not raw.index.isin(sessions(raw.index[0], end)).all())):
+                raise ValueError('无效股票交易日序列')
+            raw = clean(raw)
             if len(raw) < 65:
                 failures[t] = f'截止 {end.date()} 只有 {len(raw)} 根日线'
                 continue
@@ -201,8 +227,9 @@ def main(argv=None, ledger: Ledger | None = None) -> int:
         names = [h07.CONTROL, 'E02c'] if a.period == 'test' else None
         feats, sigs, failures, data_date = load_prefix('demo', a.period)
         res = h07.evaluate(feats, sigs, a.period, data_date, names=names)
-        print(h07.plain_summary(res))
-        print('（合成数据冒烟测试：不检查预注册，不预约，不写任何记录）')
+        print('合成数据流程测试。未读取真实行情，未预约或写入研究记录，不评价策略。')
+        for name, step in res['variants'].items():
+            print(f"{name} 完成 {step['own']['n']} 笔模拟交易")
         return 0
 
     try:
@@ -226,6 +253,8 @@ def main(argv=None, ledger: Ledger | None = None) -> int:
     print('研究记录已预约：', run_id)
     try:
         feats, sigs, failures, data_date = load_prefix('live', a.period, a.refresh)
+        if not feats:
+            raise ValueError('无可用股票，不能记为已完成的真实研究')
         res = h07.evaluate(feats, sigs, a.period, data_date, names=names)
         if a.period == 'test':
             res['final'] = h07.final_verdict(dev_decision, res['decision'], selected)
