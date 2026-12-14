@@ -5,8 +5,8 @@
 - main 自检（本会话）：`python -m pytest -q` → 385 passed；`python build_site.py --mode demo --reps 2` → 95/95；H07 冒烟（demo test）通过；`h07_rules()` 保留；CODE_FILES 已扩到 requirements-lock.txt、RULE_REGISTRY.yaml、edge/__init__.py。
 - 手机版每次合并都自动上线成功（92/95，数据 2026-12-11）。journal 第一行 late（正常）。
 - **H07 开发期尚未运行**：等用户决定（自己在 Actions 点“研究实验（真实行情）”→ dev，或让 Claude 代为启动）。运行后读 research-ledger 的结果，开 PR 同步 research/results/ 和 research/TRIALS.csv，用大白话写结论。
-- **S01（第 4 步）**：预注册已在 main。按约定由 Codex 从 main 开 codex/ 分支实现，Claude 审查。
-- 第 3 步券商成本仍等用户回答。
+- **S01（第 4 步）**：预注册已在 main。按约定由 Codex 从 main 开 codex/ 分支实现，Claude 审查。**注意顺序**：H07 代码哈希（CODE_FILES）包含 edge/strategy.py、edge/backtest.py、edge/research.py、edge/data.py、RULE_REGISTRY.yaml、requirements-lock.txt 等；S01 实现或依赖升级只要改到其中任一文件，H07 开发期结果就无法解锁检验期。所以 H07 开发期 →（通过的话）检验期要在这类 PR 合并之前跑完，或先和用户确认。
+- 第 3 步券商成本：**用户 2026-12-14 回答：用 CMC Markets 和 Capital.com 交易港股（都是 CFD）**。下一步先查两家港股 CFD 的佣金/点差、隔夜融资、做空借券和保证金条款（以官网当期费率表为准，记录日期），再开只改 PREREGISTRATION.md 的成本情景 PR。
 
 ## 路线图（用户 2026-12-12 同意；每步一个 PR）
 - 第 0、1 步：PR #2（方法论入库、规则登记册、预注册、手机版改说法、每日前瞻记录）。
