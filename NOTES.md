@@ -1,10 +1,12 @@
 # HSI Edge 自动续做 — 交接笔记（每次自动运行开始时读、结束时更新）
 
-## 当前状态（2026-12-14 午间，交互会话写入）
-- main = 84557fd：PR #1（2df9a2d）、#2（e5351db）、#13（84557fd）都已合并。手机版上线成功（92/95，2026-12-11 数据）；journal 第一行 late（正常）。
-- 工作流“研究实验（真实行情）”（research.yml，id 453004358）已在 main 上启用：H07 开发期可以手动运行（period=dev）。研究记录分支 research-ledger 第一次运行时自动创建。
-- PR #15 `claude/prereg-s01` → main，head 194e3fe（只是 merge 了 main；内容 = Codex 机器人已通过的 99814bd；不改 H07 规则）。等用户 Merge。合并后 Codex 从 main 开 codex/ 分支实现 S01，Claude 审查。
-- H07 开发期跑完后：读 research-ledger 的 results/<run_id>.json，开 PR 把结果副本放进 research/results/ 并同步 research/TRIALS.csv，用大白话写结论；只有通过开发期门槛才跑一次锁定检验期（先确认当天上线手机版成功）。
+## 当前状态（2026-12-14 05:00 UTC，交互会话写入）
+- main = f570b7d。已合并：PR #1（2df9a2d）、#2（e5351db）、#13（84557fd）、#16（1c648ad，另一个会话移植的 ChatGPT v1.2 加固包：输入校验、现金仓位、台账核对、H07 锁加强；STRATEGY_VERSION → B3-v0.2-r4）、#15（f570b7d）。**没有开放的 PR。**
+- main 自检（本会话）：`python -m pytest -q` → 385 passed；`python build_site.py --mode demo --reps 2` → 95/95；H07 冒烟（demo test）通过；`h07_rules()` 保留；CODE_FILES 已扩到 requirements-lock.txt、RULE_REGISTRY.yaml、edge/__init__.py。
+- 手机版每次合并都自动上线成功（92/95，数据 2026-12-11）。journal 第一行 late（正常）。
+- **H07 开发期尚未运行**：等用户决定（自己在 Actions 点“研究实验（真实行情）”→ dev，或让 Claude 代为启动）。运行后读 research-ledger 的结果，开 PR 同步 research/results/ 和 research/TRIALS.csv，用大白话写结论。
+- **S01（第 4 步）**：预注册已在 main。按约定由 Codex 从 main 开 codex/ 分支实现，Claude 审查。
+- 第 3 步券商成本仍等用户回答。
 
 ## 路线图（用户 2026-12-12 同意；每步一个 PR）
 - 第 0、1 步：PR #2（方法论入库、规则登记册、预注册、手机版改说法、每日前瞻记录）。
