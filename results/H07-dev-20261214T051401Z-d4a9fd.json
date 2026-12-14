@@ -1,0 +1,499 @@
+{
+  "hypothesis": "H07",
+  "period": "dev",
+  "variants": {
+    "E01": {
+      "rule": "固定 3R 目标，最多 20 天（对照）",
+      "own": {
+        "n": 271,
+        "mean": -0.2350546217254834,
+        "se": 0.08674842928664443,
+        "t": -2.709612423630036,
+        "ci95": [
+          -0.4050815431273065,
+          -0.06502770032366031
+        ],
+        "clusters": 40,
+        "win_rate": 0.28413284132841327,
+        "median_r": -1.1068619808421967,
+        "profit_factor": 0.7015919504296618,
+        "exits": {
+          "STOP": 154,
+          "TIME": 60,
+          "TARGET": 38,
+          "STOP_GAP": 19
+        },
+        "mean_days": 13.900369003690036,
+        "total_r": -63.699802487606036,
+        "top5pct_r": 40.281180098770626,
+        "top5pct_share": null
+      },
+      "own_cost15": {
+        "n": 271,
+        "mean": -0.3261134846570912,
+        "se": 0.08596890099872935,
+        "t": -3.7933890147311677,
+        "ci95": [
+          -0.49461253061460075,
+          -0.1576144386995817
+        ],
+        "clusters": 40,
+        "win_rate": 0.2730627306273063,
+        "median_r": -1.1597923881964474,
+        "profit_factor": 0.615730078884963,
+        "exits": {
+          "STOP": 155,
+          "TIME": 60,
+          "TARGET": 37,
+          "STOP_GAP": 19
+        },
+        "mean_days": 13.885608856088561,
+        "total_r": -88.37675434207173,
+        "top5pct_r": 39.445364667056474,
+        "top5pct_share": null
+      },
+      "unresolved": 0,
+      "unresolved_list": [],
+      "skipped": {
+        "OVERLAP": 176,
+        "STOP_DISTANCE": 45,
+        "ENTRY_GAP": 7,
+        "ESTIMATED_ENTRY_BAR": 1
+      },
+      "unresolved_cost15": 0,
+      "skipped_cost15": {
+        "OVERLAP": 176,
+        "STOP_DISTANCE": 45,
+        "ENTRY_GAP": 7,
+        "ESTIMATED_ENTRY_BAR": 1
+      }
+    },
+    "E02a": {
+      "rule": "收盘跌破 10 日均线次日开盘走，最多 60 天",
+      "own": {
+        "n": 338,
+        "mean": -0.19005308154526965,
+        "se": 0.04446216645411591,
+        "t": -4.274489902362286,
+        "ci95": [
+          -0.27719892779533684,
+          -0.10290723529520247
+        ],
+        "clusters": 40,
+        "win_rate": 0.2692307692307692,
+        "median_r": -0.2841421325990928,
+        "profit_factor": 0.49187608222704166,
+        "exits": {
+          "TREND": 302,
+          "STOP": 29,
+          "STOP_GAP": 7
+        },
+        "mean_days": 5.153846153846154,
+        "total_r": -64.23794156230113,
+        "top5pct_r": 35.09721835792512,
+        "top5pct_share": null
+      },
+      "own_cost15": {
+        "n": 336,
+        "mean": -0.2629795738904721,
+        "se": 0.04616520802817854,
+        "t": -5.696488440601272,
+        "ci95": [
+          -0.35346338162570207,
+          -0.17249576615524215
+        ],
+        "clusters": 40,
+        "win_rate": 0.24404761904761904,
+        "median_r": -0.34990742382135187,
+        "profit_factor": 0.38375872317105725,
+        "exits": {
+          "TREND": 299,
+          "STOP": 30,
+          "STOP_GAP": 7
+        },
+        "mean_days": 5.157738095238095,
+        "total_r": -88.36113682719864,
+        "top5pct_r": 33.120262699495456,
+        "top5pct_share": null
+      },
+      "unresolved": 1,
+      "unresolved_list": [
+        {
+          "ticker": "2319.HK",
+          "signal_date": "2022-01-27",
+          "side": "LONG",
+          "reason": "UNKNOWN_TREND_EXIT_OPEN"
+        }
+      ],
+      "skipped": {
+        "STOP_DISTANCE": 52,
+        "OVERLAP": 101,
+        "ENTRY_GAP": 7,
+        "ESTIMATED_ENTRY_BAR": 1
+      },
+      "unresolved_cost15": 1,
+      "skipped_cost15": {
+        "STOP_DISTANCE": 54,
+        "OVERLAP": 101,
+        "ENTRY_GAP": 7,
+        "ESTIMATED_ENTRY_BAR": 1
+      },
+      "delta": {
+        "n": 270,
+        "mean": 0.05636239773008307,
+        "se": 0.09056333724879309,
+        "t": 0.6223533655263371,
+        "ci95": [
+          -0.12114174327755138,
+          0.2338665387377175
+        ],
+        "clusters": 40
+      },
+      "delta_cost15": {
+        "n": 270,
+        "mean": 0.07366301094493352,
+        "se": 0.08944798273014509,
+        "t": 0.8235290354972775,
+        "ci95": [
+          -0.10165503520615085,
+          0.2489810570960179
+        ],
+        "clusters": 40
+      },
+      "delta_halves": {
+        "2020-2021": {
+          "n": 144,
+          "mean": -0.09556742688911644,
+          "se": 0.10863330663312493,
+          "t": -0.8797249190974697,
+          "ci95": [
+            -0.3084887078900413,
+            0.11735385411180842
+          ],
+          "clusters": 21
+        },
+        "2022-2023": {
+          "n": 126,
+          "mean": 0.22999648300916828,
+          "se": 0.12800788288699927,
+          "t": 1.796736871370655,
+          "ci95": [
+            -0.020898967449350297,
+            0.4808919334676869
+          ],
+          "clusters": 20
+        }
+      },
+      "integrity": {
+        "control_completed": 271,
+        "variant_completed": 338,
+        "control_unpaired": 1,
+        "variant_unpaired": 68
+      },
+      "integrity_cost15": {
+        "control_completed": 271,
+        "variant_completed": 336,
+        "control_unpaired": 1,
+        "variant_unpaired": 66
+      }
+    },
+    "E02b": {
+      "rule": "收盘跌破 20 日均线次日开盘走，最多 60 天",
+      "own": {
+        "n": 289,
+        "mean": -0.3528542750694564,
+        "se": 0.06547993814169695,
+        "t": -5.388738674521783,
+        "ci95": [
+          -0.48119495382718236,
+          -0.22451359631173037
+        ],
+        "clusters": 40,
+        "win_rate": 0.2041522491349481,
+        "median_r": -0.5779921325897672,
+        "profit_factor": 0.41878123169320464,
+        "exits": {
+          "TREND": 208,
+          "STOP": 64,
+          "STOP_GAP": 16,
+          "TIME": 1
+        },
+        "mean_days": 10.598615916955017,
+        "total_r": -101.97488549507291,
+        "top5pct_r": 52.96974905251897,
+        "top5pct_share": null
+      },
+      "own_cost15": {
+        "n": 289,
+        "mean": -0.4350571057589466,
+        "se": 0.06487565481397958,
+        "t": -6.706014868079595,
+        "ci95": [
+          -0.5622133891943466,
+          -0.30790082232354665
+        ],
+        "clusters": 40,
+        "win_rate": 0.19377162629757785,
+        "median_r": -0.6351875347955603,
+        "profit_factor": 0.3487612479407174,
+        "exits": {
+          "TREND": 207,
+          "STOP": 65,
+          "STOP_GAP": 16,
+          "TIME": 1
+        },
+        "mean_days": 10.55363321799308,
+        "total_r": -125.7315035643356,
+        "top5pct_r": 50.41016768149666,
+        "top5pct_share": null
+      },
+      "unresolved": 1,
+      "unresolved_list": [
+        {
+          "ticker": "2319.HK",
+          "signal_date": "2022-01-27",
+          "side": "LONG",
+          "reason": "UNKNOWN_TREND_EXIT_OPEN"
+        }
+      ],
+      "skipped": {
+        "STOP_DISTANCE": 48,
+        "OVERLAP": 154,
+        "ENTRY_GAP": 7,
+        "ESTIMATED_ENTRY_BAR": 1
+      },
+      "unresolved_cost15": 1,
+      "skipped_cost15": {
+        "STOP_DISTANCE": 48,
+        "OVERLAP": 154,
+        "ENTRY_GAP": 7,
+        "ESTIMATED_ENTRY_BAR": 1
+      },
+      "delta": {
+        "n": 268,
+        "mean": -0.13113546969854342,
+        "se": 0.07916239326830972,
+        "t": -1.656537457806238,
+        "ci95": [
+          -0.28629376050443045,
+          0.024022821107343634
+        ],
+        "clusters": 40
+      },
+      "delta_cost15": {
+        "n": 268,
+        "mean": -0.12128271107929631,
+        "se": 0.07667963711118167,
+        "t": -1.5816808170784948,
+        "ci95": [
+          -0.2715747998172124,
+          0.029009377658619773
+        ],
+        "clusters": 40
+      },
+      "delta_halves": {
+        "2020-2021": {
+          "n": 143,
+          "mean": -0.2633692730449944,
+          "se": 0.10287800378048871,
+          "t": -2.56001539072382,
+          "ci95": [
+            -0.4650101604547523,
+            -0.061728385635236555
+          ],
+          "clusters": 21
+        },
+        "2022-2023": {
+          "n": 125,
+          "mean": 0.02014000132979654,
+          "se": 0.10821739632335697,
+          "t": 0.18610687388576216,
+          "ci95": [
+            -0.19196609546398313,
+            0.23224609812357622
+          ],
+          "clusters": 20
+        }
+      },
+      "integrity": {
+        "control_completed": 271,
+        "variant_completed": 289,
+        "control_unpaired": 3,
+        "variant_unpaired": 21
+      },
+      "integrity_cost15": {
+        "control_completed": 271,
+        "variant_completed": 289,
+        "control_unpaired": 3,
+        "variant_unpaired": 21
+      }
+    },
+    "E02c": {
+      "rule": "固定 5R 目标，最多 60 天",
+      "own": {
+        "n": 263,
+        "mean": -0.2767280791061871,
+        "se": 0.12072328861625446,
+        "t": -2.2922510004331325,
+        "ci95": [
+          -0.5133457247940458,
+          -0.040110433418328345
+        ],
+        "clusters": 40,
+        "win_rate": 0.19391634980988592,
+        "median_r": -1.1364790325714231,
+        "profit_factor": 0.7114229662399929,
+        "exits": {
+          "STOP": 190,
+          "TARGET": 31,
+          "TIME": 22,
+          "STOP_GAP": 20
+        },
+        "mean_days": 24.079847908745247,
+        "total_r": -72.77948480492722,
+        "top5pct_r": 67.6483744504716,
+        "top5pct_share": null
+      },
+      "own_cost15": {
+        "n": 263,
+        "mean": -0.376769630513617,
+        "se": 0.11713969746352379,
+        "t": -3.2164128700344268,
+        "ci95": [
+          -0.6063634375421236,
+          -0.14717582348511038
+        ],
+        "clusters": 40,
+        "win_rate": 0.19011406844106463,
+        "median_r": -1.2024584367279165,
+        "profit_factor": 0.6330986065728781,
+        "exits": {
+          "STOP": 190,
+          "TARGET": 31,
+          "TIME": 22,
+          "STOP_GAP": 20
+        },
+        "mean_days": 24.098859315589355,
+        "total_r": -99.09041282508127,
+        "top5pct_r": 66.47633719399747,
+        "top5pct_share": null
+      },
+      "unresolved": 0,
+      "unresolved_list": [],
+      "skipped": {
+        "OVERLAP": 185,
+        "STOP_DISTANCE": 44,
+        "ENTRY_GAP": 7,
+        "ESTIMATED_ENTRY_BAR": 1
+      },
+      "unresolved_cost15": 0,
+      "skipped_cost15": {
+        "OVERLAP": 185,
+        "STOP_DISTANCE": 44,
+        "ENTRY_GAP": 7,
+        "ESTIMATED_ENTRY_BAR": 1
+      },
+      "delta": {
+        "n": 262,
+        "mean": -0.01762323044418983,
+        "se": 0.08872032920879024,
+        "t": -0.1986380190577985,
+        "ci95": [
+          -0.1915150756934187,
+          0.156268614805039
+        ],
+        "clusters": 40
+      },
+      "delta_cost15": {
+        "n": 262,
+        "mean": -0.02646830708835676,
+        "se": 0.08664764494196626,
+        "t": -0.3054705884514733,
+        "ci95": [
+          -0.19629769117461063,
+          0.1433610769978971
+        ],
+        "clusters": 40
+      },
+      "delta_halves": {
+        "2020-2021": {
+          "n": 138,
+          "mean": -0.024196944313503,
+          "se": 0.13983392634842814,
+          "t": -0.17304058425142688,
+          "ci95": [
+            -0.29827143995642214,
+            0.24987755132941614
+          ],
+          "clusters": 21
+        },
+        "2022-2023": {
+          "n": 124,
+          "mean": -0.010307323073502577,
+          "se": 0.12394929177916252,
+          "t": -0.08315757940647929,
+          "ci95": [
+            -0.2532479349606611,
+            0.23263328881365594
+          ],
+          "clusters": 20
+        }
+      },
+      "integrity": {
+        "control_completed": 271,
+        "variant_completed": 263,
+        "control_unpaired": 9,
+        "variant_unpaired": 1
+      },
+      "integrity_cost15": {
+        "control_completed": 271,
+        "variant_completed": 263,
+        "control_unpaired": 9,
+        "variant_unpaired": 1
+      }
+    }
+  },
+  "window": {
+    "first_signal": "2020-01-01",
+    "last_eligible_signal": "2023-10-03",
+    "price_cutoff": "2023-12-29",
+    "eligible_signals": 500
+  },
+  "decision": {
+    "scope": "single_period",
+    "period": "dev",
+    "per_variant": {
+      "E02a": {
+        "hypothesis": false,
+        "signal": false
+      },
+      "E02b": {
+        "hypothesis": false,
+        "signal": false
+      },
+      "E02c": {
+        "hypothesis": false,
+        "signal": false
+      }
+    },
+    "passed": [],
+    "selected": null
+  },
+  "mode": "live",
+  "run_id": "H07-dev-20261214T051401Z-d4a9fd",
+  "run_utc": "2026-12-14T05:14:29+00:00",
+  "data_date": "2023-12-29",
+  "loaded": 91,
+  "failures": {
+    "0300.HK": "YFPricesMissingError: $0300.HK: Data doesn't exist for startDate = 1577808000, endDate = 1703865600",
+    "6181.HK": "YFPricesMissingError: $6181.HK: Data doesn't exist for startDate = 1577808000, endDate = 1703865600",
+    "3750.HK": "YFPricesMissingError: $3750.HK: Data doesn't exist for startDate = 1577808000, endDate = 1703865600",
+    "1519.HK": "截止 2023-12-29 只有 44 根日线"
+  },
+  "main_sha": "f570b7d5d6a0d8ccb4a8b7dc527efd3ea7e0cf4e",
+  "prereg_sha256": "5a06d324c6284819d01f3e21b34fe4ffbabc35bc302156c5644714b9f1cff4d4",
+  "prereg_file_sha256": "9bfd5cf6ae8b2d2932b47e21c4cd208eafd643dc50dfdd27ad5d8c9916c4c864",
+  "code_sha": "f570b7d5d6a0d8ccb4a8b7dc527efd3ea7e0cf4e",
+  "code_hash": "c93c45af32e1a29a19a187f14fb9950bf1352cf4e6e6d2c1793a16e6ab8a68fb",
+  "summary_zh": "H07 趋势离场 · 开发期（2020–2023）：\n- E01（固定 3R 目标，最多 20 天（对照））：271 笔，平均每笔 -0.24R（t -2.7）\n- E02a（收盘跌破 10 日均线次日开盘走，最多 60 天）：338 笔，平均每笔 -0.19R（t -4.3）；同一批进场比对照多赚 +0.06R（270 对，t 0.6），未达门槛\n- E02b（收盘跌破 20 日均线次日开盘走，最多 60 天）：289 笔，平均每笔 -0.35R（t -5.4）；同一批进场比对照多赚 -0.13R（268 对，t -1.7），未达门槛\n- E02c（固定 5R 目标，最多 60 天）：263 笔，平均每笔 -0.28R（t -2.3）；同一批进场比对照多赚 -0.02R（262 对，t -0.2），未达门槛\n结论：没有变体通过预注册门槛——在 B3 的进场上，换成这几种离场方式没有可靠的改善。按规则不跑锁定检验期。"
+}
