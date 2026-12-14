@@ -1,8 +1,8 @@
 # HSI Edge 自动续做 — 交接笔记（每次自动运行开始时读、结束时更新）
 
 ## 当前状态（2026-12-14，交互会话更新）
-- PR #1 `claude/round3-phone-app` → main，head 1816fa1：**Codex 已通过**（审查 6319197168）。等用户 Merge。
-- PR #2 `claude/methodology-journal` → `claude/round3-phone-app`，head b7c3f97：**Codex 机器人复审 b7c3f97：没有发现重大问题**（2026-12-13 10:26）。此前：Codex 审查 6319199769（需修改，3 条 P1）已全部写进预注册，回复 7670503565，已请求 @codex review。
+- PR #1：**已于 2026-12-14 04:40 UTC 合并进 main**（2df9a2d）。第一次上线手机版运行 49213896438。
+- PR #2 `claude/methodology-journal` → **main**（PR #1 合并后已改 base，可干净合并），head b7c3f97：**Codex 机器人复审 b7c3f97：没有发现重大问题**（2026-12-13 10:26）。此前：Codex 审查 6319199769（需修改，3 条 P1）已全部写进预注册，回复 7670503565，已请求 @codex review。
 - PR #13 `claude/h07-trend-exit` → `claude/methodology-journal`，head 21f238a，226 passed，**Codex 机器人复审 21f238a：没有发现重大问题**（评论 7670741810）（又修 Codex 机器人对 19bedcb 的 P1：恒指历史不完整整次拒跑；评论 7670715463 再请复审。另修 Codex 机器人对 84683b6 的 2 条 P0：真实读取先截断再校验 `edge/data.get_history`；代码哈希覆盖范围；线程已回复并解决，评论 7670653056 再请复审）。此前：Codex 审查 6319201902（4 P0 + 3 P1）已全部修复（数据读入即截断、远端 main 核对、research-ledger 原子预约、可信开发期结果、两期两级门槛、压力组校验、非法均线），回复 7670509316 + 补充 7670585310，已请求复审。真实数据只能在 main 上手动运行 `research.yml`。
 - PR #15 `claude/prereg-s01` → `claude/methodology-journal`，head 99814bd：**Codex 机器人复审 99814bd：没有发现重大问题**（评论 7670581597）。此前：Codex 审查 6319205837（2 P0 + 9 P1 + P2）已全部写进 S01 预注册，回复 7670565026，已请求复审。只改文档。
 - PR #14（Codex）已关闭；H07 只以 #13 为准。S01：#15 合并后由 Codex 从 main 开 codex/ 分支实现，Claude 审查。
