@@ -200,6 +200,8 @@ def signals(f, cfg=Config()):
 
     The directional extreme includes the breakout. The adverse pullback extreme
     and structure test start on the following bar. Age still counts observed bars.
+    Rows are returned in date order (LONG before SHORT on the same date): callers such as the
+    phone app's "recent signals" take the last rows and must get the most recent ones.
     """
     if not f.index.is_monotonic_increasing or not f.index.is_unique:
         raise ValueError('signal features require unique chronological dates')
@@ -245,7 +247,7 @@ def signals(f, cfg=Config()):
                 continue
             rows.append(dict(date=f.index[i], side=label, close=r.close, anchor=anchor,
                              break_date=f.index[last], rvol_break=br.rvol, catalyst='UNVERIFIED', **evidence))
-    return pd.DataFrame(rows, columns=SIGNAL_FIELDS)
+    return pd.DataFrame(rows, columns=SIGNAL_FIELDS).sort_values(['date', 'side'], kind='stable', ignore_index=True)
 
 
 def sector_context(all_features, universe, date):

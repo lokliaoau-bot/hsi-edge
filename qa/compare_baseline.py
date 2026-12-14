@@ -40,7 +40,9 @@ def compare(root):
         prior, cfg = old.Config(**opts), strategy.Config(**opts)
         a, b = old.features(f,bench,prior), strategy.features(f,bench,cfg)
         pd.testing.assert_frame_equal(a,b,check_exact=True)
-        s1,s2 = old.signals(a,prior), strategy.signals(b,cfg)
+        # Row order is not part of the rules; current signals() returns date order.
+        s1 = old.signals(a,prior).sort_values(['date','side'], kind='stable', ignore_index=True)
+        s2 = strategy.signals(b,cfg)
         pd.testing.assert_frame_equal(s1,s2,check_exact=True)
         n += 1
         rows += len(s2)
