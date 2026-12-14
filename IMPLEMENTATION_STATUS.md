@@ -1,4 +1,4 @@
-# 实施状态（v0.4，2026-12-12，Claude Code）
+# 实施状态（v0.4 + 第 2 步代码，2026-12-13，Claude Code）
 
 ## v0.4 审查增量（2026-12-13，独立修复分支；未合并）
 
@@ -50,6 +50,8 @@
 - H07 边界规则已补充，但仍需 main 合并才能运行真实实验。未跑实验、未改 journal 或 main。
 
 ## 完成
+- 第 2 步 H07 趋势离场（**只有代码，还没跑真实数据**）：`simulate(exit_rule='ma10'|'ma20')`（收盘反向穿过均线次日开盘离场，默认仍是 `fixed`）；`edge/h07.py`（四组离场、配对比较、两级门槛、选变体）；`research/h07_exits.py`（预注册没合并到 main 就拒跑；开发期截到 2023-12-31、清除 60 天窗口跨界的信号；检验期只能在开发期通过后跑一次；合成数据不写 TRIALS.csv）；`tests.yml` 的 `h07` job 在 GitHub 上用真实行情跑开发期（Claude 云端连不上 Yahoo）。预注册补了“H07 数据隔离与口径补充”（回应 Codex 对 PR #2 的疑问）。
+- Codex 第二轮审查 PR #1（@32f5329）2 条已修：下载失败（超时、限流）和缺最新行情一起计入上线门槛；能配对的随机对照不足 30 笔时不说“好于随机”。
 - v0.4（路线图第 0、1 步）：方法论入库与核对附注、`RULE_REGISTRY.yaml`（22 条，参数与代码一致由测试保证）、`research/PREREGISTRATION.md`（H01–H09，H07 完整门槛）、`research/TRIALS.csv`；手机版改称“技术条件满足 · 基线规则 B3”；每日前瞻记录 `edge/journal.py` → `journal` 分支。
 - v0.2 全部内容（两轮修复、交易日历、缓存元数据、回测审计、共享扫描、行业覆盖、WATCH、失败门槛、本地网页/API、CLI）。
 - 第三轮：半日市/抽风日占位 K 线修复（`repair_volume_defects`）、分红复权（`dividend_adjusted_v1`）、排除原因、PENDING 状态、全池研究与随机对照（`edge/research.py`、`research/pooled_backtest.py`）、港交所名称/每手/可卖空（`data/hkex_securities.csv`）。
@@ -58,6 +60,20 @@
 - GitHub 流程：`tests.yml`（PR 测试）、`deploy.yml`（合并 main 即测试 + 真实行情生成 + 上线；交易日自动刷新）、`claude.yml`（Claude 审查 Codex 的 PR / @claude / 一键改进）、`AGENTS.md`（Codex 规则）、`docs/AI_WORKFLOW.md`。
 
 ## 已验证（真实命令）
+- 2026-12-13（Codex 审查 PR #13 @165681a，4 个 P0 + 3 个 P1）：
+  - P0-1 数据入口：`research/h07_exits.py` 不再用当天 `scan_market` 选股；按 95 只冻结名单逐只读行情（`get_prices(require_latest=False)`：缺最新一天不再把股票踢出历史研究，这种不完整下载不写缓存），**先截到期末再算特征和信号**，基准同样截断，失败逐只记录。
+  - P0-2 预注册核对：`git ls-remote` 的远端 main SHA 必须等于本地 `origin/main`，远端 main 的预注册含 H07 及隔离补充，本地文件与之逐字节相同；记录 main SHA 和预注册哈希。
+  - P0-3 防重复：新模块 `edge/ledger.py`，研究记录在远端 `research-ledger` 分支，读数据前先 `git push` 预约（原子，抢输的一方重读后再判断）；锁定检验期每个假设只能预约一次（失败/中断也算），开发期重跑必须写理由；结果按 run_id 只写一次、带 SHA-256，不覆盖。真实数据只能在 main 上手动运行新工作流 `research.yml`；`tests.yml` 里每次推送自动跑的 h07 job 已删除。
+  - P0-4 检验期准入：只接受研究记录里已完成的开发期 run_id；核对哈希、预注册哈希、实验代码哈希，按记录里的数据重算结论，被选变体必须是 E02a/b/c 之一；任意 JSON 不能解锁。
+  - P1-5 最终结论 `final_verdict()` 要求开发期和锁定检验期两级门槛同时满足；检验期配对或样本 < 30 不算通过。P1-6 1.5 倍成本组同样做独立配对检查并披露未了结/跳过；一边为空也逐笔核对字段和边界。P1-7 均线为 pd.NA/文字时记“未了结”而不是崩溃。
+  - Codex 机器人复审（@84683b6）再提 P0：真实读取路径 `get_prices()` 会先对整段历史（含 2026）做复权和校验，2026 年一根坏数据就能把整只股票踢出开发期。新增 `edge/data.get_history(ticker, cutoff)`：只向 Yahoo 请求截止日以前的行情，多给的行一律丢掉，**先截断再**复权、清洗和交易日校验，不写缓存；研究运行器默认用它，先按日历定期末再读数据。`get_prices()` 恢复原样（扫描器不变）。测试只伪造 yfinance、走真实读取路径：2026 年复权因子 2 倍 / 周六 K 线 / 空值三种，开发期历史逐列相同；请求的结束日 = 截止日 + 1 天且不写缓存。反向检查：先校验后截断 → 3 条失败。`python -m pytest -q` → 223 passed。
+  - Codex 机器人复审（@19bedcb）P1：研究读取路径没核对恒指历史是否完整。现在截断后要求恒指的日期与港交所交易日完全一致、真实数据的最后一天等于期末，否则整次不运行（与扫描器同一规则）。测试：恒指和股票同日缺 2023-06-01 / 恒指缺 2023-12-29 / 恒指多一根周六 K 线 → 都拒绝；拿掉检查 → 3 条失败。`python -m pytest -q` → 226 passed。合成数据从 2024 年开始，冒烟测试命令改用 `--period test`。
+  - 自查（PR #1、#2 合并后）：锁定检验期原来绑定整份预注册文件的哈希，以后任何新预注册（如 PR #15 的 S01）一合并，H07 检验期就永远解不了锁。改为只绑定“通用设定”和“H07”两个小节（`h07_rules()`，去掉小节末尾空行）；整份文件仍要求与远端 main 逐字节相同。用真实文件核对：main 与 PR #15 的 H07 规则完全相同。测试 `test_later_preregistrations_do_not_lock_h07_out_but_rule_changes_do`。
+  - 自查补充：实验代码哈希（锁定检验期必须与开发期相同）也覆盖成本/统计（`edge/research.py`）、数据读取（`edge/data.py`）、冻结名单和研究记录模块。
+  - `python -m pytest -q` → 218 passed（e0636fa 之后）；`python build_site.py --mode demo --reps 2` → 95/95。反向检查（逐项拿掉保护）：不截断 → 4 条失败；检验期可重复 → 3 条；不核对远端新鲜度 → 2 条；不重算开发期结论 → 1 条；推送抢输不重试 → 1 条；不逐字节核对预注册 → 1 条。
+- 2026-12-13：采纳 Codex PR #14 的两条更严格做法：趋势离场排队到半日市估计 K 线（没有真实开盘价）或均线值无效时，这笔记“未了结”，不假设价格。`python -m pytest -q` → 189 passed；拿掉这两处 → 2 条新测试失败。
+- 2026-12-13（PR #12 合并进 base 之后）：把 base merge 进本 PR，`simulate()` 的目标检查只对固定目标离场生效（趋势离场不设目标）；H07 评估里加了与 `edge/h07_protocol.py` 的独立交叉检查（同一配对必须进场日、进场价、初始止损一致，且不越界；两套算出的 Δ 必须相同）。`python -m pytest -q` → 187 passed；拿掉交叉检查 → `test_evaluate_cross_checks_pairs_with_h07_protocol` 失败。
+- 2026-12-13：`python -m pytest -q` → 110 passed（PR #2 的 84 + Codex 第二轮 2 + H07 24）。反向检查：拿掉清除跨界信号 → `test_purge_line_is_the_60th_session_after_entry` 失败；同时拿掉价格截止 → 3 个隔离测试失败（含 Codex 的反例：改 2024-01-02 最高价不能改变开发期结果）；用旧 `backtest.py` → 10 个离场测试失败。`python research/h07_exits.py --mode demo --period test --dev-result x` 冒烟通过（合成数据 2024 年起，开发期 0 笔属正常）。真实数据：云端连不上 Yahoo（代理 403），**未运行**，也不应在预注册合并前运行。
 - `python -m pytest -q` → 84 passed（原 25 + 第三轮 15 + 手机版 6 + Codex 审查 PR #1 24 + 前瞻记录 7 + 规则登记册 7）。登记册测试另做了“改错一个数会不会被抓到”的反向检查；Codex 审查的每条修复也做了反向检查（拿掉修复，对应测试会失败）。
 - `python build_site.py --mode demo --reps 2` → 95/95，不生成前瞻记录输入；手机尺寸检查说明页、个股页（人为注入一只“技术条件满足”的股票看参考计划）和前瞻记录文字，无 null/undefined、无“可进场”。
 - 内置浏览器：数据里含 `<!-- … --> </script><b>` 的手机页能正常读出数据，原样显示为文字，不会变成 HTML。

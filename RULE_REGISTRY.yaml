@@ -183,8 +183,10 @@ rules:
     formula: 止损；或目标 = 实际进场价 ± reward_r × 实际风险（3R 或 5R；雷达页显示的目标按信号日收盘估算）；或持有满 5/10/20 个交易日按收盘平仓；同一天同时碰到止损和目标按止损先算
     params:
       reward_r: {value: 3.0, source: config}
+      exit_rule: {value: fixed, source: simulate}
     code: edge/backtest.py simulate()
-    tests: [test_next_open_stop_first, test_short_gap_stop]
+    tests: [test_next_open_stop_first, test_short_gap_stop, test_no_target_and_time_exit_after_sixty_sessions]
+    research_variants: H07 的 E02a/E02b（收盘反向穿过 MA10/MA20 次日开盘离场，最多 60 天）和 E02c（5R/60 天）只是研究对照，代码 edge/h07.py + simulate(exit_rule=...)，默认仍是 fixed；通过预注册门槛并另开 PR 之前不进手机版
     known_issues: [A13 没有趋势离场或分批；J Law 公开说法：理想目标约 5R，动能股沿 10/20 日均线离场（B）]
     hypotheses: [H07]
 
