@@ -21,7 +21,7 @@ spec = importlib.util.spec_from_file_location('h07_exits_runner', ROOT / 'resear
 runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 
-PREREG_OK = '# 预注册\n\n## H07 趋势离场（登记）\n\n### H07 数据隔离与口径补充\n规则……\n'
+PREREG_OK = '# 预注册\n\n## 通用设定\n门槛……\n\n## 假设清单\n表……\n\n## H07 趋势离场（登记）\n\n### H07 数据隔离与口径补充\n规则……\n'
 
 
 def sh(cwd, *args):
@@ -55,7 +55,8 @@ def test_verified_prereg_returns_main_sha_and_hash(tmp_path):
     _, work = make_remote(tmp_path)
     meta = runner.verify_preregistration(work, expect_repo=None)
     assert meta['main_sha'] == sh(work, 'rev-parse', 'origin/main').strip()
-    assert meta['prereg_sha256'] == hashlib.sha256(PREREG_OK.encode()).hexdigest()
+    assert meta['prereg_file_sha256'] == hashlib.sha256(PREREG_OK.encode()).hexdigest()
+    assert meta['prereg_sha256'] == hashlib.sha256(runner.h07_rules(PREREG_OK).encode()).hexdigest()
 
 
 def test_stale_remote_tracking_ref_is_refused(tmp_path):
@@ -84,7 +85,7 @@ def test_locally_altered_prereg_is_refused(tmp_path):
 
 
 def test_main_without_isolation_section_is_refused(tmp_path):
-    _, work = make_remote(tmp_path, prereg='# 预注册\n\n## H07 趋势离场（登记）\n同标题，不同条款\n')
+    _, work = make_remote(tmp_path, prereg='# 预注册\n\n## 通用设定\n门槛……\n\n## H07 趋势离场（登记）\n同标题，不同条款\n')
     with pytest.raises(runner.Refused, match='预注册合并以后'):
         runner.verify_preregistration(work, expect_repo=None)
 
@@ -399,3 +400,21 @@ def test_incomplete_benchmark_refuses_the_run(gap):
         return f
     with pytest.raises(ValueError, match='恒指'):
         runner.load_prefix('live', 'dev', loader=load, tickers=['0700.HK'])
+
+
+def test_later_preregistrations_do_not_lock_h07_out_but_rule_changes_do():
+    """The locked test run is bound to the H07 rules (general settings + H07 sections) only."""
+    base = runner.h07_rules(PREREG_OK)
+    later = PREREG_OK + '\n## S01-v1 首次回调形态\n新策略的规则……\n'          # e.g. PR #15 merged later
+    assert runner.h07_rules(later) == base
+    assert runner.h07_rules(PREREG_OK.replace('规则……', '放宽的规则……')) != base
+    assert runner.h07_rules(PREREG_OK.replace('门槛……', '放宽的门槛……')) != base
+    assert runner.h07_rules(PREREG_OK.replace('表……', '表（改了）……')) == base   # the overview table is not a rule
+    with pytest.raises(runner.Refused):
+        runner.h07_rules('# 预注册\n\n## H07 趋势离场\n只有 H07\n')
+
+
+def test_real_preregistration_has_the_h07_rule_sections():
+    text = (ROOT / 'research' / 'PREREGISTRATION.md').read_text(encoding='utf-8')
+    rules = runner.h07_rules(text)
+    assert h07.ISOLATION_MARK in rules and '两级结论' in rules and '## 假设清单' not in rules

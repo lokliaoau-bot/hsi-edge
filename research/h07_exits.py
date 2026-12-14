@@ -99,7 +99,34 @@ def verify_preregistration(root: Path = ROOT, remote: str = 'origin', expect_rep
             path = root / rel
             if version.returncode or not path.is_file() or path.read_bytes() != version.stdout:
                 raise Refused(f'未运行：{rel} 与远端版本不符')
-    return dict(main_sha=sha, prereg_sha256=hashlib.sha256(main_bytes).hexdigest())
+    rules = h07_rules(main_bytes.decode('utf-8'))
+    return dict(main_sha=sha, prereg_sha256=hashlib.sha256(rules.encode('utf-8')).hexdigest(),
+                prereg_file_sha256=hashlib.sha256(main_bytes).hexdigest())
+
+
+RULE_SECTIONS = ('## 通用设定', '## H07 趋势离场')
+
+
+def h07_rules(text: str) -> str:
+    """The parts of the pre-registration that govern H07: the general settings and the H07 section with
+    its sub-sections (each from its '## ' heading to the next '## ' heading). The locked test run is bound
+    to the hash of these parts only, so later pre-registrations (S01, step 3, ...) appended to the same
+    file do not lock H07 out, while any change to H07's own rules or the general gates does."""
+    parts, current = {}, None
+    for line in text.splitlines(keepends=True):
+        if line.startswith('## '):
+            current = next((h for h in RULE_SECTIONS if line.startswith(h)), None)
+            if current in parts:
+                raise Refused(f'未运行：预注册里有两个“{current}”小节')
+            if current:
+                parts[current] = []
+        if current:
+            parts[current].append(line)
+    missing = [h for h in RULE_SECTIONS if h not in parts]
+    if missing:
+        raise Refused('未运行：预注册缺少 ' + '、'.join(missing))
+    # Trailing blank lines depend on what follows a section, so they are not part of the rules.
+    return '\n\n'.join(''.join(parts[h]).rstrip() for h in RULE_SECTIONS) + '\n'
 
 
 def trusted_dev(ledger: Ledger, run_id: str, meta: dict) -> tuple[str, dict]:
