@@ -1,12 +1,13 @@
 # HSI Edge 自动续做 — 交接笔记（每次自动运行开始时读、结束时更新）
 
-## 当前状态（2026-12-13 晚，交互会话写入）
+## 当前状态（2026-12-14，交互会话更新）
 - PR #1 `claude/round3-phone-app` → main，head 1816fa1：**Codex 已通过**（审查 6319197168）。等用户 Merge。
 - PR #2 `claude/methodology-journal` → `claude/round3-phone-app`，head b7c3f97：**Codex 机器人复审 b7c3f97：没有发现重大问题**（2026-12-13 10:26）。此前：Codex 审查 6319199769（需修改，3 条 P1）已全部写进预注册，回复 7670503565，已请求 @codex review。
 - PR #13 `claude/h07-trend-exit` → `claude/methodology-journal`，head 21f238a，226 passed，**Codex 机器人复审 21f238a：没有发现重大问题**（评论 7670741810）（又修 Codex 机器人对 19bedcb 的 P1：恒指历史不完整整次拒跑；评论 7670715463 再请复审。另修 Codex 机器人对 84683b6 的 2 条 P0：真实读取先截断再校验 `edge/data.get_history`；代码哈希覆盖范围；线程已回复并解决，评论 7670653056 再请复审）。此前：Codex 审查 6319201902（4 P0 + 3 P1）已全部修复（数据读入即截断、远端 main 核对、research-ledger 原子预约、可信开发期结果、两期两级门槛、压力组校验、非法均线），回复 7670509316 + 补充 7670585310，已请求复审。真实数据只能在 main 上手动运行 `research.yml`。
 - PR #15 `claude/prereg-s01` → `claude/methodology-journal`，head 99814bd：**Codex 机器人复审 99814bd：没有发现重大问题**（评论 7670581597）。此前：Codex 审查 6319205837（2 P0 + 9 P1 + P2）已全部写进 S01 预注册，回复 7670565026，已请求复审。只改文档。
 - PR #14（Codex）已关闭；H07 只以 #13 为准。S01：#15 合并后由 Codex 从 main 开 codex/ 分支实现，Claude 审查。
-- 合并顺序：#1 → #2 → #13 → #15。**叠层 PR：每合并一个，下一个的 base 要改成 main（gh api -X PATCH pulls/N -f base=main），否则会合进旧分支而不是 main。** Claude 已订阅 #1、#2 的动态，合并后自动改 base。真实 H07 开发期：#1、#2、#13 都合并到 main 后，在 Actions 手动运行“研究实验（真实行情）”（period=dev）。
+- PR #16 `claude/chatgpt-v12-hardening` → `claude/h07-trend-exit`（2026-12-14 交互会话），head ac401b6，383 passed，CI 绿（含云端 Yahoo 下载恒指/腾讯各 1710 根），**Codex 机器人复审 ac401b6：没有发现重大问题**。内容：ChatGPT v1.2 交接包原样移植（输入校验、现金仓位含费用、台账核对、随机对照 v2、多空配对差、成本拆分、演示隔离、H07 锁加严），不改 B3 规则；合成数据下信号/成交与 #13 逐字节相同。
+- 合并顺序：#1 → #2 → #13 → #16 → #15。**叠层 PR：每合并一个，下一个的 base 要改成 main（gh api -X PATCH pulls/N -f base=main），否则会合进旧分支而不是 main。** Claude 已订阅 #1、#2 的动态，合并后自动改 base。真实 H07 开发期：#1、#2、#13、**#16** 都合并到 main 后，在 Actions 手动运行“研究实验（真实行情）”（period=dev）。#16 改动的文件在 H07 代码哈希内，先跑后合会让开发期无法解锁检验期。
 - 风险提醒：锁定检验期失败也算用掉（预注册规则），所以跑检验期前先确认当天“上线手机版”成功（说明 Yahoo 当天行情正常）。
 - 研究记录分支 `research-ledger` 会在第一次真实运行时自动创建，只追加；任何 AI 不得改写/删除。
 
