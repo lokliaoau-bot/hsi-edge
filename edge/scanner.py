@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from .data import universe,get_prices,BENCHMARK,StaleDataError
 from .calendar import sessions
-from .strategy import clean,features,features_from_closes,signals,sector_context,Config
+from .strategy import clean,features_from_closes,signals,sector_context,Config
 
 @dataclass
 class Scan:
@@ -19,6 +19,16 @@ class Scan:
     stale:list=field(default_factory=list)   # latest bar cannot be confirmed
     failed:list=field(default_factory=list)  # unexpected processing errors
     hkex_close_date:str | None = None
+
+    @property
+    def source(self):
+        if self.mode == 'demo':
+            return '合成模拟行情（非真实）'
+        label = 'Yahoo Finance（yfinance，非官方接口）'
+        if self.hkex_close_date:
+            label += f'，{self.hkex_close_date} 恒指收盘取自港交所日报'
+        return label
+
 
 def exclusion_reason(f, date, bench_index):
     """Plain-language reason a stock cannot be scanned today; None when it can.
@@ -62,6 +72,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
         cleaned_bench=clean(bench)
         if not cleaned_bench.index.equals(bench.index): raise ValueError('Benchmark has invalid price/volume bars')
         bench=cleaned_bench
+    benchmark_closes = bench.close
     fs={}; ss={}; errors={}; stale=[]; failed=[]; rows=[]
     for i,t in enumerate(selected):
         try:
@@ -79,7 +90,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
                 continue
             if not bars.index.isin(sessions(bars.index[0],date)).all():
                 raise ValueError('股票行情含非交易日记录')
-            f=features_from_closes(bars,bench.close,cfg) if official else features(bars,bench,cfg)
+            f=features_from_closes(bars,benchmark_closes,cfg)
             if f.empty:
                 raise StaleDataError(f'{t}：清洗后无可用行情')
             reason=exclusion_reason(f,date,bench.index)

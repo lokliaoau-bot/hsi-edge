@@ -148,3 +148,44 @@ def test_absent_row_can_be_verified_and_normal_yahoo_stays_unchanged(feed):
     result = prices()
     assert result.attrs['source'] == 'yfinance' and 'open' in result
     assert len(feed.calls) == 1
+
+
+def test_scan_cleans_one_common_benchmark_and_preserves_features(monkeypatch):
+    from edge import strategy
+    bench = data.demo('^HSI')
+    tickers = ['0700.HK', '9988.HK']
+    expected = {t: strategy.features(data.demo(t), bench) for t in tickers}
+    calls = []
+    original = strategy.clean
+
+    def count(f):
+        if f.equals(bench):
+            calls.append(f)
+        return original(f)
+
+    monkeypatch.setattr(scanner, 'clean', count)
+    monkeypatch.setattr(strategy, 'clean', count)
+    result = scanner.scan_market('demo', tickers)
+    assert len(calls) == 1
+    for ticker in tickers:
+        pd.testing.assert_frame_equal(result.features[ticker], expected[ticker], check_exact=True)
+        pd.testing.assert_frame_equal(result.signals[ticker], strategy.signals(expected[ticker]), check_exact=True)
+
+
+def test_official_close_drives_both_rs_horizons_and_source_label(feed, monkeypatch):
+    import build_site
+    close_only = prices()
+    stock = bars().drop(columns='Adj Close')
+    stock.loc[DAY] = stock.iloc[0]
+    monkeypatch.setattr(scanner, 'get_prices',
+                        lambda t, *args, **kw: close_only if t == '^HSI' else stock)
+    result = scanner.scan_market('live', ['0700.HK'])
+    for n in (20, 60):
+        assert result.features['0700.HK'][f'rs{n}'].iloc[-1] == pytest.approx(1 - 22126.36 / 22332.3691)
+    assert result.hkex_close_date == '2026-12-15'
+    assert '2026-12-15 恒指收盘取自港交所日报' in result.source
+    monkeypatch.setattr(build_site, 'scan_market', lambda *a, **kw: result)
+    payload = build_site.build('live', True, reps=1)
+    assert payload['meta']['source'] == result.source
+    assert payload['quality']['hkex_close_date'] == result.hkex_close_date
+    assert build_site.release_problem(payload) is None

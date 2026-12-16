@@ -213,19 +213,16 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
             research[f'h{h}_r{int(rr)}'] = res
     now = pd.Timestamp.now(tz='UTC')
     upcoming = [day(d) for d in half_days() if scan.date < d <= scan.date + pd.Timedelta(days=120)]
-    source = 'Yahoo Finance（yfinance，非官方接口）' if mode == 'live' else '合成模拟行情（非真实）'
-    if mode == 'live' and scan.hkex_close_date:
-        source += f'，{scan.hkex_close_date} 恒指收盘取自港交所日报'
     payload = dict(
         meta=dict(app=APP_VERSION, mode=mode, data_date=day(scan.date), built_utc=now.isoformat(timespec='seconds'),
                   built_hkt=now.tz_convert('Asia/Hong_Kong').strftime('%Y-%m-%d %H:%M'), code=git_sha(),
-                  source=source,
+                  source=scan.source,
                   basis=BASIS if mode == 'live' else 'synthetic', universe_asof='2026-12-07',
                   hkex_asof=str(names.as_of.iloc[0]), costs=COSTS,
                   strategy=dict(id=STRATEGY_ID, version=STRATEGY_VERSION, name_zh=STRATEGY_NAME_ZH),
                   journal=journal.summary(JOURNAL_DIR) if mode == 'live' else None,
                   snapshot=snapshot_window(scan.date)),
-        quality=dict(requested=len(scan.requested), covered=len(scan.features), errors=scan.errors,
+        quality=dict(hkex_close_date=scan.hkex_close_date, requested=len(scan.requested), covered=len(scan.features), errors=scan.errors,
                      stale=list(scan.stale), failed=list(scan.failed), upcoming_half_days=upcoming),
         rank=rows,
         sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
@@ -287,6 +284,8 @@ def main() -> int:
     a = p.parse_args()
     payload = build(a.mode, a.refresh, a.reps)
     q = payload['quality']
+    if q.get('hkex_close_date'):
+        print(payload['meta']['source'])
     problem = release_problem(payload)
     if problem:                                # no site, no journal input: the deploy and journal jobs stop
         print(f"NOT PUBLISHED | {payload['meta']['data_date']} | {q['covered']}/{q['requested']} covered | {problem}")
