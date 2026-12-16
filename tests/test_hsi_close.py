@@ -91,3 +91,60 @@ def test_no_stock_or_research_fallback(feed):
         prices('0700.HK')
     history = data.get_history('^HSI', DAY, refresh=True, db_path=feed.db)
     assert history.index[-1] < DAY and not feed.calls
+
+
+def test_same_gap_inside_a_later_snapshot(feed):
+    nxt = pd.Timestamp('2026-12-16')
+    feed.raw.loc[nxt] = [22100, 22500, 21900, 22200, 900000, 22200]
+    result = prices(now='2026-12-16T18:40:00+08:00')
+    assert list(result) == ['close']
+    assert result.at[DAY, 'close'] == 22126.36 and result.at[nxt, 'close'] == 22200
+    assert feed.calls[0].endswith('d261215e.htm')
+
+
+@pytest.mark.parametrize('case', ['multiple', 'future', 'non_session', 'bad_high', 'partial', 'inf'])
+def test_other_defects_do_not_trigger_close_recovery(feed, case):
+    if case == 'multiple':
+        feed.raw = feed.raw.drop(feed.raw.index[-3])
+    elif case == 'future':
+        feed.raw.loc[DAY + pd.Timedelta(days=1)] = feed.raw.iloc[0]
+    elif case == 'non_session':
+        feed.raw.loc[pd.Timestamp('2026-12-13')] = feed.raw.iloc[0]
+    elif case == 'bad_high':
+        feed.raw.loc[DAY, ['close', 'Adj Close']] = 22126.36
+    elif case == 'partial':
+        feed.raw.loc[DAY, 'close'] = 22126.36
+    else:
+        feed.raw.loc[DAY, ['close', 'Adj Close']] = np.inf
+    with pytest.raises(ValueError):
+        prices()
+    assert not feed.calls
+
+
+def test_older_incomplete_cache_is_refetched(feed):
+    feed.raw.loc[DAY] = feed.raw.iloc[0]
+    prices()
+    with sqlite3.connect(feed.db) as conn:
+        conn.execute("DELETE FROM bars WHERE date='2026-12-08'")
+    feed.raw.loc[DAY] = bars().loc[DAY]
+    result = data.get_prices('^HSI', 'live', now=NOW)
+    assert result.index.equals(feed.raw.index) and result.at[DAY, 'close'] == 22126.36
+
+
+def test_concurrent_newer_cache_still_wins_during_hkex_check(feed, monkeypatch):
+    def concurrent(day, previous):
+        with sqlite3.connect(feed.db) as conn:
+            conn.execute("INSERT INTO bars (ticker,date,close) VALUES ('^HSI','2026-12-16',22200)")
+        return 22126.36
+    monkeypatch.setattr(data, 'hsi_close', concurrent)
+    with pytest.raises(ValueError, match='较新缓存'):
+        prices()
+
+
+def test_absent_row_can_be_verified_and_normal_yahoo_stays_unchanged(feed):
+    feed.raw = feed.raw.iloc[:-1]
+    assert prices().at[DAY, 'close'] == 22126.36
+    feed.raw.loc[DAY] = feed.raw.iloc[0]
+    result = prices()
+    assert result.attrs['source'] == 'yfinance' and 'open' in result
+    assert len(feed.calls) == 1
