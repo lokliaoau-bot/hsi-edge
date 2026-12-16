@@ -1,5 +1,7 @@
 from pathlib import Path
 import sqlite3
+import requests
+from .hkex import hsi_close
 from contextlib import closing
 import hashlib
 import numpy as np
@@ -72,6 +74,10 @@ def _ensure_schema(conn):
 
 
 def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
+    """Validated bars. For ^HSI only, an official repair returns a close-only frame.
+
+    Such a frame is never stored as Yahoo OHLCV or reused in get_history.
+    """
     if mode=='demo': return demo(ticker)
     if mode!='live': raise ValueError('Unknown data mode')
     if ticker not in set(universe().ticker)|{BENCHMARK}: raise ValueError('Ticker outside universe')
@@ -100,6 +106,18 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
         if len(raw) and raw.index[-1]>expected:
             raise ValueError(f'{ticker}：数据源返回晚于 {expected.date()} 的行情，拒绝混用不同时点快照')
         f=clean(adjust_dividends(raw))
+        if ticker == BENCHMARK and not f.empty and f.index[-1] < expected:
+            planned = sessions(f.index[0], expected)
+            if (f.index.equals(planned[:-1]) and
+                    (expected not in raw.index or raw.loc[expected, ['close', 'adj close']].isna().all())):
+                try:
+                    close = hsi_close(expected, f.close.iloc[-1])
+                except (requests.RequestException, ValueError) as exc:
+                    raise StaleDataError(f'HKEX 无法核实 {expected.date()} 的恒指收盘：{type(exc).__name__}') from exc
+                result = f[['close']].reindex(planned)
+                result.at[expected, 'close'] = close
+                result.attrs.update(source='yfinance+HKEX', hkex_close_date=str(expected.date()))
+                return result
         if f.empty or f.index[-1]!=expected: raise StaleDataError(f'{ticker}：数据源还没有 {expected.date()} 的行情，不用旧数据代替（missing latest completed session）')
         if not f.index.isin(sessions(f.index[0],expected)).all(): raise ValueError('Unexpected non-session bar')
         store=raw.loc[f.index]  # unadjusted values of exactly the validated rows

@@ -1,9 +1,10 @@
 """Shared orchestration for CLI and UIs; one source of scan rules."""
 from dataclasses import dataclass, field
+import numpy as np
 import pandas as pd
 from .data import universe,get_prices,BENCHMARK,StaleDataError
 from .calendar import sessions
-from .strategy import clean,features,signals,sector_context,Config
+from .strategy import clean,features,features_from_closes,signals,sector_context,Config
 
 @dataclass
 class Scan:
@@ -17,6 +18,7 @@ class Scan:
     sectors:pd.DataFrame
     stale:list=field(default_factory=list)   # latest bar cannot be confirmed
     failed:list=field(default_factory=list)  # unexpected processing errors
+    hkex_close_date:str | None = None
 
 def exclusion_reason(f, date, bench_index):
     """Plain-language reason a stock cannot be scanned today; None when it can.
@@ -37,7 +39,8 @@ def exclusion_reason(f, date, bench_index):
 
 def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None,cfg=Config()):
     # Freeze the exchange-session cutoff for the entire default scan.
-    if loader is None:
+    default_loader = loader is None
+    if default_loader:
         asof=pd.Timestamp.now(tz='UTC')
         def loader(t, m, r):
             return get_prices(t,m,r,now=asof)
@@ -51,9 +54,14 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
     date=bench.index[-1]; expected=sessions(bench.index[0],date)
     if not expected.equals(bench.index): raise ValueError('Benchmark has missing/non-session bars')
     # A valid session label alone is not proof of a valid index observation.
-    cleaned_bench=clean(bench)
-    if not cleaned_bench.index.equals(bench.index): raise ValueError('Benchmark has invalid price/volume bars')
-    bench=cleaned_bench
+    official = bench.attrs.get('hkex_close_date') if default_loader and mode == 'live' else None
+    if official:
+        if (list(bench) != ['close'] or not np.isfinite(bench.close).all() or not (bench.close > 0).all()):
+            raise ValueError('Benchmark has invalid index closes')
+    else:
+        cleaned_bench=clean(bench)
+        if not cleaned_bench.index.equals(bench.index): raise ValueError('Benchmark has invalid price/volume bars')
+        bench=cleaned_bench
     fs={}; ss={}; errors={}; stale=[]; failed=[]; rows=[]
     for i,t in enumerate(selected):
         try:
@@ -71,7 +79,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
                 continue
             if not bars.index.isin(sessions(bars.index[0],date)).all():
                 raise ValueError('股票行情含非交易日记录')
-            f=features(bars,bench,cfg)
+            f=features_from_closes(bars,bench.close,cfg) if official else features(bars,bench,cfg)
             if f.empty:
                 raise StaleDataError(f'{t}：清洗后无可用行情')
             reason=exclusion_reason(f,date,bench.index)
@@ -96,4 +104,4 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
             if progress: progress((i+1)/len(selected))
     rank=pd.DataFrame(rows) if rows else pd.DataFrame(columns=['ticker','date','side','score','state','close','catalyst','failed_gates'])
     rank=rank.merge(u,on='ticker').assign(data_mode=mode,short_availability='UNVERIFIED').sort_values(['score','ticker','side'],ascending=[False,True,True]).reset_index(drop=True)
-    return Scan(mode,date,selected,fs,ss,errors,rank,sector_context(fs,u,date),stale,failed)
+    return Scan(mode,date,selected,fs,ss,errors,rank,sector_context(fs,u,date),stale,failed,official)

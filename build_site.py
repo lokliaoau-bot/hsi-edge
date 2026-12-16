@@ -213,10 +213,13 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
             research[f'h{h}_r{int(rr)}'] = res
     now = pd.Timestamp.now(tz='UTC')
     upcoming = [day(d) for d in half_days() if scan.date < d <= scan.date + pd.Timedelta(days=120)]
+    source = 'Yahoo Finance（yfinance，非官方接口）' if mode == 'live' else '合成模拟行情（非真实）'
+    if mode == 'live' and scan.hkex_close_date:
+        source += f'，{scan.hkex_close_date} 恒指收盘取自港交所日报'
     payload = dict(
         meta=dict(app=APP_VERSION, mode=mode, data_date=day(scan.date), built_utc=now.isoformat(timespec='seconds'),
                   built_hkt=now.tz_convert('Asia/Hong_Kong').strftime('%Y-%m-%d %H:%M'), code=git_sha(),
-                  source='Yahoo Finance（yfinance，非官方接口）' if mode == 'live' else '合成模拟行情（非真实）',
+                  source=source,
                   basis=BASIS if mode == 'live' else 'synthetic', universe_asof='2026-12-07',
                   hkex_asof=str(names.as_of.iloc[0]), costs=COSTS,
                   strategy=dict(id=STRATEGY_ID, version=STRATEGY_VERSION, name_zh=STRATEGY_NAME_ZH),
