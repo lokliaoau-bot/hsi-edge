@@ -31,6 +31,8 @@ def hsi_close(day, previous):
     url = f'https://www.hkex.com.hk/eng/stat/smstat/dayquot/d{day:%y%m%d}e.htm'
     with requests.get(url, stream=True, timeout=(5, 12), allow_redirects=False) as response:
         response.raise_for_status()
+        if response.status_code != 200:
+            raise ValueError('日报响应状态异常')
         header = bytearray()
         for chunk in response.iter_content(chunk_size=4096):
             header.extend(chunk)

@@ -41,6 +41,7 @@ def feed(monkeypatch, tmp_path):
         Ticker=lambda _: SimpleNamespace(history=lambda **kw: state.raw.copy())))
 
     class Response:
+        status_code = 200
         def __enter__(self): return self
         def __exit__(self, *args): pass
         def raise_for_status(self): pass
@@ -52,7 +53,9 @@ def feed(monkeypatch, tmp_path):
         assert kwargs['stream'] and kwargs['timeout'] and not kwargs['allow_redirects']
         if isinstance(state.report, Exception):
             raise state.report
-        return Response()
+        response = Response()
+        response.status_code = getattr(state, 'status', 200)
+        return response
 
     monkeypatch.setattr(requests, 'get', fetch)
     return state
@@ -189,3 +192,9 @@ def test_official_close_drives_both_rs_horizons_and_source_label(feed, monkeypat
     assert payload['meta']['source'] == result.source
     assert payload['quality']['hkex_close_date'] == result.hkex_close_date
     assert build_site.release_problem(payload) is None
+
+
+def test_redirect_body_is_never_treated_as_an_official_report(feed):
+    feed.status = 302
+    with pytest.raises(data.StaleDataError, match='响应状态异常'):
+        prices()
