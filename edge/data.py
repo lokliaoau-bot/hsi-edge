@@ -4,6 +4,8 @@ from contextlib import closing
 import hashlib
 import numpy as np
 import pandas as pd
+import requests
+from .hkex import hsi_close
 from .strategy import clean, numeric_bars, validate_session_keys
 from .calendar import sessions,last_completed
 ROOT=Path(__file__).resolve().parents[1]
@@ -71,7 +73,44 @@ def _ensure_schema(conn):
     if 'adj_close' not in cols: conn.execute('ALTER TABLE bars ADD COLUMN adj_close REAL')  # v0.2 caches are refetched (basis mismatch)
 
 
+def _index_closes(raw, validated, expected):
+    """Allow exactly one absent HSI close, with an adjacent, verified prior session."""
+    if raw.empty or validated.empty:
+        raise StaleDataError(f'^HSI：没有可用行情，预期 {expected.date()}')
+    planned = sessions(raw.index[0], expected)
+    if not raw.index.isin(planned).all():
+        raise ValueError('Unexpected non-session bar in ^HSI')
+    gaps = planned.difference(validated.index)
+    if not len(gaps):
+        return None  # Unchanged, complete Yahoo OHLCV snapshot.
+    if len(gaps) != 1 or gaps[0] == planned[0]:
+        raise StaleDataError(f'^HSI：缺 {len(gaps)} 个交易日或无前收可核对，首个缺口 {gaps[0].date()}')
+    day = gaps[0]
+    if day in raw.index and not raw.loc[day, ['close', 'adj close']].isna().all():
+        raise StaleDataError(f'^HSI：{day.date()} 日线异常，不能当作收盘缺失处理')
+    closes = validated[['close']].reindex(planned)
+    previous = closes.close.iloc[planned.get_loc(day) - 1]
+    try:
+        value = hsi_close(day, previous)
+    except (requests.RequestException, ValueError) as exc:
+        reason = type(exc).__name__ if isinstance(exc, requests.RequestException) else str(exc)
+        raise StaleDataError(f'HKEX 无法核实 {day.date()} 的恒指收盘：{reason}') from exc
+    closes.at[day, 'close'] = value
+    closes.attrs.update(source='yfinance+HKEX', hkex_close_date=str(day.date()))
+    return closes
+
+
+def _check_concurrent_snapshot(conn, ticker, expected):
+    newest = conn.execute('SELECT MAX(date) FROM bars WHERE ticker=?', (ticker,)).fetchone()[0]
+    if newest is not None and pd.Timestamp(newest) > expected:
+        raise ValueError(f'{ticker}：下载期间已有更新快照，拒绝覆盖较新缓存')
+
+
 def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
+    """Validated bars. For ^HSI only, an official repair returns a close-only frame.
+
+    Such a frame is never stored as Yahoo OHLCV or reused in get_history.
+    """
     if mode=='demo': return demo(ticker)
     if mode!='live': raise ValueError('Unknown data mode')
     if ticker not in set(universe().ticker)|{BENCHMARK}: raise ValueError('Ticker outside universe')
@@ -92,7 +131,8 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
                 except (ValueError, KeyError, TypeError):
                     f=pd.DataFrame()  # invalid cached snapshot: try a fresh download, never fall back
                 if (not f.empty and f.index[-1]==expected
-                        and f.index.isin(sessions(f.index[0],expected)).all()):
+                        and f.index.isin(sessions(f.index[0],expected)).all()
+                        and (ticker != BENCHMARK or f.index.equals(sessions(cached.index[0], expected)))):
                     f.attrs.update(fetched_at=meta[0],source=meta[1],basis=meta[2]); return f
         import yfinance as yf
         end=(expected+pd.Timedelta(days=1)).date().isoformat()
@@ -100,6 +140,11 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
         if len(raw) and raw.index[-1]>expected:
             raise ValueError(f'{ticker}：数据源返回晚于 {expected.date()} 的行情，拒绝混用不同时点快照')
         f=clean(adjust_dividends(raw))
+        if ticker == BENCHMARK:
+            closes = _index_closes(raw, f, expected)
+            if closes is not None:
+                _check_concurrent_snapshot(conn, ticker, expected)
+                return closes
         if f.empty or f.index[-1]!=expected: raise StaleDataError(f'{ticker}：数据源还没有 {expected.date()} 的行情，不用旧数据代替（missing latest completed session）')
         if not f.index.isin(sessions(f.index[0],expected)).all(): raise ValueError('Unexpected non-session bar')
         store=raw.loc[f.index]  # unadjusted values of exactly the validated rows
@@ -107,9 +152,7 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
         # Re-check under the write lock: another scan may have saved a newer session
         # while this request was downloading. Never overwrite it with an older snapshot.
         conn.execute('BEGIN IMMEDIATE')
-        newest=conn.execute('SELECT MAX(date) FROM bars WHERE ticker=?',(ticker,)).fetchone()[0]
-        if newest is not None and pd.Timestamp(newest)>expected:
-            raise ValueError(f'{ticker}：下载期间已有更新快照，拒绝覆盖较新缓存')
+        _check_concurrent_snapshot(conn, ticker, expected)
         conn.execute('DELETE FROM bars WHERE ticker=?',(ticker,))
         conn.executemany('INSERT INTO bars (ticker,date,open,high,low,close,volume,adj_close) VALUES (?,?,?,?,?,?,?,?)',
                          [(ticker,d.date().isoformat(),float(r['open']),float(r['high']),float(r['low']),float(r['close']),float(r['volume']),float(r['adj close'])) for d,r in store.iterrows()])
