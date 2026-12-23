@@ -10,9 +10,9 @@ import pytest
 import build_site
 from edge.backtest import entry_range, simulate
 from edge.calendar import sessions
-from edge.data import universe
+from edge.data import get_prices, universe
 from edge.research import COSTS, verdict
-from edge.strategy import Config
+from edge.strategy import Config, clean, features_from_closes, signals
 
 DAYS = sessions('2026-01-05', '2026-03-31')
 CFG = Config()
@@ -101,6 +101,22 @@ def test_open_position_is_empty_when_nothing_is_held():
     for sig in (ready(f, (0, 'LONG', 100., 97.)), ready(f, (2, 'LONG', 90., 88.)), ready(f)):
         sig = sig if len(sig) else pd.DataFrame(columns=['date', 'side', 'score', 'state', 'close', 'stop'])
         assert simulate(f, sig, session_index=f.index).attrs['open'] is None
+
+
+def test_a_day_without_a_real_open_gives_no_signal():
+    """The phone says so on half-days: take real signal days and leave only the close, as Yahoo does."""
+    bench, days = clean(get_prices('^HSI')).close, 0
+    for ticker in ('0700.HK', '9988.HK', '1088.HK'):
+        raw = get_prices(ticker)
+        sig = signals(features_from_closes(raw, bench))
+        for d in sig.date[sig.state.eq('READY')][-3:]:
+            f = raw.copy()
+            f.loc[d, ['open', 'high', 'low', 'close', 'volume']] = [f.at[d, 'close']] * 4 + [0.]
+            now = signals(features_from_closes(f, bench, half_days=pd.DatetimeIndex([d])))
+            now = now[now.date.eq(d)]
+            assert len(now) and not now.state.eq('READY').any() and now.failed_gates.str.contains('trigger').all()
+            days += 1
+    assert days >= 3
 
 
 def test_chart_marks_only_the_first_day_of_a_repeated_signal():

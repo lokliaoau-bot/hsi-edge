@@ -5,13 +5,17 @@ import os
 import re
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 import build_site
+from edge.backtest import simulate
 from edge.calendar import half_days, snapshot_window
 from edge.scanner import scan_market as real_scan
+from edge.strategy import Config
+from test_signal_plan import bars, ready
 
 DAY = '2026-12-23'                                      # Wednesday; the next session, 24 December, closes at noon
 EVENING, OPEN, CLOSED = '2026-12-23T12:00:00Z', '2026-12-24T02:00:00Z', '2026-12-24T05:00:00Z'
@@ -106,9 +110,39 @@ def test_card_says_when_to_buy_and_when_to_sell(live, phone):
     buy, sell = phone(live, "return $('ready').kids.map(c=>c.seen)")
     lo, hi = live['rank'][0]['open_range']
     assert f'什么时候买\n12 月 24 日开盘。开盘价在 {lo:.2f} 到 {hi:.2f} 之间才买，超出就放弃。' in buy and '那天只开半天' in buy
-    assert re.search(r'什么时候卖\n+跌到 95\.00：止损，约亏 5\.0%\n涨到 115\.00：到目标，约赚 15\.0%\n拿满 20 个交易日', buy)
+    assert re.search(r'什么时候卖\n+跌到 95\.00：止损，约亏 5\.0%\n涨到 115\.00：到目标，约赚 15\.0%（按 100\.00 买入算）\n拿满 20 个交易日', buy)
+    assert f'{lo:.2f} 买入，目标是 {lo + 3 * (lo - 95):.2f}；{hi:.2f} 买入，目标是 {hi + 3 * (hi - 95):.2f}。' in buy
     assert '500 股约 50,000 港元。止损约亏 2,500 港元，到目标约赚 7,500 港元' in buy
     assert re.search(r'什么时候买回\n+涨到 105\.00：止损，约亏 5\.0%\n跌到 85\.00：到目标，约赚 15\.0%', sell)
+
+
+def test_every_stock_marked_as_a_signal_carries_the_record(live, phone):
+    """Codex on PR #20: search results and the full list say "买入信号" too, not only the big cards."""
+    held = dict(status='HELD', side='LONG', signal_date='2026-12-21', entry_date='2026-12-22', entry=99, stop=94.5, target=112.5, sessions=2, ret=.01)
+    live['stocks']['1088.HK']['follow'] = [held]
+    marked, earlier, own = phone(live, """const out=[],look=()=>{for(const id of['v-radar','v-stock'])
+          for(const c of $(id).all(e=>['card','stock'].some(k=>e.classList.contains(k))))if(c.all(e=>['buy','sell'].some(k=>e.classList.contains(k))).length)out.push(c.seen)};
+        look();S.all=true;list();look();for(const q of['腾讯','9988']){S.q=q;list();look()}
+        for(const t of['0700','9988']){go('#stock-'+t);look()}
+        go('#stock-1088');return[out,seen('follow'),$('setup').kids[$('setup').kids.length-1].seen]""")
+    assert len([t for t in marked if '收盘 100.00' in t]) >= 4            # rows of the full list and of both searches
+    assert '▲ 买入信号' in own
+    for text in marked + [earlier, own]:
+        assert re.search('照这套规则(买|做空|做)过 \\d+ 次', text) and '平均每次亏' in text and '不是买卖建议' in text, text
+
+
+def test_target_follows_the_price_really_paid(live, phone):
+    """Codex on PR #20: the rule sets the target from the fill, so a gap at the open moves it."""
+    cases = []
+    for side, stop, opens in (('LONG', 97., (98.6, 100., 102.)), ('SHORT', 103., (98., 100., 101.4))):
+        for price in opens:
+            f = bars([100., price])
+            held = simulate(f, ready(f, (0, side, 100., stop)), replace(Config(), reward_r=build_site.PLAN_REWARD), session_index=f.index).attrs['open']
+            cases.append((held['entry'], held['stop'], held['target']))
+    got = phone(live, f"return {json.dumps(cases)}.map(([paid,stop])=>aim(paid,stop))")
+    assert got == pytest.approx([target for *_, target in cases]) and max(got) > 117   # 109 from the signal close
+    paid = "go('#stock-0700');const box=$('sizer').all(e=>e.tag==='input');box[2].value='102';box[3].value='95';box[3].fire('input');return seen('sizer')"
+    assert '照规则，102.00 买入的目标价是 123.00。' in phone(live, paid)
 
 
 def test_late_signal_names_the_day_the_rule_already_bought(live, phone):
@@ -150,6 +184,18 @@ def test_headline_counts_stocks_not_rows(live, phone):
     assert phone(live, tiles)[1] == ['1', '1', '1']                                 # a signal is not also "waiting"
     live['rank'] = live['rank'][2:4]
     assert phone(live, tiles) == ['没有买入信号，也没有卖出信号\n', ['0', '0', '1']]
+
+
+def test_half_day_says_why_there_is_no_signal(live, phone):
+    live['rank'] = live['rank'][2:]
+    text = "go('#stock-1088');return[seen('headline'),seen('setup')]"
+    head, stock = phone(live, text)
+    assert '没有信号很正常' in head and '只开半天' not in head + stock and '还没有。要等一天收涨，而且收盘高于开盘' in stock
+    for s in live['stocks'].values():
+        s['bars']['est'][-1] = 1                        # one price for the whole day, as Yahoo sends it
+    head, stock = phone(live, text)
+    assert '12 月 23 日只开半天，数据源没有真实的开盘价' in head and '这天不会有新信号' in head and '没有信号很正常' not in head
+    assert '12 月 23 日只开半天，没有真实的开盘价，没法判断。要等一天收涨' in stock
 
 
 def test_stock_page_shows_both_sides_signal_first(live, phone):
