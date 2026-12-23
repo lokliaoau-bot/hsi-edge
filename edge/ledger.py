@@ -19,6 +19,7 @@ import csv
 import hashlib
 import io
 import json
+import shutil
 import subprocess
 import tempfile
 import uuid
@@ -36,7 +37,8 @@ class LedgerError(RuntimeError):
 
 
 def _git(cwd, *args, check=True):
-    r = subprocess.run(['git', *args], cwd=cwd, capture_output=True, text=True)
+    # Results are checked by hash, so git must not rewrite line endings (the Windows default does).
+    r = subprocess.run(['git', '-c', 'core.autocrlf=false', *args], cwd=cwd, capture_output=True, encoding='utf-8')
     if check and r.returncode:
         raise LedgerError(f"git {' '.join(args[:2])} 失败：{(r.stderr or r.stdout).strip()[:300]}")
     return r
@@ -69,7 +71,7 @@ class Ledger:
             _git(work, 'rm', '-rfq', '--cached', '.')
             for p in work.iterdir():
                 if p.name != '.git':
-                    subprocess.run(['rm', '-rf', str(p)], check=True)
+                    shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()
         return work
 
     def _cleanup(self, work: Path):

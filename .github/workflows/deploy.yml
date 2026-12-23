@@ -6,8 +6,10 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "40 10 * * 1-5"   # 香港 18:40（Yahoo 日线通常已更新）
-    - cron: "40 13 * * 1-5"   # 香港 21:40 再试一次
+    # GitHub 会晚启动定时任务：2026-12-14 至 12-22 的 14 次实测晚了约 5–21 小时，常常拖过香港午夜。
+    # 所以排早一点。拖过午夜后 Yahoo 会清空恒指当天的日线，由 edge/data.py 的 _index_closes 补。
+    - cron: "17 9 * * 1-5"    # 香港 17:17（收盘竞价 16:08 结束，Yahoo 报价延迟约 15 分钟）
+    - cron: "47 12 * * 1-5"   # 香港 20:47 再试一次
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,14 +23,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: 读取前瞻记录（只读，用来在手机版显示记录了多少天）
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         continue-on-error: true
         with:
           ref: journal
           path: journal
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
           cache: pip
@@ -65,8 +67,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         with:
           ref: journal
           path: journal
@@ -74,7 +76,7 @@ jobs:
         with:
           name: journal-input
           path: build
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
       - name: 追加今天的候选（只用 Python 标准库）

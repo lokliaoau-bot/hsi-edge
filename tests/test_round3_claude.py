@@ -9,6 +9,7 @@
 import sqlite3
 import sys
 import types
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -54,6 +55,15 @@ def test_half_day_placeholder_is_repaired_not_suspension():
     assert r.at[d, 'close'] == f.at[d, 'close']           # the real close is kept
     assert r.at[d, 'high'] > r.at[d, 'low']               # estimated range
     assert not r.drop(d).est_bar.any()
+
+
+def test_repair_accepts_the_whole_number_volumes_yahoo_sends():
+    """Pandas will refuse to write an estimate into an integer column. Until then every stock printed a warning."""
+    f, days = placeholder(synthetic('0700.HK'), '2025-12-24'), half_days()
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', FutureWarning)
+        r = repair_volume_defects(f.astype({'volume': 'int64'}), days)
+    pd.testing.assert_frame_equal(r, repair_volume_defects(f, days))
 
 
 def test_unchanged_flat_bar_on_full_session_stays_suspension():

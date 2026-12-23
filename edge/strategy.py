@@ -102,6 +102,7 @@ def repair_volume_defects(f, half_days=()):
     rng_med = (f.high - f.low)[real].rolling(20, min_periods=5).median().reindex(f.index).ffill()
     ok = cand & vol_med.gt(0) & rng_med.notna()
     half = .25 * rng_med[ok]
+    f['volume'] = f.volume.astype(float)                        # estimates are not whole numbers
     f.loc[ok, 'volume'] = .5 * vol_med[ok]
     f.loc[ok, 'high'] = f.close[ok] + half
     f.loc[ok, 'low'] = (f.close[ok] - half).clip(lower=f.close[ok] * .5)
@@ -111,11 +112,15 @@ def repair_volume_defects(f, half_days=()):
 
 
 def features(frame, benchmark, cfg=Config(), half_days=None):
+    return features_from_closes(frame, clean(benchmark).close, cfg, half_days)
+
+
+def features_from_closes(frame, bench, cfg=Config(), half_days=None):
+    """Compute features with the same validated HSI closes for every stock."""
     if half_days is None:
         from .calendar import half_days as scheduled
         half_days = scheduled()
     f = repair_volume_defects(clean(frame), half_days)
-    bench = clean(benchmark).close
     b = bench.reindex(f.index)
     # Keep real session gaps visible: no signal on a broken trailing 60-session window.
     from .calendar import sessions

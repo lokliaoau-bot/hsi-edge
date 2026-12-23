@@ -15,12 +15,20 @@ def half_days():
     """Scheduled HKEX half-day sessions (Christmas Eve, New Year's Eve, Lunar New Year's Eve)."""
     return calendar().early_closes
 
+SETTLE=pd.Timedelta(minutes=30)
+
+
 def last_completed(now=None):
+    """Latest session whose closing price is final.
+
+    For half an hour after the close the daily bar still holds the last trade before the closing auction:
+    on 2026-12-23 the index read 22613.31 at 16:05 and closed at 22593.49 at 16:08, and quotes are delayed.
+    A build in that window would publish, and journal for good, a wrong close."""
     now=pd.Timestamp.now(tz='UTC') if now is None else pd.Timestamp(now)
     if now.tzinfo is None: raise ValueError('now must be timezone-aware')
     day=now.tz_convert('Asia/Hong_Kong').tz_localize(None).normalize()
     cal=calendar(); candidate=cal.date_to_session(day,direction='previous')
-    if now < cal.session_close(candidate): candidate=cal.previous_session(candidate)
+    if now < cal.session_close(candidate)+SETTLE: candidate=cal.previous_session(candidate)
     return candidate
 
 

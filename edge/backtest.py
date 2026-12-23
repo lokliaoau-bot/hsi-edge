@@ -1,4 +1,5 @@
 """Conservative daily-bar execution research. No broker orders."""
+import math
 from numbers import Real
 
 import numpy as np
@@ -25,8 +26,26 @@ def _valid_bar(bar):
         o,h,l,c,v = map(float, values)
     except (KeyError, TypeError, ValueError, OverflowError):
         return False
-    return bool(np.isfinite([o,h,l,c,v]).all() and min(o,h,l,c)>0 and v>=0
+    return bool(all(map(math.isfinite, (o,h,l,c,v))) and min(o,h,l,c)>0 and v>=0
                 and h>=max(o,l,c) and l<=min(o,h,c))
+
+
+def _bars(f, cal, trail):
+    """bar(k) = the fields of session cal[k] that simulate() reads, or None without a bar that day.
+
+    Plain arrays instead of f.loc[day]: building a pandas row for every bar took most of the run time."""
+    fields=[(c,f[c].to_numpy()) for c in ('open','high','low','close','volume','est_bar','est_uncertain',trail) if c in f.columns]
+    at=f.index.get_indexer(cal)
+    return lambda k: {c:v[at[k]] for c,v in fields} if at[k]>=0 else None
+
+
+def entry_range(close, stop, side, cfg=Config(), slippage_bps=10., max_gap_pct=.03):
+    """(low, high): the next opens that simulate() fills after a signal; it skips any other open.
+
+    The gap from the signal close and the stop distance from the fill both limit it. side: 1 long, -1 short."""
+    slip=slippage_bps/10000
+    a,b=sorted(stop/(1-side*p)/(1+side*slip) for p in (cfg.min_stop_pct,cfg.max_stop_pct))
+    return max(a,close*(1-max_gap_pct)), min(b,close*(1+max_gap_pct))
 
 
 EXIT_RULES=('fixed','ma10','ma20')
@@ -35,6 +54,7 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
     """T+1 scheduled session; audit every READY. Missing in-position bar blocks subsequent trades.
     Known zero volume is suspension: do not fill; expiry queues next tradable open.
     Unresolved trades are not counted as completed, never silently discarded.
+    attrs['open'] is the position still held on the last bar, or None. It has no result yet.
 
     exit_rule (H07, research/PREREGISTRATION.md): 'fixed' = stop, target cfg.reward_r, time (B3 default).
     'ma10'/'ma20' = no target; after any close beyond the moving average against the trade
@@ -48,19 +68,21 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
     trail=None if exit_rule=='fixed' else exit_rule
     if trail and trail not in f.columns: raise ValueError(f'{trail} column required for exit rule {exit_rule}')
     if type(horizon) is not int or horizon<1 or not all(map(_number, vals)) or not all(np.isfinite(vals)) or min(vals)<0 or slippage_bps>=10000: raise ValueError('Invalid execution parameters')
-    rows=[]; audit=[]; free_at=pd.Timestamp.min; blocked=False
+    rows=[]; audit=[]; free_at=pd.Timestamp.min; blocked=False; held=None
     if not f.index.is_monotonic_increasing or not f.index.is_unique: raise ValueError('Invalid bar index')
     cal=pd.DatetimeIndex(session_index) if session_index is not None else (sessions(f.index[0],f.index[-1]) if len(f) else pd.DatetimeIndex([]))
     if not cal.is_unique or not cal.is_monotonic_increasing: raise ValueError('Invalid session index')
     ready = sig.loc[sig.state.eq('READY')].copy()
     ready['date'] = pd.to_datetime(ready.date, errors='coerce')
-    if ready.duplicated(['date','side']).any():
-        raise ValueError('duplicate READY within one instrument')
-    ready = ready.sort_values(['date','score'], ascending=[True,False])
-    for r in ready.itertuples():
-        d=pd.Timestamp(r.date); side={'LONG':1,'SHORT':-1}.get(r.side)
+    if len(ready)>1:
+        if ready.duplicated(['date','side']).any():
+            raise ValueError('duplicate READY within one instrument')
+        ready = ready.sort_values(['date','score'], ascending=[True,False])
+    bar_at=_bars(f,cal,trail)
+    for d,label,score,close,stop in zip(ready.date,ready.side,ready.score,ready.close,ready.stop):
+        d=pd.Timestamp(d); side={'LONG':1,'SHORT':-1}.get(label)
         def record(status,reason,entry_date=pd.NaT):
-            audit.append(dict(signal_date=d,side=r.side,status=status,reason=reason,entry_date=entry_date))
+            audit.append(dict(signal_date=d,side=label,status=status,reason=reason,entry_date=entry_date))
         if start is not None and d<pd.Timestamp(start): record('SKIPPED','BEFORE_START'); continue
         if blocked: record('SKIPPED','UNRESOLVED_POSITION'); continue
         if side is None or d not in cal or d not in f.index: record('SKIPPED','INVALID_SIGNAL'); continue
@@ -68,19 +90,19 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
         if j>=len(cal): record('PENDING','AWAITING_NEXT_SESSION'); continue
         entry_date=cal[j]
         if entry_date<=free_at: record('SKIPPED','OVERLAP',entry_date); continue
-        if entry_date not in f.index: record('SKIPPED','MISSING_ENTRY_BAR',entry_date); continue
-        bar=f.loc[entry_date]
+        bar=bar_at(j)
+        if bar is None: record('SKIPPED','MISSING_ENTRY_BAR',entry_date); continue
         if not _valid_bar(bar): record('SKIPPED','INVALID_ENTRY_BAR',entry_date); continue
-        raw=float(bar.open); slip=slippage_bps/10000
-        if bar.volume<=0: record('SKIPPED','SUSPENDED_ENTRY',entry_date); continue
+        raw=float(bar['open']); slip=slippage_bps/10000
+        if bar['volume']<=0: record('SKIPPED','SUSPENDED_ENTRY',entry_date); continue
         # Repaired half-day placeholder: the real open is unknown, so no fill is assumed.
         if bar.get('est_bar',False) or bar.get('est_uncertain',False):
             record('SKIPPED','ESTIMATED_ENTRY_BAR',entry_date)
             continue
         try:
-            if any(isinstance(p, (bool, np.bool_)) for p in (r.close, r.stop)):
+            if any(isinstance(p, (bool, np.bool_)) for p in (close, stop)):
                 raise ValueError('boolean price')
-            close, stop = float(r.close), float(r.stop)
+            close, stop = float(close), float(stop)
         except (TypeError, ValueError, OverflowError):
             record('SKIPPED','INVALID_PRICE',entry_date)
             continue
@@ -92,11 +114,10 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
         if trail is None and (not np.isfinite(target) or target<=0): record('SKIPPED','INVALID_TARGET',entry_date); continue
         expiry=j+horizon-1; exit_raw=None; reason='END_OF_DATA'; trend_exit=False
         for k in range(j,len(cal)):
-            day=cal[k]
-            if day not in f.index: reason='MISSING_HELD_BAR'; break
-            bar=f.loc[day]
+            bar=bar_at(k)
+            if bar is None: reason='MISSING_HELD_BAR'; break
             if not _valid_bar(bar): reason='INVALID_HELD_BAR'; break
-            if bar.volume<=0: continue
+            if bar['volume']<=0: continue
             # Unchanged half-day bar may be a suspension: assume no exit that day (as for volume 0).
             if bool(bar.get('est_uncertain',False)): continue
             # Estimated half-day bar: only the close is real; never trade on the estimated range.
@@ -104,7 +125,8 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
             # opening print; an estimated half-day bar has none, so the trade stays unresolved instead of
             # assuming a price.
             if trail is not None and bool(bar.get('est_bar',False)) and (trend_exit or k>expiry): reason='UNKNOWN_TREND_EXIT_OPEN'; break
-            o,h,l=(bar.close,)*3 if bool(bar.get('est_bar',False)) else (bar.open,bar.high,bar.low)
+            o,h,l,c=(bar[x] for x in ('open','high','low','close'))
+            if bool(bar.get('est_bar',False)): o=h=l=c
             if side*(o-stop)<=0: exit_raw=o; reason='STOP_GAP'; break
             if trend_exit: exit_raw=o; reason='TREND'; break
             if side*(o-target)>=0: exit_raw=target; reason='TARGET'; break
@@ -113,21 +135,23 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
             target_hit=h>=target if side==1 else l<=target
             if stop_hit: exit_raw=stop; reason='STOP'; break
             if target_hit: exit_raw=target; reason='TARGET'; break
-            if k==expiry: exit_raw=bar.close; reason='TIME'; break
+            if k==expiry: exit_raw=c; reason='TIME'; break
             if trail is not None:
                 try: ma=float(bar[trail])
                 except (TypeError, ValueError, OverflowError): ma=np.nan   # pd.NA, text: not a usable MA
                 if not np.isfinite(ma) or ma<=0: reason='INVALID_TREND_MA'; break
-                if side*(bar.close-ma)<0: trend_exit=True
+                if side*(c-ma)<0: trend_exit=True
         if exit_raw is None:
-            record('UNRESOLVED',reason,entry_date); blocked=True; continue
+            record('UNRESOLVED',reason,entry_date); blocked=True
+            if reason=='END_OF_DATA': held=dict(signal_date=d,entry_date=entry_date,side=label,entry=entry,stop=stop,target=target,sessions=len(cal)-j)
+            continue
         exit_price=exit_raw*(1-side*slip); exit_date=cal[k]
         days=(exit_date-entry_date).days+1
         cost=(entry+exit_price)*fee_bps/10000+entry*annual_carry*days/365
         pnl=side*(exit_price-entry)-cost
-        rows.append(dict(signal_date=d,entry_date=entry_date,exit_date=exit_date,side=r.side,score=r.score,entry=entry,stop=stop,target=target,exit=exit_price,reason=reason,net_r=pnl/risk,net_return=pnl/entry,days=days))
+        rows.append(dict(signal_date=d,entry_date=entry_date,exit_date=exit_date,side=label,score=score,entry=entry,stop=stop,target=target,exit=exit_price,reason=reason,net_r=pnl/risk,net_return=pnl/entry,days=days))
         free_at=exit_date; record('CLOSED',reason,entry_date)
-    out=pd.DataFrame(rows,columns=COLS); out.attrs['audit']=pd.DataFrame(audit,columns=AUDIT); return out
+    out=pd.DataFrame(rows,columns=COLS); out.attrs.update(audit=pd.DataFrame(audit,columns=AUDIT),open=held); return out
 
 def metrics(trades):
     audit=trades.attrs.get('audit',pd.DataFrame(columns=AUDIT)); unresolved=int(audit.status.eq('UNRESOLVED').sum())
