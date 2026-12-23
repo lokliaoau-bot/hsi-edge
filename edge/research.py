@@ -70,23 +70,24 @@ def summarize(tr: pd.DataFrame) -> dict:
 
 def reconcile(ready, trades):
     """Bind one simulate() audit to one ticker. Refuse silent attrition and orphan exits."""
-    keys = ['signal_date', 'side']
     audit = trades.attrs['audit']
-    source = ready.loc[ready.state.eq('READY'), ['date','side']].rename(columns={'date':'signal_date'})
+    source = ready.loc[ready.state.eq('READY')]
 
-    def ids(table):
-        if table[keys].isna().any().any() or table.duplicated(keys).any():
+    def keyed(dates, sides, values):
+        table = dict(zip(zip(dates, sides), values))
+        if len(table) != len(dates) or any(pd.isna(d) or pd.isna(s) for d, s in table):
             raise ValueError('missing or duplicate signal')
-        return set(table[keys].itertuples(index=False, name=None))
+        return table
 
-    if (ids(source) != ids(audit) or ids(audit.loc[audit.status.eq('CLOSED')]) != ids(trades)
+    signals = keyed(source.date, source.side, source.side)
+    logged = keyed(audit.signal_date, audit.side, zip(audit.status, audit.entry_date))
+    filled = keyed(trades.signal_date, trades.side, trades.entry_date)
+    closed = {key: entry for key, (status, entry) in logged.items() if status == 'CLOSED'}
+    if (signals.keys() != logged.keys() or closed.keys() != filled.keys()
             or not audit.status.isin(['CLOSED','UNRESOLVED','SKIPPED','PENDING']).all()):
         raise ValueError('execution ledger mismatch')
-    if len(trades):
-        entry = trades.set_index(keys).entry_date
-        logged = audit.loc[audit.status.eq('CLOSED')].set_index(keys).entry_date.reindex(entry.index)
-        if entry.isna().any() or not entry.eq(logged).all():
-            raise ValueError('entry mismatch')
+    if any(pd.isna(entry) or entry != closed[key] for key, entry in filled.items()):
+        raise ValueError('entry mismatch')
     return Counter(audit.status)
 
 
