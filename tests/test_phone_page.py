@@ -127,8 +127,11 @@ def test_every_stock_marked_as_a_signal_carries_the_record(live, phone):
         go('#stock-1088');return[out,seen('follow'),$('setup').kids[$('setup').kids.length-1].seen]""")
     assert len([t for t in marked if '收盘 100.00' in t]) >= 4            # rows of the full list and of both searches
     assert '▲ 买入信号' in own
+    record = live['research']['h20_r3']
+    assert len({record[k]['n'] for k in ('all', 'long', 'short')}) == 3           # otherwise a mix-up would not show
     for text in marked + [earlier, own]:
-        assert re.search('照这套规则(买|做空|做)过 \\d+ 次', text) and '平均每次亏' in text and '不是买卖建议' in text, text
+        did, side = ('做', 'all') if '之前的信号' in text else ('买', 'long') if '▲ 买入信号' in text else ('做空', 'short')
+        assert f"照这套规则{did}过 {record[side]['n']} 次" in text and '平均每次亏' in text and '不是买卖建议' in text, text
 
 
 def test_target_follows_the_price_really_paid(live, phone):
