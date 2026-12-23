@@ -39,12 +39,22 @@ def _bars(f, cal, trail):
     return lambda k: {c:v[at[k]] for c,v in fields} if at[k]>=0 else None
 
 
+def entry_range(close, stop, side, cfg=Config(), slippage_bps=10., max_gap_pct=.03):
+    """(low, high): the next opens that simulate() fills after a signal; it skips any other open.
+
+    The gap from the signal close and the stop distance from the fill both limit it. side: 1 long, -1 short."""
+    slip=slippage_bps/10000
+    a,b=sorted(stop/(1-side*p)/(1+side*slip) for p in (cfg.min_stop_pct,cfg.max_stop_pct))
+    return max(a,close*(1-max_gap_pct)), min(b,close*(1+max_gap_pct))
+
+
 EXIT_RULES=('fixed','ma10','ma20')
 
 def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., annual_carry=0.05, max_gap_pct=.03, start=None, session_index=None, exit_rule='fixed'):
     """T+1 scheduled session; audit every READY. Missing in-position bar blocks subsequent trades.
     Known zero volume is suspension: do not fill; expiry queues next tradable open.
     Unresolved trades are not counted as completed, never silently discarded.
+    attrs['open'] is the position still held on the last bar, or None. It has no result yet.
 
     exit_rule (H07, research/PREREGISTRATION.md): 'fixed' = stop, target cfg.reward_r, time (B3 default).
     'ma10'/'ma20' = no target; after any close beyond the moving average against the trade
@@ -58,7 +68,7 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
     trail=None if exit_rule=='fixed' else exit_rule
     if trail and trail not in f.columns: raise ValueError(f'{trail} column required for exit rule {exit_rule}')
     if type(horizon) is not int or horizon<1 or not all(map(_number, vals)) or not all(np.isfinite(vals)) or min(vals)<0 or slippage_bps>=10000: raise ValueError('Invalid execution parameters')
-    rows=[]; audit=[]; free_at=pd.Timestamp.min; blocked=False
+    rows=[]; audit=[]; free_at=pd.Timestamp.min; blocked=False; held=None
     if not f.index.is_monotonic_increasing or not f.index.is_unique: raise ValueError('Invalid bar index')
     cal=pd.DatetimeIndex(session_index) if session_index is not None else (sessions(f.index[0],f.index[-1]) if len(f) else pd.DatetimeIndex([]))
     if not cal.is_unique or not cal.is_monotonic_increasing: raise ValueError('Invalid session index')
@@ -132,14 +142,16 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
                 if not np.isfinite(ma) or ma<=0: reason='INVALID_TREND_MA'; break
                 if side*(c-ma)<0: trend_exit=True
         if exit_raw is None:
-            record('UNRESOLVED',reason,entry_date); blocked=True; continue
+            record('UNRESOLVED',reason,entry_date); blocked=True
+            if reason=='END_OF_DATA': held=dict(signal_date=d,entry_date=entry_date,side=label,entry=entry,stop=stop,target=target,sessions=len(cal)-j)
+            continue
         exit_price=exit_raw*(1-side*slip); exit_date=cal[k]
         days=(exit_date-entry_date).days+1
         cost=(entry+exit_price)*fee_bps/10000+entry*annual_carry*days/365
         pnl=side*(exit_price-entry)-cost
         rows.append(dict(signal_date=d,entry_date=entry_date,exit_date=exit_date,side=label,score=score,entry=entry,stop=stop,target=target,exit=exit_price,reason=reason,net_r=pnl/risk,net_return=pnl/entry,days=days))
         free_at=exit_date; record('CLOSED',reason,entry_date)
-    out=pd.DataFrame(rows,columns=COLS); out.attrs['audit']=pd.DataFrame(audit,columns=AUDIT); return out
+    out=pd.DataFrame(rows,columns=COLS); out.attrs.update(audit=pd.DataFrame(audit,columns=AUDIT),open=held); return out
 
 def metrics(trades):
     audit=trades.attrs.get('audit',pd.DataFrame(columns=AUDIT)); unresolved=int(audit.status.eq('UNRESOLVED').sum())

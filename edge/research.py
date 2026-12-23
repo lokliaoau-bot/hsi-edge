@@ -282,40 +282,53 @@ def _valid_stat(stat):
 
 
 def verdict(res: dict, *, mode='live') -> dict:
-    """Plain-language reading of one pooled result. Thresholds fixed here, before any new data."""
+    """Plain-language reading of one pooled result. Thresholds fixed here, before any new data.
+
+    `title` and `plain` say the same as `text` to a reader who knows no statistics (1,000 HKD = 1R)."""
     a, gap = res.get('all', {}), res.get('signal_minus_random', {})
     n, mean, t = a.get('n', 0), a.get('mean'), a.get('t')
     gt = gap.get('t')
+
+    def say(level, title, text, plain=None):
+        return dict(level=level, title=title, text=text, plain=plain or text)
+
     if mode != 'live':
-        return dict(level='none', text='合成演示或未知数据来源，只核对流程，不评价盈利或择时。')
+        return say('none', '演示数据，不评价', '合成演示或未知数据来源，只核对流程，不评价盈利或择时。')
     if (not _valid_stat(a) or not _valid_stat(gap) or gap.get('n', 0) > n
             or not _count(res.get('unresolved', 0))):
-        return dict(level='none', text='统计字段无效或配对数量不一致，暂停判断。')
+        return say('none', '统计有问题，先不判断', '统计字段无效或配对数量不一致，暂停判断。')
     if not n or mean is None:
-        return dict(level='none', text='历史上没有完成的交易，无法评估。')
+        return say('none', '还没有成绩', '历史上没有完成的交易，无法评估。')
     if n < 30:
-        return dict(level='none', text=f'只有 {n} 笔历史交易，样本太少，不下结论。')
+        return say('none', '次数太少，还不能判断', f'只有 {n} 笔历史交易，样本太少，不下结论。')
     if t is None:
         k = a.get('clusters') or 0
         reason = '独立的月份太少' if k < 2 else '无法得到有效的聚类标准误'
-        return dict(level='none', text=f'{n} 笔交易分布在 {k} 个月里，{reason}，不下结论（平均每笔 {mean:+.2f} 倍风险）。')
+        return say('none', '还不能判断', f'{n} 笔交易分布在 {k} 个月里，{reason}，不下结论（平均每笔 {mean:+.2f} 倍风险）。')
     # Apply the existing minimum sample rule to the paired comparison, not just all trades.
     paired_n = gap.get('n', 0)
     if gt is not None and paired_n < 30:
-        return dict(level='none', text=f'历史上平均每笔 {mean:+.2f} 倍风险；只有 {paired_n}/{n} 笔交易具有有效随机对照，配对样本太少，不下择时结论。')
+        return say('none', '还不能判断', f'历史上平均每笔 {mean:+.2f} 倍风险；只有 {paired_n}/{n} 笔交易具有有效随机对照，配对样本太少，不下择时结论。')
+    win = a.get('win_rate')
+    money = (f'照着做过 {n} 次' + ('' if win is None else f'，每 100 次约有 {100 * win:.0f} 次赚钱') +
+             f'。要是每次最多准备亏 1,000 港元，算上手续费平均每次{"亏" if mean < 0 else "赚"} {abs(mean) * 1000:,.0f} 港元')
     beats_random = gt is not None and gt >= 2
     profitable = t is not None and t >= 2 and mean > 0
     if beats_random and res.get('unresolved', 0):
-        return dict(level='none', text='还有持仓结果未确定，只展示已完成样本，不作正面判断。')
+        return say('none', '还不能判断', '还有持仓结果未确定，只展示已完成样本，不作正面判断。')
     if profitable and beats_random:
-        return dict(level='good', text=f'历史上平均每笔赚 {mean:+.2f} 倍风险，且在 {paired_n}/{n} 笔有效配对中明显好于随机进场（t={gt:.1f}）。探索统计有幸存者偏差，只用于观察。')
+        return say('good', '过去赚钱，但仍可能是巧合', f'历史上平均每笔赚 {mean:+.2f} 倍风险，且在 {paired_n}/{n} 笔有效配对中明显好于随机进场（t={gt:.1f}）。探索统计有幸存者偏差，只用于观察。',
+                   money + '，也比随便挑日子进场好。不过用的都是今天还在指数里的股票，成绩会偏好看。')
     if beats_random:
-        return dict(level='mixed', text=f'在 {paired_n}/{n} 笔有效配对中择时比随机进场好（t={gt:.1f}），但扣成本后平均每笔 {mean:+.2f} 倍风险，尚无可靠盈利证据。')
+        return say('mixed', '比随便挑日子好，但没可靠地赚到钱', f'在 {paired_n}/{n} 笔有效配对中择时比随机进场好（t={gt:.1f}），但扣成本后平均每笔 {mean:+.2f} 倍风险，尚无可靠盈利证据。',
+                   money + '。比随便挑日子进场好，但还没有可靠地赚到钱。')
     loses = t is not None and t <= -2
     if gt is not None:
-        comparison = '明显差于随机进场' if gt <= -2 else '与随机进场没有可靠差别'
-        return dict(level='bad' if loses or gt <= -2 else 'none',
-                    text=f'历史上平均每笔 {mean:+.2f} 倍风险' + ('（明显亏钱）' if loses else '') +
-                         f'；在 {paired_n}/{n} 笔有效配对中{comparison}（差 {gap.get("mean", 0):+.2f}，t={gt:.1f}）。目前只能当观察工具，不能当买卖信号。')
-    return dict(level='bad' if loses else 'none',
-                text=f'历史上平均每笔 {mean:+.2f} 倍风险，随机对照不足以给出可靠检验结果。')
+        worse = gt <= -2
+        comparison = '明显差于随机进场' if worse else '与随机进场没有可靠差别'
+        return say('bad' if loses or worse else 'none', '过去不赚钱' if loses else '还不如随便挑日子' if worse else '看不出靠得住',
+                   f'历史上平均每笔 {mean:+.2f} 倍风险' + ('（明显亏钱）' if loses else '') +
+                   f'；在 {paired_n}/{n} 笔有效配对中{comparison}（差 {gap.get("mean", 0):+.2f}，t={gt:.1f}）。目前只能当观察工具，不能当买卖信号。',
+                   money + ('，还不如随便挑日子进场。' if worse else '，和随便挑日子进场没有可靠差别。'))
+    return say('bad' if loses else 'none', '过去不赚钱' if loses else '还不能判断',
+               f'历史上平均每笔 {mean:+.2f} 倍风险，随机对照不足以给出可靠检验结果。', money + '。没有足够的随机对照，不知道是不是运气。')

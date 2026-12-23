@@ -18,12 +18,14 @@ import os
 import shutil
 import subprocess
 import sys
+import unicodedata
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
-from edge.backtest import metrics, simulate
+from edge.backtest import entry_range, metrics, simulate
 from edge.calendar import half_days, journal_window, snapshot_window
 from edge.data import BASIS, ROOT, StaleDataError
 from edge.research import CAVEATS, COSTS, pooled, verdict
@@ -35,6 +37,11 @@ APP_VERSION = '0.4'
 BARS = 120
 HORIZONS = (5, 10, 20)
 REWARDS = (3.0, 5.0)
+PLAN_DAYS, PLAN_REWARD = 20, 3.0               # the exits shown with a signal; same setting as the headline track record
+RECENT = 5                                     # sessions: how long a finished signal stays on the first page
+# HKEX names are in Traditional Chinese; the app and its search are in Simplified. Characters of the 95 names only.
+SIMPLIFIED = str.maketrans('亞倉創動匯國團壽奧娛學實寧師撈攜時東業極樂橋氣潤濟濰爾瑪產發礦網義聯華萬藥製訊設豐車農達遞鉬銀鋁鋪鐵長陽際險電領騰體鴻黃龍',
+                           '亚仓创动汇国团寿奥娱学实宁师捞携时东业极乐桥气润济潍尔玛产发矿网义联华万药制讯设丰车农达递钼银铝铺铁长阳际险电领腾体鸿黄龙')
 OUT = ROOT / 'site'
 # Live release gate: at most this many stocks may lack the latest bar. In the 1,710 cached sessions
 # (2020-01-02..2026-12-11) Yahoo never supplied a bar for 1 stock on 120 days and for 2 stocks on 3 days,
@@ -54,7 +61,7 @@ GATES_ZH = {
     'structure': '回调时收盘穿回突破位太多',
     'trend': '20 日均线方向或 20/50 日均线排列不对',
     'rs20': '20 日相对恒指的强弱方向不对',
-    'trigger': '今天没有出现确认 K 线（阳线且收高 / 阴线且收低）',
+    'trigger': '当天没有出现确认 K 线（阳线且收高 / 阴线且收低）',
     'liquid_calendar': '成交额不足 2000 万港元或近 61 日行情不完整',
     'stop_range': '止损距离不在 1.5%–6% 之间',
     'score': '总分不足 70',
@@ -85,6 +92,44 @@ def git_sha() -> str:
         return 'unknown'
 
 
+def open_range(close, stop, side) -> list[float]:
+    """entry_range() in cents, rounded inwards so that both numbers on the phone are opens the rule accepts."""
+    low, high = entry_range(close, stop, 1 if side == 'LONG' else -1, slippage_bps=COSTS['slippage_bps'])
+    return [math.ceil(round(low * 100, 6)) / 100, math.floor(round(high * 100, 6)) / 100]
+
+
+def follow_up(f: pd.DataFrame, tr: pd.DataFrame) -> list[dict]:
+    """What the rule did with earlier signals: still held, finished within RECENT sessions, or not filled today.
+
+    Read from the same simulate() result as the track record, so "when to sell" on the phone cannot differ
+    from the statistics. Prices are quotes (slippage removed); a finished trade's result includes costs."""
+    slip, last = COSTS['slippage_bps'] / 10000, f.index[-1]
+    quote = lambda price, side: num(price / (1 + side * slip), 3)
+    sign = lambda side: 1 if side == 'LONG' else -1
+    rows = [dict(status='CLOSED', side=r.side, signal_date=day(r.signal_date), entry_date=day(r.entry_date),
+                 entry=quote(r.entry, sign(r.side)), exit_date=day(r.exit_date), exit=quote(r.exit, -sign(r.side)),
+                 reason=r.reason, ret=num(r.net_return))
+            for r in tr.itertuples() if r.exit_date >= f.index[-RECENT:][0]]
+    held = tr.attrs['open']
+    if held:
+        side, entry = sign(held['side']), quote(held['entry'], sign(held['side']))
+        rows.append(dict(status='HELD', side=held['side'], signal_date=day(held['signal_date']), entry_date=day(held['entry_date']),
+                         entry=entry, stop=num(held['stop'], 3), target=num(held['target'], 3), sessions=held['sessions'],
+                         ret=num(side * (f.close.iloc[-1] / entry - 1))))
+    rows += [dict(status='SKIPPED', side=r.side, signal_date=day(r.signal_date), entry_date=day(r.entry_date), reason=r.reason)
+             for r in tr.attrs['audit'].itertuples() if r.status == 'SKIPPED' and r.entry_date == last and r.reason != 'OVERLAP']
+    return rows
+
+
+def first_days(f: pd.DataFrame, sig: pd.DataFrame, since) -> list[dict]:
+    """The first day of every run of consecutive READY days, for the arrows on the chart."""
+    rows = []
+    for side, g in sig[sig.state.eq('READY')].groupby('side'):
+        new = np.diff(f.index.get_indexer(g.date), prepend=-9) > 1
+        rows += [dict(date=day(d), side=side) for d in g.date[new] if d >= since]
+    return rows
+
+
 def stock_payload(f: pd.DataFrame, sig: pd.DataFrame) -> dict:
     t = f.tail(BARS)
     p3 = lambda col: [num(x, 3) for x in col]
@@ -101,6 +146,8 @@ def stock_payload(f: pd.DataFrame, sig: pd.DataFrame) -> dict:
         for rr in REWARDS:
             tr = simulate(f, sig, replace(Config(), reward_r=rr), h, **COSTS)
             audit = tr.attrs['audit']
+            if (h, rr) == (PLAN_DAYS, PLAN_REWARD):
+                follow = follow_up(f, tr)
             bt[f'h{h}_r{int(rr)}'] = dict(
                 metrics={k: (num(v) if isinstance(v, float) else v) for k, v in metrics(tr).items()},
                 # only what the phone UI shows; full detail: research/pooled_backtest.py or webapp.py
@@ -108,7 +155,7 @@ def stock_payload(f: pd.DataFrame, sig: pd.DataFrame) -> dict:
                              net_r=num(r.net_r, 3)) for r in tr.itertuples()],
                 audit=[dict(signal=day(r.signal_date), status=r.status, reason=r.reason)
                        for r in audit.itertuples() if r.status != 'CLOSED'])
-    return dict(bars=bars, signals=signals, bt=bt, est_recent=[day(d) for d in f.index[f.get('est_bar', pd.Series(False, index=f.index))][-6:]])
+    return dict(bars=bars, signals=signals, first_days=first_days(f, sig, t.index[0]), follow=follow, bt=bt)
 
 
 def clean_json(obj):
@@ -194,16 +241,20 @@ def h07_runs(results_dir: Path = RESULTS) -> dict:
 def build(mode: str, refresh: bool, reps: int) -> dict:
     scan = scan_market(mode, refresh=refresh)
     names = pd.read_csv(ROOT / 'data' / 'hkex_securities.csv', dtype={'code': str}).set_index('code')
+    simple = lambda name: unicodedata.normalize('NFKC', name).translate(SIMPLIFIED)
     rank = scan.ranking.copy()
     rows = []
     for r in rank.itertuples():
         info = names.loc[r.code] if r.code in names.index else None
         gates = [g.strip() for g in str(r.failed_gates or '').split(';') if g.strip()]
-        rows.append(dict(ticker=r.ticker, code=r.code, name=None if info is None else info.name_zh, sector=r.sector,
+        rows.append(dict(ticker=r.ticker, code=r.code, name=None if info is None else simple(info.name_zh),
+                         name_hk=None if info is None else info.name_zh, sector=r.sector,
                          side=r.side, state=r.state, score=int(r.score), close=num(r.close), rs20=num(getattr(r, 'rs20', None)),
                          rs60=num(getattr(r, 'rs60', None)), stop=num(getattr(r, 'stop', None)), target=num(getattr(r, 'target', None)),
                          anchor=num(getattr(r, 'anchor', None)), stop_pct=num(getattr(r, 'stop_pct', None)),
                          break_date=day(getattr(r, 'break_date', None)), gates=gates,
+                         rvol=num(getattr(r, 'rvol_break', None), 1), quiet=num(getattr(r, 'pullback_ratio', None), 2),
+                         open_range=open_range(r.close, r.stop, r.side) if r.state == 'READY' else None,
                          board_lot=None if info is None else int(info.board_lot),
                          short_designated=None if info is None else info.short_designated))
     research = {}
@@ -222,8 +273,10 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                   hkex_asof=str(names.as_of.iloc[0]), costs=COSTS,
                   strategy=dict(id=STRATEGY_ID, version=STRATEGY_VERSION, name_zh=STRATEGY_NAME_ZH),
                   journal=journal.summary(JOURNAL_DIR) if mode == 'live' else None,
-                  snapshot=snapshot_window(scan.date)),
+                  snapshot=snapshot_window(scan.date),
+                  plan=dict(days=PLAN_DAYS, reward=PLAN_REWARD)),
         quality=dict(index_repairs=scan.index_repairs, requested=len(scan.requested), covered=len(scan.features), errors=scan.errors,
+                     error_names={t: simple(names.name_zh[t[:-3].zfill(5)]) for t in scan.errors if t[:-3].zfill(5) in names.index},
                      stale=list(scan.stale), failed=list(scan.failed), upcoming_half_days=upcoming),
         rank=rows,
         sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
