@@ -2,6 +2,7 @@ from pathlib import Path
 import sqlite3
 from contextlib import closing
 import hashlib
+import logging
 import numpy as np
 import pandas as pd
 from .hkex import hsi_close, ReportMismatch, ReportUnavailable
@@ -140,6 +141,64 @@ def _index_closes(raw, validated, expected):
     return closes
 
 
+# Yahoo sometimes drops the most recent finished daily row from long-range requests.
+# A fresh, differently ranged DAILY request can recover it without fabricating OHLCV or
+# changing the adjustment basis. Keep this out of the research reader.
+DAILY_RETRY_DAYS = 21
+DAILY_RETRY_MAX_GAP = 5
+DAILY_RETRY_OVERLAP = 3
+DAILY_FIELDS = ['open', 'high', 'low', 'close', 'adj close', 'volume']
+
+
+def _retry_stock_daily(history, raw, validated, expected):
+    """Recover only a blank trailing suffix, from a second bounded Yahoo daily response.
+
+    Require complete real daily bars for the entire missing suffix, and at least three
+    consecutive prior sessions identical in *all six raw fields*, including Adj Close.
+    Also compare every other overlapping date. Never replace valid or contradictory rows,
+    guess an open/volume/adjustment, fetch beyond the frozen cutoff, or reuse stale cache.
+    """
+    if validated.empty:
+        raise ValueError('没有历史日线可核对')
+    previous = validated.index[-1]
+    start = expected - pd.Timedelta(days=DAILY_RETRY_DAYS)
+    planned = sessions(start, expected)
+    missing = planned[planned > previous]
+    if not 1 <= len(missing) <= DAILY_RETRY_MAX_GAP or previous not in planned:
+        raise ValueError('最新日线缺口太长')
+    # Do not reinterpret a nonempty but invalid bar as a missing observation.
+    for day in missing.intersection(raw.index):
+        if not raw.loc[day, ['close', 'adj close']].isna().all():
+            raise ValueError('原日线有价格但校验失败，拒绝替换')
+    if not raw.index.isin(sessions(raw.index[0], expected)).all():
+        raise ValueError('原日线含非交易日')
+    overlap_required = planned[planned <= previous][-DAILY_RETRY_OVERLAP:]
+    if len(overlap_required) != DAILY_RETRY_OVERLAP or not overlap_required.isin(validated.index).all():
+        raise ValueError('原日线近邻不足，无法核对复权口径')
+    recent = _normalize(history(start=start.date().isoformat(),
+                                end=(expected + pd.Timedelta(days=1)).date().isoformat(),
+                                interval='1d', auto_adjust=False, actions=False,
+                                raise_errors=True, timeout=15))
+    if not recent.index.isin(planned).all():
+        raise ValueError('短区间日线返回范围外或非交易日数据')
+    checked = clean(adjust_dividends(recent))
+    if (not checked.index.equals(recent.index) or
+            not missing.isin(checked.index).all() or
+            not overlap_required.isin(checked.index).all()):
+        raise ValueError('短区间仍缺有效日线或核对日')
+    common = recent.index.intersection(raw.index).difference(missing)
+    old_values = numeric_bars(raw.loc[common, DAILY_FIELDS]).to_numpy(dtype=float)
+    new_values = numeric_bars(recent.loc[common, DAILY_FIELDS]).to_numpy(dtype=float)
+    if not np.array_equal(old_values, new_values):
+        raise ValueError('两次 Yahoo 日线的原价、成交量或复权价不一致')
+    combined = pd.concat([raw.loc[~raw.index.isin(missing), DAILY_FIELDS],
+                          recent.loc[missing, DAILY_FIELDS]]).sort_index()
+    clean_combined = clean(adjust_dividends(combined))
+    if not clean_combined.index.equals(validated.index.append(missing)):
+        raise ValueError('合并日线后有效日期不一致')
+    return combined, clean_combined, [str(day.date()) for day in missing]
+
+
 def _check_concurrent_snapshot(conn, ticker, expected):
     newest = conn.execute('SELECT MAX(date) FROM bars WHERE ticker=?', (ticker,)).fetchone()[0]
     if newest is not None and pd.Timestamp(newest) > expected:
@@ -176,7 +235,8 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
                     f.attrs.update(fetched_at=meta[0],source=meta[1],basis=meta[2]); return f
         import yfinance as yf
         end=(expected+pd.Timedelta(days=1)).date().isoformat()
-        raw=_normalize(yf.Ticker(ticker).history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15))
+        history = yf.Ticker(ticker).history
+        raw=_normalize(history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15))
         if len(raw) and raw.index[-1]>expected:
             raise ValueError(f'{ticker}：数据源返回晚于 {expected.date()} 的行情，拒绝混用不同时点快照')
         f=clean(adjust_dividends(raw))
@@ -185,7 +245,15 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
             if closes is not None:
                 _check_concurrent_snapshot(conn, ticker, expected)
                 return closes
-        if f.empty or f.index[-1]!=expected: raise StaleDataError(f'{ticker}：数据源还没有 {expected.date()} 的行情，不用旧数据代替（missing latest completed session）')
+        daily_retry = []
+        if f.empty or f.index[-1] != expected:
+            reason = f'{ticker}：数据源还没有 {expected.date()} 的行情，不用旧数据代替（missing latest completed session）'
+            if ticker == BENCHMARK:
+                raise StaleDataError(reason)
+            try:
+                raw, f, daily_retry = _retry_stock_daily(history, raw, f, expected)
+            except Exception as exc:
+                raise StaleDataError(f'{reason}；短区间重取未通过：{str(exc) or type(exc).__name__}') from exc
         if not f.index.isin(sessions(f.index[0],expected)).all(): raise ValueError('Unexpected non-session bar')
         store=raw.loc[f.index]  # unadjusted values of exactly the validated rows
         fetched=pd.Timestamp.now(tz='UTC').isoformat()
@@ -197,7 +265,12 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
         conn.executemany('INSERT INTO bars (ticker,date,open,high,low,close,volume,adj_close) VALUES (?,?,?,?,?,?,?,?)',
                          [(ticker,d.date().isoformat(),float(r['open']),float(r['high']),float(r['low']),float(r['close']),float(r['volume']),float(r['adj close'])) for d,r in store.iterrows()])
         conn.execute('INSERT OR REPLACE INTO cache_metadata VALUES (?,?,?,?)',(ticker,fetched,'yfinance',BASIS))
-        f.attrs.update(fetched_at=fetched,source='yfinance',basis=BASIS); return f
+        f.attrs.update(fetched_at=fetched,source='yfinance',basis=BASIS)
+        if daily_retry:
+            f.attrs['daily_retry'] = daily_retry
+            logging.getLogger(__name__).warning('%s：Yahoo 短区间重取并核对日线成功：%s',
+                                                ticker, '、'.join(daily_retry))
+        return f
 
 
 def _research_cache(db, ticker, cutoff):
