@@ -40,7 +40,7 @@ def scan(req:ScanRequest):
     try:
         snapshot=None
         result=scan_market(req.mode,req.tickers,req.refresh); snapshot=result
-        return {'mode':result.mode,'date':str(result.date.date()),'requested':len(result.requested),'covered':len(result.features),'errors':result.errors,'rank':records(result.ranking),'sectors':records(result.sectors)}
+        return {'mode':result.mode,'date':str(result.date.date()),'requested':len(result.requested),'covered':len(result.features),'source':result.source,'hkex_close_date':result.hkex_close_date,'errors':result.errors,'rank':records(result.ranking),'sectors':records(result.sectors)}
     except Exception as e: raise HTTPException(400,str(e)) from e
     finally: lock.release()
 def current(ticker):

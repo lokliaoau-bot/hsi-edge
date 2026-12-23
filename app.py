@@ -27,7 +27,7 @@ if 'result' not in st.session_state: st.info('点击开始扫描；默认使用�
 result=st.session_state['result']
 used,date,fs,ss,errors,requested=result.mode,result.date,result.features,result.signals,result.errors,len(result.requested)
 if used!=mode or result.requested!=selected: st.warning('扫描范围或数据模式已改变，请重新扫描。'); st.stop()
-st.write(f'行情截止：{date.date()} ｜ 成功 {len(fs)}/{requested} ｜ 数据：{used}')
+st.write(f'行情截止：{date.date()} ｜ 成功 {len(fs)}/{requested} ｜ 数据：{result.source}')
 if errors:
     with st.expander('缺失或失败股票'): st.json(errors)
 if not fs: st.stop()
