@@ -312,7 +312,7 @@ function planView(r){const L=r.side==='LONG',did=L?'买':'做空',P=D.meta.plan,
 
 function signalCard(r){const k=streak(r),L=r.side==='LONG';
  return h('div',{class:'card lvl-'+(L?'good':'bad')},
-  h('div',{class:'line'},sigBadge(r),h('span',{class:'small '+(planIsDated()?'muted':'warn')},!planIsDated()?'已过时':k.days>1?`第 ${k.days} 天`:'新出现')),
+  h('div',{class:'line'},sigBadge(r),h('span',{class:'small '+(planIsDated()?'muted':'warn')},!planIsDated()?(snapshotState==='offline'||snapshotState==='unknown'?'没法确认':'已过时'):k.days>1?`第 ${k.days} 天`:'新出现')),
   h('div',{class:'line',style:'margin-top:8px'},h('div',{},h('span',{class:'nm'},nameOf(r)),h('span',{class:'cd'},r.code+' · '+r.sector)),h('span',{class:'px'},fmt(r.close))),
   h('p',{class:'small'},`${zhDay(r.break_date)}放量${L?'涨':'跌'}破 ${fmt(r.anchor)}，之后${L?'回落':'反弹'}时成交变少，${zhDay(D.meta.data_date)}又收${L?'涨':'跌'}。`),
   planView(r),h('a',{class:'more',href:link(r.ticker)},'为什么有信号？看解读和走势图'))}
@@ -414,7 +414,7 @@ function stock(){const t=S.ticker||(D.rank.find(r=>r.state==='READY')||D.rank.fi
   h('div',{class:'small muted'},`近 20 天比恒指${more(r.rs20)} · 一手 ${r.board_lot??'—'} 股`,r.name_hk&&r.name_hk!==r.name?` · 港交所名称 ${r.name_hk}`:null,r.short_designated==='Y'?[' · ',term('可以做空',TIP.short)]:null));
  put($('setup'),rows.map(r=>{const L=r.side==='LONG';
   if(r.state==='NO_SETUP')return h('div',{class:'card lvl-none'},sigBadge(r),h('p',{class:'plain'},open?'没有新的信号。之前那次还没结束，看下面。':'最近 15 个交易日没有“放量突破”，也没有“放量跌破”，规则对它没有看法。不用盯着，有信号会出现在“信号”页。'),
-   h('p',{class:'small muted'},b.ma20&&b.ma20[i]!=null?`现在股价在 20 日均线${b.c[i]>=b.ma20[i]?'上面':'下面'}，近 20 天比恒指${more(r.rs20)}。`:null));
+   h('p',{class:'small muted'},b.ma20&&b.ma20[i]!=null?`现在股价在 20 日均线${b.c[i]>=b.ma20[i]?'上面':'下面'}。`:null));
   return h('div',{class:'card lvl-'+(r.state==='READY'?(L?'good':'bad'):'mixed')},h('div',{class:'line'},sigBadge(r),h('span',{class:'small muted'},waiting(r)?`刚${L?'突破':'跌破'}`:r.gates.length?`满足 ${TOTAL-r.gates.length} / ${TOTAL} 项`:`${TOTAL} 项全部满足`)),
    r.state==='READY'?planView(r):h('p',{class:'plain'},`还没有${SIDE[r.side]}信号，先不用动。`,need(r)+'。'),
    h('h3',{},r.state==='READY'?'为什么有信号？':'走到哪一步了？'),story(r),waiting(r)?null:checks(r))}),
@@ -431,7 +431,7 @@ function pastTrades(st){const bt=(st.bt||{})[planKey()]||{trades:[]},all=[...bt.
  const table=rows=>h('table',{},h('thead',{},h('tr',{},['进场日','信号','结果','每冒 1,000 港元'].map(c=>h('th',{},c)))),h('tbody',{},rows.map(x=>h('tr',{},h('td',{},x.entry_date),h('td',{class:x.side==='LONG'?'up':'down'},SIDE[x.side]),h('td',{},EXIT[x.reason]||x.reason),h('td',{class:x.net_r>0?'up':'down'},(x.net_r>0?'赚 ':'亏 ')+Math.round(Math.abs(x.net_r)*1000).toLocaleString())))));
  put($('history'),h('h2',{},'这只股票过去的信号，后来怎样？'),
   all.length?h('p',{class:'plain'},`照规则做过 ${all.length} 次：赚 ${won} 次，亏 ${all.length-won} 次。`+(all.length<30?'次数太少，不能说明这只股票适不适合。':'')):h('p',{class:'muted'},'2020 年以来没有做完的信号。'),
-  all.length?h('div',{class:'scroll'},table(all.slice(0,5))):null,all.length>5?h('details',{},h('summary',{},`看全部 ${all.length} 次`),h('div',{class:'scroll'},table(all.slice(5)))):null)}
+  all.length?h('div',{class:'scroll'},table(all.slice(0,5))):null,all.length>5?h('details',{},h('summary',{},`看更早的 ${all.length-5} 次`),h('div',{class:'scroll'},table(all.slice(5)))):null)}
 
 function positionEstimate(E,R,P,X,L,feeBps,slipBps){
  if(![E,R,P,X,L,feeBps,slipBps].every(Number.isFinite)||E<=0||R<=0||R>1||P<=0||X<=0||P===X||!Number.isSafeInteger(L)||L<1||feeBps<0||slipBps<0||slipBps>=10000)return null;
@@ -505,7 +505,7 @@ function h07View(){const box=$('h07'),P=(D.prereg||{}).h07||{},runs=P.runs||[],g
 
 function stockBtView(){const t=S.ticker,r=D.rank.find(x=>x.ticker===t),st=D.stocks[t],box=$('stockBt');box.style.display=st?'':'none';if(!st)return;
  const bt=st.bt[`h${S.horizon}_r${S.reward}`],m=bt.metrics,tile=(n,label,c)=>h('div',{class:'tile'},h('b',{class:c||''},n),h('span',{},label));
- const kids=[h('h2',{},`${nameOf(r)} 的战绩`),h('p',{class:'small muted'},'用今天成分股的历史行情回推，换上面的卖法会跟着变。样本不足时不能据此判断策略有效性。'),
+ const kids=[h('h2',{},`${nameOf(r)} 的战绩`),h('p',{class:'small muted'},'用现在这批成分股的历史行情回推，换上面的卖法会跟着变。样本不足时不能据此判断策略有效性。'),
   h('div',{class:'tiles'},tile(m.trades,'照做过几次'),tile(pct(m.win_rate,0),'赚钱的比例'),tile(m.mean_r==null?'—':(m.mean_r<0?'−':'+')+Math.round(Math.abs(m.mean_r)*1000),'平均每次赚亏',m.mean_r==null?'':m.mean_r>0?'up':'down'))];
  if(m.small_sample)kids.push(h('p',{class:'small warn'},`只有 ${m.trades} 笔（少于 30 笔），不能据此判断好坏。`));
  if(bt.trades.length)kids.push(h('details',{},h('summary',{},`看全部 ${bt.trades.length} 笔`),h('div',{class:'scroll'},h('table',{},h('thead',{},h('tr',{},['进场','离场','方向','结果','净 R'].map(c=>h('th',{},c)))),h('tbody',{},[...bt.trades].reverse().map(x=>h('tr',{},h('td',{},x.entry_date),h('td',{},x.exit_date),h('td',{class:x.side==='LONG'?'up':'down'},SIDE[x.side]),h('td',{},EXIT[x.reason]||x.reason),h('td',{class:x.net_r>0?'up':'down'},sgn(x.net_r)))))))));
@@ -524,7 +524,7 @@ function about(){const m=D.meta,v=(D.research[planKey()]||{}).verdict||{title:'�
   h('li',{},h('b',{},`信号不等于该下单。这套规则的战绩：${v.title}。`),v.plain,' 把它当成“值得研究”的名单，先看新闻和财报再决定。'),
   h('li',{},h('b',{},'真想试，先算好最多亏多少。'),'个股页的“最多能买多少”会倒推几手。也可以先只记在纸上，不花钱练几个月。')),
   h('p',{class:'small muted'},'颜色：绿 = 涨、买入；红 = 跌、卖出。这是香港的习惯，和 A 股相反。'));
- put($('words'),[['放量突破','成交量明显变大（至少平时的 1.5 倍），收盘价高过之前 20 天的最高价。'],['缩量回落','突破后往回跌一点，但成交变少，说明急着卖的人不多。'],['止损',TIP.stop],['目标',TIP.target],['均线','最近 10、20、50 天收盘价的平均值连成的线。股价在线上面、线往上走，就是大方向向上。'],['做空',TIP.sell],['一手','港股每次最少要买的股数，每只股票不一样。'],['比恒指强 / 弱',TIP.RS],['半日市','平安夜、除夕、年三十只开上午。Yahoo 当天只给收盘价，成交量和高低价是估计的，图上用虚线框标出。']].flatMap(([a,b])=>[h('dt',{},a),h('dd',{},b)]));
+ put($('words'),[['放量突破','成交量明显变大（至少平时的 1.5 倍），收盘价高过之前 20 天的最高价。'],['缩量回落','突破后往回跌一点，但成交变少，说明急着卖的人不多。'],['止损',TIP.stop],['目标',TIP.target],['均线','最近 10、20、50 天收盘价的平均值连成的线。股价在线上面、线往上走，就是大方向向上。'],['做空',TIP.sell],['一手','港股每次最少要买的股数，每只股票不一样。'],['比恒指强 / 弱',TIP.RS],['半日市','平安夜、12 月 31 日和农历年三十只开上午。Yahoo 当天只给收盘价，成交量和高低价是估计的，图上用虚线框标出。']].flatMap(([a,b])=>[h('dt',{},a),h('dd',{},b)]));
  put($('aboutText'),
   h('p',{},'每天港股收盘后，自动检查恒生指数 95 只成分股，找“放量突破后缩量回调”的形态（卖出信号反过来），借鉴 ',term('J Law',TIP.META),' 公开分享的多重优势（METS/META）思路。'),
   h('p',{},'流程：放量突破 20 日高点（或跌破 20 日低点）→ ',term('还在等',TIP.WATCH),' → 3–15 天内缩量回调到突破位和均线附近、趋势和 ',term('相对强弱',TIP.RS),' 方向对、出现确认 K 线 → ',term('信号出现',TIP.READY),'。止损放在回调极值外加 0.25 个 ',term('ATR',TIP.ATR),'，目标 3 倍或 5 倍 ',term('风险（R）',TIP.R),'。'),

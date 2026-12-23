@@ -264,7 +264,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
             res['verdict'] = verdict(res, mode=mode)
             research[f'h{h}_r{int(rr)}'] = res
     now = pd.Timestamp.now(tz='UTC')
-    upcoming = [day(d) for d in half_days() if scan.date < d <= scan.date + pd.Timedelta(days=120)]
+    upcoming = [day(d) for d in half_days() if scan.date < d <= scan.date + pd.Timedelta(120, 'D')]
     payload = dict(
         meta=dict(app=APP_VERSION, mode=mode, data_date=day(scan.date), built_utc=now.isoformat(timespec='seconds'),
                   built_hkt=now.tz_convert('Asia/Hong_Kong').strftime('%Y-%m-%d %H:%M'), code=git_sha(),

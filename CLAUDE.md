@@ -4,7 +4,7 @@
 ## v0.4 已完成（路线图第 0、1 步，PR #2，叠在 PR #1 上）
 - ChatGPT 方法论 v1.0 入库（`METHODOLOGY.md`，正文一字未改、有哈希测试）；Claude 核对附注 `docs/METHODOLOGY_REVIEW.md`（来源和 A01–A14 审计基本属实；J Law 官方术语表没有任何数字）。
 - `RULE_REGISTRY.yaml` 登记基线 B3 的 22 条规则；`research/PREREGISTRATION.md` 写好 H01–H09 状态和 **H07 趋势离场**的完整门槛（第 2 步执行）；`research/TRIALS.csv` 试验记录。
-- 手机版不再说“可进场”，改为“技术条件满足 · 基线规则 B3”，并写明不是 J Law 的规则。
+- 手机版不再说“可进场”，改为“技术条件满足 · 基线规则 B3”，并写明不是 J Law 的规则。（2026-12-23 起按用户决定叫“买入信号 / 卖出信号”，旁边必须带过去的战绩，见 AGENTS.md 第 8 条。）
 - 每日前瞻记录：`edge/journal.py` + `deploy.yml` 的 journal 步骤 → `journal` 分支（只追加，同一交易日只记第一次，拒绝合成数据；缺最新行情不上线时也不记）。84 tests。
 
 ## 路线图（用户 2026-12-12 同意先做 0、1；之后每步一个 PR）

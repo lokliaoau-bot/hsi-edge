@@ -318,7 +318,7 @@ def verdict(res: dict, *, mode='live') -> dict:
         return say('none', '还不能判断', '还有持仓结果未确定，只展示已完成样本，不作正面判断。')
     if profitable and beats_random:
         return say('good', '过去赚钱，但仍可能是巧合', f'历史上平均每笔赚 {mean:+.2f} 倍风险，且在 {paired_n}/{n} 笔有效配对中明显好于随机进场（t={gt:.1f}）。探索统计有幸存者偏差，只用于观察。',
-                   money + '，也比随便挑日子进场好。不过用的都是今天还在指数里的股票，成绩会偏好看。')
+                   money + '，也比随便挑日子进场好。不过用的都是现在还在指数里的股票，成绩会偏好看。')
     if beats_random:
         return say('mixed', '比随便挑日子好，但没可靠地赚到钱', f'在 {paired_n}/{n} 笔有效配对中择时比随机进场好（t={gt:.1f}），但扣成本后平均每笔 {mean:+.2f} 倍风险，尚无可靠盈利证据。',
                    money + '。比随便挑日子进场好，但还没有可靠地赚到钱。')
@@ -328,7 +328,7 @@ def verdict(res: dict, *, mode='live') -> dict:
         comparison = '明显差于随机进场' if worse else '与随机进场没有可靠差别'
         return say('bad' if loses or worse else 'none', '过去不赚钱' if loses else '还不如随便挑日子' if worse else '看不出靠得住',
                    f'历史上平均每笔 {mean:+.2f} 倍风险' + ('（明显亏钱）' if loses else '') +
-                   f'；在 {paired_n}/{n} 笔有效配对中{comparison}（差 {gap.get("mean", 0):+.2f}，t={gt:.1f}）。目前只能当观察工具，不能当买卖信号。',
+                   f'；在 {paired_n}/{n} 笔有效配对中{comparison}（差 {gap.get("mean", 0):+.2f}，t={gt:.1f}）。目前只能当观察工具，不能照着买卖。',
                    money + ('，还不如随便挑日子进场。' if worse else '，和随便挑日子进场没有可靠差别。'))
     return say('bad' if loses else 'none', '过去不赚钱' if loses else '还不能判断',
                f'历史上平均每笔 {mean:+.2f} 倍风险，随机对照不足以给出可靠检验结果。', money + '。没有足够的随机对照，不知道是不是运气。')

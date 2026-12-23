@@ -102,6 +102,7 @@ def repair_volume_defects(f, half_days=()):
     rng_med = (f.high - f.low)[real].rolling(20, min_periods=5).median().reindex(f.index).ffill()
     ok = cand & vol_med.gt(0) & rng_med.notna()
     half = .25 * rng_med[ok]
+    f['volume'] = f.volume.astype(float)                        # estimates are not whole numbers
     f.loc[ok, 'volume'] = .5 * vol_med[ok]
     f.loc[ok, 'high'] = f.close[ok] + half
     f.loc[ok, 'low'] = (f.close[ok] - half).clip(lower=f.close[ok] * .5)

@@ -26,7 +26,7 @@ python build_site.py --mode demo                # 离线合成数据
 `site/index.html` 是单个文件，直接丢进云盘双击也能看。
 上线流程（Claude↔Codex 互审、用户按 Merge 即自动上线、交易日自动刷新）见 `docs/AI_WORKFLOW.md`。
 
-**重要：** 全池回测（`python research/pooled_backtest.py --mode live`）显示现行规则没有择时优势，扣成本后亏钱。工具目前只适合观察，不适合当买卖信号。
+**重要：** 全池回测（`python research/pooled_backtest.py --mode live`）显示现行规则没有择时优势，扣成本后亏钱。手机版上的“买入信号 / 卖出信号”只表示技术条件满足，每张卡片都写着这套规则过去的战绩，不是买卖建议。
 
 ## 方法论和前瞻记录（v0.4）
 - `METHODOLOGY.md`：研发基准（ChatGPT 方法论 v1.0，原文入库）；`docs/METHODOLOGY_REVIEW.md`：Claude 的来源和代码审计核对。
