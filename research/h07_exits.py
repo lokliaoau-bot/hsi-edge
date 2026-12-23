@@ -56,7 +56,7 @@ class Refused(SystemExit):
 
 def git(root: Path, *args: str) -> str | None:
     try:
-        return subprocess.run(['git', *args], cwd=root, capture_output=True, text=True, check=True).stdout
+        return subprocess.run(['git', *args], cwd=root, capture_output=True, encoding='utf-8', check=True).stdout
     except (OSError, subprocess.CalledProcessError):
         return None
 

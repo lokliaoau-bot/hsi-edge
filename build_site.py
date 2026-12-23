@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,7 @@ import pandas as pd
 
 from edge.backtest import metrics, simulate
 from edge.calendar import half_days, journal_window, snapshot_window
-from edge.data import BASIS, ROOT
+from edge.data import BASIS, ROOT, StaleDataError
 from edge.research import CAVEATS, COSTS, pooled, verdict
 from edge import h07, journal
 from edge.scanner import scan_market
@@ -222,7 +223,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                   strategy=dict(id=STRATEGY_ID, version=STRATEGY_VERSION, name_zh=STRATEGY_NAME_ZH),
                   journal=journal.summary(JOURNAL_DIR) if mode == 'live' else None,
                   snapshot=snapshot_window(scan.date)),
-        quality=dict(hkex_close_date=scan.hkex_close_date, requested=len(scan.requested), covered=len(scan.features), errors=scan.errors,
+        quality=dict(index_repairs=scan.index_repairs, requested=len(scan.requested), covered=len(scan.features), errors=scan.errors,
                      stale=list(scan.stale), failed=list(scan.failed), upcoming_half_days=upcoming),
         rank=rows,
         sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
@@ -276,22 +277,33 @@ def write_journal_input(payload: dict, path: Path = JOURNAL_INPUT) -> Path:
     return path
 
 
+def not_published(reason: str) -> int:
+    """One plain line saying why; on GitHub also an annotation, so the run page shows it instead of "exit code 1"."""
+    print(f'NOT PUBLISHED | {reason}')
+    if os.environ.get('GITHUB_ACTIONS') == 'true':
+        text = reason.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+        print(f'::error title=这次没有更新，手机上仍是上一版::{text}')
+    return 1
+
+
 def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument('--mode', choices=['demo', 'live'], default='live')
     p.add_argument('--refresh', action='store_true')
     p.add_argument('--reps', type=int, default=5, help='random-control replicates per trade (0 = skip)')
     a = p.parse_args()
-    payload = build(a.mode, a.refresh, a.reps)
+    try:
+        payload = build(a.mode, a.refresh, a.reps)
+    except StaleDataError as exc:              # the index itself cannot be verified
+        return not_published(str(exc))
     q = payload['quality']
-    if q.get('hkex_close_date'):
+    if q.get('index_repairs'):
         print(payload['meta']['source'])
     problem = release_problem(payload)
     if problem:                                # no site, no journal input: the deploy and journal jobs stop
-        print(f"NOT PUBLISHED | {payload['meta']['data_date']} | {q['covered']}/{q['requested']} covered | {problem}")
         for t in q.get('stale', []) + q.get('failed', []):
             print(f'  stale/failed: {t}: {q["errors"].get(t, "")}')
-        return 1
+        return not_published(f"{payload['meta']['data_date']} | {q['covered']}/{q['requested']} covered | {problem}")
     out = write_site(payload)
     if a.mode == 'live':                       # synthetic data never goes into the journal
         write_journal_input(payload, JOURNAL_INPUT)

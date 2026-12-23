@@ -11,8 +11,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
           cache: pip
@@ -29,8 +29,8 @@ jobs:
     timeout-minutes: 10
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
           cache: pip
@@ -43,4 +43,23 @@ jobs:
           for t in ['^HSI', '0700.HK']:
               f = get_prices(t, mode='live', refresh=True)
               print(t, len(f), 'bars, last', f.index[-1].date(), 'close', round(float(f['close'].iloc[-1]), 2))
+          PY
+      - name: 恒指收盘的两个备用来源（港交所日报、Yahoo 小时线）
+        run: |
+          python - <<'PY'
+          import pandas as pd
+          from edge.calendar import last_completed, sessions
+          from edge.data import _hourly_close, get_prices
+          from edge.hkex import hsi_close
+          closes = get_prices('^HSI', mode='live', refresh=True)
+          print('日线缺的收盘，由谁补：', closes.attrs.get('index_repairs', '没有缺'))
+          closes, end = closes.close, last_completed()
+          for day in sessions(end - pd.Timedelta(days=12), end)[-4:]:
+              previous = closes[closes.index < day].iloc[-1]
+              for name, read in (('港交所日报', lambda: hsi_close(day, previous)),
+                                 ('Yahoo 小时线', lambda: _hourly_close(day, closes.drop(day)))):
+                  try:
+                      print(day.date(), name, read())
+                  except Exception as exc:
+                      print(day.date(), name, '不可用：', exc)
           PY

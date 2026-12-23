@@ -25,7 +25,9 @@ PREREG_OK = '# 预注册\n\n## 通用设定\n门槛……\n\n## 假设清单\n�
 
 
 def sh(cwd, *args):
-    return subprocess.run(['git', *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+    # The test repositories must not depend on this computer's line-ending settings.
+    return subprocess.run(['git', '-c', 'core.autocrlf=false', *args], cwd=cwd, check=True, capture_output=True,
+                          encoding='utf-8').stdout
 
 
 def make_remote(tmp_path, prereg=PREREG_OK):
@@ -35,7 +37,7 @@ def make_remote(tmp_path, prereg=PREREG_OK):
     seed = tmp_path / 'seed'
     sh(tmp_path, 'init', '-q', '-b', 'main', str(seed))
     (seed / 'research').mkdir()
-    (seed / 'research' / 'PREREGISTRATION.md').write_text(prereg, encoding='utf-8')
+    (seed / 'research' / 'PREREGISTRATION.md').write_bytes(prereg.encode())
     sh(seed, 'add', '-A')
     sh(seed, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'seed')
     sh(seed, 'remote', 'add', 'origin', str(bare))

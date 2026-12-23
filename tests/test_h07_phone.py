@@ -98,7 +98,7 @@ const sgn=(v,d=2)=>v==null?'—':(v>0?'+':'')+Number(v).toFixed(d);const TIP={t:
 const D=''' + payload + ''';
 ''' + js + '''
 h07View();console.log(JSON.stringify({cls:box.className,text:out.join('|')}));'''
-    r = subprocess.run([node, '-e', script], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([node, '-e', script], capture_output=True, encoding='utf-8', timeout=60)
     assert r.returncode == 0, r.stderr
     got = json.loads(r.stdout)
     assert got['cls'] == 'card lvl-bad'

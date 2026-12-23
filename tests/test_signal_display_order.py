@@ -43,7 +43,7 @@ def node(script):
     exe = shutil.which('node')
     if not exe:
         pytest.skip('node not installed')
-    r = subprocess.run([exe, '-e', script], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([exe, '-e', script], capture_output=True, encoding='utf-8', timeout=60)
     assert r.returncode == 0, r.stderr
     return r.stdout.strip()
 

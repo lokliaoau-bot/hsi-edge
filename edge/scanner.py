@@ -1,8 +1,9 @@
 """Shared orchestration for CLI and UIs; one source of scan rules."""
 from dataclasses import dataclass, field
+import time
 import numpy as np
 import pandas as pd
-from .data import universe,get_prices,BENCHMARK,StaleDataError
+from .data import universe,get_prices,BENCHMARK,INDEX_SOURCES,StaleDataError
 from .calendar import sessions
 from .strategy import clean,features_from_closes,signals,sector_context,Config
 
@@ -18,16 +19,14 @@ class Scan:
     sectors:pd.DataFrame
     stale:list=field(default_factory=list)   # latest bar cannot be confirmed
     failed:list=field(default_factory=list)  # unexpected processing errors
-    hkex_close_date:str | None = None
+    index_repairs:dict=field(default_factory=dict)  # session -> source of an HSI close Yahoo left blank
 
     @property
     def source(self):
         if self.mode == 'demo':
             return '合成模拟行情（非真实）'
-        label = 'Yahoo Finance（yfinance，非官方接口）'
-        if self.hkex_close_date:
-            label += f'，{self.hkex_close_date} 恒指收盘取自港交所日报'
-        return label
+        return 'Yahoo Finance（yfinance，非官方接口）' + ''.join(
+            f'；{d} 恒指收盘取自{INDEX_SOURCES[s]}' for d, s in self.index_repairs.items())
 
 
 def exclusion_reason(f, date, bench_index):
@@ -47,13 +46,21 @@ def exclusion_reason(f, date, bench_index):
     if len(zero): return f'近 61 个交易日有 {len(zero)} 天零成交（疑似停牌）：'+'、'.join(d.date().isoformat() for d in zero[:5])
     return '近 61 个交易日行情不完整'
 
+RETRIES=5     # for the whole scan: rides out a network blip, still fails fast in an outage
+RETRY_WAIT=4  # seconds
+
 def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None,cfg=Config()):
     # Freeze the exchange-session cutoff for the entire default scan.
     default_loader = loader is None
     if default_loader:
-        asof=pd.Timestamp.now(tz='UTC')
+        asof=pd.Timestamp.now(tz='UTC'); left=[RETRIES]
         def loader(t, m, r):
-            return get_prices(t,m,r,now=asof)
+            while True:
+                try: return get_prices(t,m,r,now=asof)
+                except ValueError: raise          # the source answered; asking again does not change its data
+                except Exception:                 # timeout, rate limit, dropped connection
+                    if not left[0]: raise
+                    left[0]-=1; time.sleep(RETRY_WAIT)
     u=universe(); all_tickers=u.ticker.tolist(); selected=all_tickers if tickers is None else list(dict.fromkeys(tickers))
     if mode not in ('demo','live'): raise ValueError(f'未知数据模式：{mode}')
     if not selected: raise ValueError('没有选择股票')
@@ -64,8 +71,8 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
     date=bench.index[-1]; expected=sessions(bench.index[0],date)
     if not expected.equals(bench.index): raise ValueError('Benchmark has missing/non-session bars')
     # A valid session label alone is not proof of a valid index observation.
-    official = bench.attrs.get('hkex_close_date') if default_loader and mode == 'live' else None
-    if official:
+    repairs = bench.attrs.get('index_repairs', {}) if default_loader and mode == 'live' else {}
+    if repairs:
         if (list(bench) != ['close'] or not np.isfinite(bench.close).all() or not (bench.close > 0).all()):
             raise ValueError('Benchmark has invalid index closes')
     else:
@@ -115,4 +122,4 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
             if progress: progress((i+1)/len(selected))
     rank=pd.DataFrame(rows) if rows else pd.DataFrame(columns=['ticker','date','side','score','state','close','catalyst','failed_gates'])
     rank=rank.merge(u,on='ticker').assign(data_mode=mode,short_availability='UNVERIFIED').sort_values(['score','ticker','side'],ascending=[False,True,True]).reset_index(drop=True)
-    return Scan(mode,date,selected,fs,ss,errors,rank,sector_context(fs,u,date),stale,failed,official)
+    return Scan(mode,date,selected,fs,ss,errors,rank,sector_context(fs,u,date),stale,failed,repairs)

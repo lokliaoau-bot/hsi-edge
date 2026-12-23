@@ -4,8 +4,7 @@ from contextlib import closing
 import hashlib
 import numpy as np
 import pandas as pd
-import requests
-from .hkex import hsi_close
+from .hkex import hsi_close, ReportMismatch, ReportUnavailable
 from .strategy import clean, numeric_bars, validate_session_keys
 from .calendar import sessions,last_completed
 ROOT=Path(__file__).resolve().parents[1]
@@ -73,8 +72,43 @@ def _ensure_schema(conn):
     if 'adj_close' not in cols: conn.execute('ALTER TABLE bars ADD COLUMN adj_close REAL')  # v0.2 caches are refetched (basis mismatch)
 
 
+MAX_INDEX_GAPS = 5  # one trading week; a longer hole is not a late update and needs a person
+INDEX_SOURCES = {'HKEX': '港交所日报', 'YAHOO_1H': 'Yahoo 小时线（已与相邻交易日核对）'}
+
+
+def _hourly_close(day, known):
+    """HSI close of one full session from Yahoo's hourly bars.
+
+    Trusted only when the same download reproduces at least three neighbouring daily closes. The 15:30 bar
+    includes the closing auction (prints at 16:08); a half-day has no such bar and is refused. From
+    2 Jan to 23 Dec 2026 this equalled the daily close on all 240 full sessions Yahoo had both for."""
+    import yfinance as yf
+    h = yf.Ticker(BENCHMARK).history(
+        start=(day-pd.Timedelta(days=14)).date().isoformat(), end=(day+pd.Timedelta(days=1)).date().isoformat(),
+        interval='1h', auto_adjust=False, actions=False, raise_errors=True, timeout=15)
+    if getattr(h.index, 'tz', None) is None:
+        raise ValueError('没有小时线')
+    at = h.index.tz_convert('Asia/Hong_Kong')
+    last = pd.Series(pd.to_numeric(h['Close'], errors='coerce').to_numpy(float), index=at)
+    last = last[(at.hour == 15) & (at.minute == 30)].dropna()
+    last.index = last.index.tz_localize(None).normalize()
+    known = known.dropna()
+    both = last.index.intersection(known.index)
+    if not last.index.is_unique or len(both) < 3 or (last[both] - known[both]).abs().max() >= .01:
+        raise ValueError('小时线与相邻交易日的收盘对不上')
+    if day not in last.index:
+        raise ValueError('小时线没有当天收盘')
+    return round(float(last[day]), 2)
+
+
 def _index_closes(raw, validated, expected):
-    """Allow exactly one absent HSI close, with an adjacent, verified prior session."""
+    """Close-only HSI series when Yahoo left recent daily rows blank; None when nothing is missing.
+
+    Yahoo empties the finished session's ^HSI row after midnight Hong Kong time and refills it more than a
+    day later, so a late run can lack two sessions or more. Gaps are filled oldest first, each for that
+    exact session: from the HKEX daily report, or from Yahoo's hourly bars when the report cannot be read.
+    Every value is checked against the closes around it; a report that contradicts them stops the scan.
+    """
     if raw.empty or validated.empty:
         raise StaleDataError(f'^HSI：没有可用行情，预期 {expected.date()}')
     planned = sessions(raw.index[0], expected)
@@ -83,20 +117,26 @@ def _index_closes(raw, validated, expected):
     gaps = planned.difference(validated.index)
     if not len(gaps):
         return None  # Unchanged, complete Yahoo OHLCV snapshot.
-    if len(gaps) != 1 or gaps[0] == planned[0]:
-        raise StaleDataError(f'^HSI：缺 {len(gaps)} 个交易日或无前收可核对，首个缺口 {gaps[0].date()}')
-    day = gaps[0]
-    if day in raw.index and not raw.loc[day, ['close', 'adj close']].isna().all():
-        raise StaleDataError(f'^HSI：{day.date()} 日线异常，不能当作收盘缺失处理')
+    if len(gaps) > MAX_INDEX_GAPS or gaps[0] == planned[0]:
+        raise StaleDataError(f'^HSI：缺 {len(gaps)} 个交易日（最多补 {MAX_INDEX_GAPS} 个）或无前收可核对，首个缺口 {gaps[0].date()}')
+    for day in gaps:
+        if day in raw.index and not raw.loc[day, ['close', 'adj close']].isna().all():
+            raise StaleDataError(f'^HSI：{day.date()} 日线异常，不能当作收盘缺失处理')
     closes = validated[['close']].reindex(planned)
-    previous = closes.close.iloc[planned.get_loc(day) - 1]
-    try:
-        value = hsi_close(day, previous)
-    except (requests.RequestException, ValueError) as exc:
-        reason = type(exc).__name__ if isinstance(exc, requests.RequestException) else str(exc)
-        raise StaleDataError(f'HKEX 无法核实 {day.date()} 的恒指收盘：{reason}') from exc
-    closes.at[day, 'close'] = value
-    closes.attrs.update(source='yfinance+HKEX', hkex_close_date=str(day.date()))
+    repairs = {}
+    for day in gaps:
+        previous = closes.close.iloc[planned.get_loc(day) - 1]
+        try:
+            closes.at[day, 'close'], source = hsi_close(day, previous), 'HKEX'
+        except ReportMismatch as exc:
+            raise StaleDataError(f'HKEX 日报与已有行情矛盾，{day.date()} 的恒指收盘无法核实：{exc}') from exc
+        except ReportUnavailable as exc:
+            try:
+                closes.at[day, 'close'], source = _hourly_close(day, closes.close), 'YAHOO_1H'
+            except Exception as hourly:
+                raise StaleDataError(f'HKEX 无法核实 {day.date()} 的恒指收盘：{exc}；备用来源也不行：{str(hourly) or type(hourly).__name__}') from exc
+        repairs[str(day.date())] = source
+    closes.attrs.update(source='yfinance+index repair', index_repairs=repairs)
     return closes
 
 
@@ -107,7 +147,7 @@ def _check_concurrent_snapshot(conn, ticker, expected):
 
 
 def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
-    """Validated bars. For ^HSI only, an official repair returns a close-only frame.
+    """Validated bars. For ^HSI only, a repaired gap (_index_closes) returns a close-only frame.
 
     Such a frame is never stored as Yahoo OHLCV or reused in get_history.
     """
