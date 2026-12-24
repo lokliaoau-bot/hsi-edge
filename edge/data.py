@@ -22,6 +22,25 @@ def universe():
     if len(u)!=95 or u.ticker.nunique()!=95 or u.code.nunique()!=95 or u.isna().any().any() or not u.code.str.fullmatch(r'\d{5}').all(): raise ValueError('Invalid bundled universe snapshot')
     return u
 
+def next_review(effective):
+    """When the first quarterly HSI review after `effective` takes effect: the first session after the first
+    Friday of March, June, September or December (2023-12-04, 2024-12-09 and 2026-12-07 all fit).
+    Changes outside the quarterly reviews cannot be predicted."""
+    effective=pd.Timestamp(effective)
+    for first in pd.date_range(effective.replace(day=1),periods=5,freq='MS'):
+        if first.month%3: continue
+        friday=first+pd.Timedelta(days=(4-first.dayofweek)%7)
+        day=sessions(friday+pd.Timedelta(days=1),friday+pd.Timedelta(days=14))[0]
+        if day>effective: return day
+
+
+def universe_warning(day):
+    """Plain-language reminder once a quarterly review has passed since the bundled list; None before that."""
+    listed=universe().effective_date.max(); due=next_review(listed)
+    if pd.Timestamp(day)<due: return None
+    return f'成分股名单还是 {listed} 的，恒指季检应已在 {due.date()} 生效。请核对恒指公司公告，有变动就更新 data/hsi_constituents.csv 和 data/hkex_securities.csv'
+
+
 def demo(ticker):
     seed=int.from_bytes(hashlib.sha256(ticker.encode()).digest()[:4],'little'); rng=np.random.default_rng(seed)
     idx=sessions('2024-01-02','2026-12-11')
@@ -263,6 +282,8 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
     if mode!='live': raise ValueError('Unknown data mode')
     if ticker not in set(universe().ticker)|{BENCHMARK}: raise ValueError('Ticker outside universe')
     expected=last_completed(now); db=DB if db_path is None else db_path
+    if ticker==BENCHMARK and (outdated:=universe_warning(expected)):  # the index is read once per scan
+        logging.getLogger(__name__).warning(outdated)
     opened = _file_id(db)
     try:
         return _live_prices(ticker, refresh, expected, db)
