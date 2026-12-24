@@ -93,9 +93,11 @@ def repair_volume_defects(f, half_days=()):
     flat0 = (f.volume <= 0) & (f.open == f.high) & (f.high == f.low) & (f.low == f.close)
     if not flat0.any():
         return f
-    prev_close = f.close.shift()
+    # The quoted close: an ex-dividend date rescales all earlier adjusted closes, traded or not.
+    quoted = f.close_raw if 'close_raw' in f else f.close
+    prev_close = quoted.shift()
     on_half_day = f.index.isin(pd.DatetimeIndex(half_days))
-    moved = prev_close.notna() & (f.close != prev_close)        # price moved: it traded
+    moved = prev_close.notna() & (quoted != prev_close)         # price moved: it traded
     cand = flat0 & (moved | on_half_day)
     real = ~flat0
     vol_med = f.volume[real].rolling(20, min_periods=5).median().reindex(f.index).ffill()
