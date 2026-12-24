@@ -193,6 +193,52 @@ def refetch(raw, end):
     print('旧日报还读得到吗：', probe)
 
 
+def dropped_rows(end):
+    """Rows Yahoo does have but clean() refuses. The scan then reports them as missing."""
+    import yfinance as yf
+    head('H. Yahoo 有、但被校验丢掉的日线')
+    why, rows = Counter(), []
+    for ticker in data.universe().ticker:
+        raw = data._normalize(yf.Ticker(ticker).history(start='2020-01-01', end=(end + pd.Timedelta(days=1)).date().isoformat(),
+                              interval='1d', auto_adjust=False, actions=False, raise_errors=True, timeout=15))
+        kept = strategy.clean(data.adjust_dividends(raw)).index
+        for day in raw.index.difference(kept):
+            r = raw.loc[day]
+            if not np.isfinite(r[['open', 'high', 'low', 'close', 'adj close', 'volume']].astype(float)).all():
+                why['空值'] += 1; print(ticker, day.date(), '空值', r.to_dict()); continue
+            low, high = min(r.low, r.close), max(r.high, r.close)
+            kind = '开盘低于最低' if r.open < low else '开盘高于最高' if r.open > high else '其他'
+            if r.close > r.high or r.close < r.low: kind += '+收盘出界'
+            why[kind] += 1
+            at = raw.index.get_loc(day)
+            rows.append((ticker, day, r, raw.close.iloc[at - 1], kind, max(low / r.open, r.open / high) - 1))
+        time.sleep(.2)
+    print(dict(why))
+    for ticker, day, r, before, kind, gap in rows:
+        first = ''
+        if day > end - pd.Timedelta(days=720):
+            try:
+                h = yf.Ticker(ticker).history(start=day.date().isoformat(), end=(day + pd.Timedelta(days=1)).date().isoformat(),
+                                              interval='1h', auto_adjust=False, actions=False, raise_errors=True, timeout=15)
+                first = '小时线首根 开%.4f 高%.4f 低%.4f；全日 高%.4f 低%.4f' % (*h.iloc[0][['Open', 'High', 'Low']], h.High.max(), h.Low.min())
+            except Exception as exc:
+                first = type(exc).__name__
+        official = ''
+        if day > end - pd.Timedelta(days=58):
+            try:
+                official = stock_quotes(day, [int(ticker[:4])])
+                body = _read(day, lambda b: False).replace('\r', '')
+                at = body.find('SALES RECORDS FOR ALL STOCKS', 20000)
+                code = int(ticker[:4])
+                import re
+                for m in list(re.finditer(rf'\n *{code} [A-Z]', body[at:]))[:1]:
+                    print('   成交记录原文', repr(body[at + m.start():at + m.start() + 900]))
+                m = re.search('SALES RECORDS FOR ALL STOCKS', body[at:]); print(repr(body[at:at + 900]))
+            except ReportUnavailable as exc:
+                official = str(exc)
+        print(f'{ticker} {day.date()} {kind} 超出 {gap:.2%} 开{r.open:.4f} 高{r.high:.4f} 低{r.low:.4f} 收{r.close:.4f} 前收{before:.4f} 量{r.volume:,.0f}', first, official)
+
+
 def suspicious_dividends(raw):
     """On an ex-date the quoted price falls by about the dividend. A step in the factor without a fall is suspect."""
     head('G. 分红调整和当天跌幅对不对得上')
@@ -293,6 +339,8 @@ def main() -> int:
     raw.pop(data.BENCHMARK, None)
     if a.layout:
         layout(scan.date)
+    dropped_rows(scan.date)
+    return 0
     shared = coverage(raw, scan.date)
     oddities(raw)
     planned = sessions('2020-01-02', scan.date)
