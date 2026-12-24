@@ -8,7 +8,9 @@ import pandas as pd
 import pytest
 
 import build_site
+from edge import calendar, scanner
 from edge.backtest import simulate
+from edge.calendar import sessions
 from edge.data import get_prices, universe
 from edge.research import COSTS, verdict
 from edge.scanner import scan_market as real_scan
@@ -147,3 +149,38 @@ def test_one_signal_has_one_loss_and_one_target(live, phone):
         assert len(losses) == 3 and len(set(losses)) == 1, (row, losses)
         assert len(set(stops)) == 1, (row, stops)
         assert len(targets) == 4 and len(set(targets)) == 1, (row, targets)
+
+
+@pytest.mark.parametrize('half_day', [True, False])         # no trade that day: a half-day at the old price, or a suspension
+def test_open_position_stays_when_its_last_day_showed_no_trade(phone, monkeypatch, half_day):
+    """A stock without a confirmed trade is left out of the scan, and on that evening the page forgot the open position,
+    although the evening before it had promised an exit. The rule sells at the next real open."""
+    ticker, before, day, after = '9901.HK', *sessions('2026-01-09', '2026-01-13')      # day: 20th session of a real position
+    for module in (calendar, scanner, build_site):
+        monkeypatch.setattr(module, 'half_days', lambda: pd.DatetimeIndex([day] if half_day else []))
+
+    def page(today):
+        def bars_until(t, mode, refresh):
+            f = get_prices(t).loc[:today]
+            if t == ticker:
+                f.loc[day:day, ['open', 'high', 'low', 'close']] = f.close[before]
+                f.loc[day:day, 'volume'] = 0
+            return f
+        monkeypatch.setattr(build_site, 'scan_market', lambda mode, refresh=False: real_scan(mode, [ticker, '0700.HK'], loader=bars_until))
+        payload = build_site.build('live', False, 0)
+        assert (ticker in payload['stocks']) is (today == before or half_day and today == after)
+        got = phone(payload, f"go('#stock-{ticker[:4]}');return[seen('headline'),seen('follow'),seen('setup')]", now=str(today.date()) + 'T12:00:00Z')
+        rows = {**{t: s['follow'] for t, s in payload['stocks'].items()}, **payload.get('left_out', {})}
+        return rows.get(ticker, [{}])[0], *got
+
+    row, headline, first_page, stock_page = page(before)
+    assert row['sessions'] == 19 and '收盘前该离场：' in headline
+    row, headline, first_page, stock_page = page(day)
+    assert (row.get('status'), row.get('sessions')) == ('HELD', 20)
+    assert '下次有成交时，一开盘就该离场：' in headline and '收盘前该离场：' not in headline
+    for text in (first_page, stock_page):
+        assert '还拿着' in text and '所以改成下次有成交时一开盘就' in text and '不是买卖建议' in text and '照这套规则' in text
+    row, headline, first_page, stock_page = page(after)     # what the rule then does; a suspension keeps the stock out for 61 sessions
+    assert (row['status'], row['reason'], row['exit_date']) == ('CLOSED', 'DEFERRED_TIME', str(after.date()))
+    assert row['exit'] == build_site.num(get_prices(ticker).open[after], 3)
+    assert '旧信号该离场了：' in headline and '拿满天数（停牌后）' in first_page and '拿满天数（停牌后）' in stock_page
