@@ -1,0 +1,29 @@
+sc                 1                    2            
+pool        random92 today-top92 random92 today-top92
+x11           -0.008       0.036    0.022      -0.085
+ic11           0.001      -0.003    0.005      -0.008
+x20            0.005       0.002    0.012      -0.114
+ic20          -0.001      -0.006    0.004      -0.010
+b3L11         -0.188      -0.141      NaN         NaN
+b3raw11        0.031       0.549      NaN         NaN
+b3adj11       -0.000      -0.010      NaN         NaN
+drift20d_11    0.051       0.548      NaN         NaN
+b3L20         -0.201      -0.144      NaN         NaN
+b3raw20       -0.082       0.571      NaN         NaN
+b3adj20       -0.004       0.040      NaN         NaN
+drift20d_20    0.102       0.573      NaN         NaN
+se of these means
+sc                 1                    2            
+pool        random92 today-top92 random92 today-top92
+x11            0.017       0.020    0.017       0.018
+ic11           0.001       0.001    0.001       0.001
+x20            0.029       0.034    0.030       0.028
+ic20           0.002       0.002    0.002       0.002
+b3L11          0.011       0.011      NaN         NaN
+b3raw11        0.079       0.083      NaN         NaN
+b3adj11        0.037       0.037      NaN         NaN
+drift20d_11    0.056       0.055      NaN         NaN
+b3L20          0.019       0.018      NaN         NaN
+b3raw20        0.140       0.138      NaN         NaN
+b3adj20        0.069       0.064      NaN         NaN
+drift20d_20    0.100       0.094      NaN         NaN

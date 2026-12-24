@@ -1,0 +1,68 @@
+                                    cfg  null_mean  shift  sampling_sd  ncp_per_1pct   size  power1pct  monthly_sd
+top20%-pool     N92 2020- sc3 st0.0 T49      0.006  0.857        0.259         3.305  0.020      0.857       1.685
+top-bottom      N92 2020- sc3 st0.0 T49      0.006  1.709        0.416         4.105  0.017      0.950       2.689
+top sector-adj  N92 2020- sc3 st0.0 T49     -0.002  0.791        0.230         3.442  0.020      0.860       1.508
+top vol-wtd     N92 2020- sc3 st0.0 T49      0.007  0.857        0.229         3.749  0.017      0.910       1.532
+rankIC          N92 2020- sc3 st0.0 T49     -0.000  0.088        0.015         5.676  0.020      1.000       0.103
+slope/vol       N92 2020- sc3 st0.0 T49      0.000  0.122        0.023         5.390  0.013      0.997       0.152
+                                      cfg  null_mean  shift  sampling_sd  ncp_per_1pct   size  power1pct  monthly_sd
+top20%-pool     N92 2020- sc3 st0.002 T49      0.010  0.857        0.271         3.160  0.017      0.827       1.793
+top-bottom      N92 2020- sc3 st0.002 T49      0.014  1.709        0.452         3.778  0.017      0.933       2.947
+top sector-adj  N92 2020- sc3 st0.002 T49      0.002  0.791        0.242         3.271  0.017      0.833       1.609
+top vol-wtd     N92 2020- sc3 st0.002 T49      0.011  0.857        0.240         3.566  0.020      0.887       1.649
+rankIC          N92 2020- sc3 st0.002 T49     -0.000  0.087        0.018         4.824  0.010      0.993       0.120
+slope/vol       N92 2020- sc3 st0.002 T49      0.001  0.122        0.026         4.695  0.017      0.990       0.174
+                                      cfg  null_mean  shift  sampling_sd  ncp_per_1pct   size  power1pct  monthly_sd
+top20%-pool     N92 2020- sc3 st0.004 T49      0.016  0.857        0.308         2.779  0.013      0.680       2.083
+top-bottom      N92 2020- sc3 st0.004 T49      0.022  1.709        0.544         3.138  0.017      0.813       3.620
+top sector-adj  N92 2020- sc3 st0.004 T49      0.007  0.791        0.278         2.849  0.013      0.690       1.883
+top vol-wtd     N92 2020- sc3 st0.004 T49      0.016  0.857        0.280         3.055  0.010      0.753       1.960
+rankIC          N92 2020- sc3 st0.004 T49      0.000  0.085        0.024         3.615  0.010      0.907       0.158
+slope/vol       N92 2020- sc3 st0.004 T49      0.001  0.121        0.034         3.598  0.010      0.907       0.228
+multiprocessing.pool.RemoteTraceback: 
+"""
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.13/multiprocessing/pool.py", line 125, in worker
+    result = (True, func(*args, **kwds))
+                    ~~~~^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.13/multiprocessing/pool.py", line 48, in mapstar
+    return list(map(*args))
+  File "/home/claude/swarm/reports/study/power_xs.py", line 24, in job
+    k,Ns,y0,score,style,E=a; cal=getcal(y0); r=[]
+                                 ~~~~~~^^^^
+  File "/home/claude/swarm/reports/study/power_xs.py", line 10, in getcal
+    if y0 not in CAL: CAL[y0]=Cal(f'{y0-1}-01-02','2023-12-29')      # one warm-up year
+                              ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/claude/swarm/reports/study/simlib.py", line 19, in __init__
+    s.idx = sessions(start, end); s.T = len(s.idx)
+            ~~~~~~~~^^^^^^^^^^^^
+  File "/home/claude/swarm/study/edge/calendar.py", line 12, in sessions
+    return calendar().sessions_in_range(pd.Timestamp(start).normalize(),pd.Timestamp(end).normalize())
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/claude/venv313/lib/python3.13/site-packages/exchange_calendars/exchange_calendar.py", line 2311, in sessions_in_range
+    slc = self._get_sessions_slice(start, end, _parse)
+  File "/home/claude/venv313/lib/python3.13/site-packages/exchange_calendars/exchange_calendar.py", line 2288, in _get_sessions_slice
+    start, end = self._parse_start_end_dates(start, end, _parse)
+                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "/home/claude/venv313/lib/python3.13/site-packages/exchange_calendars/exchange_calendar.py", line 2284, in _parse_start_end_dates
+    return parse_date(start, "start", self), parse_date(end, "end", self)
+           ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/claude/venv313/lib/python3.13/site-packages/exchange_calendars/calendar_helpers.py", line 389, in parse_date
+    raise errors.DateOutOfBounds(calendar, ts, param_name)
+exchange_calendars.errors.DateOutOfBounds: Parameter `start` received as '2009-01-02 00:00:00' although cannot be earlier than the first session of calendar 'XHKG' ('2010-01-04 00:00:00').
+"""
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/claude/swarm/reports/study/power_xs.py", line 37, in <module>
+    o=run(*cfg); allr.append(o); print(o.round(3).to_string(),flush=True)
+  File "/home/claude/swarm/reports/study/power_xs.py", line 31, in run
+    with Pool(2) as P: R=P.map(job,[(k,Ns,y0,score,style,E) for k in range(n)],chunksize=2)
+                         ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.13/multiprocessing/pool.py", line 367, in map
+    return self._map_async(func, iterable, mapstar, chunksize).get()
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/usr/local/lib/python3.13/multiprocessing/pool.py", line 774, in get
+    raise self._value
+exchange_calendars.errors.DateOutOfBounds: Parameter `start` received as '2009-01-02 00:00:00' although cannot be earlier than the first session of calendar 'XHKG' ('2010-01-04 00:00:00').

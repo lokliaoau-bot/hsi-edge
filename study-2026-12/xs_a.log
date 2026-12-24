@@ -1,0 +1,63 @@
+                                      cfg  null_mean  shift  sampling_sd  ncp_per_1pct   size  power1pct  monthly_sd
+top20%-pool     N92 2020- sc3 st0.007 T49     -0.009  0.856        0.395         2.169  0.005      0.405       2.742
+top-bottom      N92 2020- sc3 st0.007 T49     -0.032  1.709        0.700         2.442  0.000      0.470       5.059
+top sector-adj  N92 2020- sc3 st0.007 T49     -0.008  0.791        0.365         2.165  0.005      0.425       2.501
+top vol-wtd     N92 2020- sc3 st0.007 T49     -0.007  0.854        0.375         2.281  0.000      0.435       2.645
+rankIC          N92 2020- sc3 st0.007 T49     -0.001  0.080        0.030         2.667  0.000      0.565       0.225
+slope/vol       N92 2020- sc3 st0.007 T49     -0.002  0.118        0.045         2.614  0.000      0.545       0.331
+                                       cfg  null_mean  shift  sampling_sd  ncp_per_1pct   size  power1pct  monthly_sd
+top20%-pool     N92 2011- sc3 st0.002 T159     -0.010  0.856        0.155         5.538  0.005      0.995       1.818
+top-bottom      N92 2011- sc3 st0.002 T159     -0.023  1.709        0.257         6.637  0.005      1.000       2.966
+top sector-adj  N92 2011- sc3 st0.002 T159     -0.013  0.791        0.144         5.513  0.000      0.995       1.629
+top vol-wtd     N92 2011- sc3 st0.002 T159     -0.008  0.856        0.140         6.101  0.005      1.000       1.669
+rankIC          N92 2011- sc3 st0.002 T159     -0.001  0.087        0.011         8.084  0.005      1.000       0.121
+slope/vol       N92 2011- sc3 st0.002 T159     -0.001  0.122        0.015         8.006  0.015      1.000       0.177
+                                       cfg  null_mean  shift  sampling_sd  ncp_per_1pct   size  power1pct  monthly_sd
+top20%-pool     N92 2011- sc3 st0.004 T159     -0.011  0.856        0.181         4.725  0.000      0.985       2.109
+top-bottom      N92 2011- sc3 st0.004 T159     -0.029  1.709        0.314         5.435  0.005      1.000       3.649
+top sector-adj  N92 2011- sc3 st0.004 T159     -0.014  0.791        0.169         4.672  0.005      0.980       1.906
+top vol-wtd     N92 2011- sc3 st0.004 T159     -0.009  0.856        0.169         5.067  0.000      0.990       1.982
+rankIC          N92 2011- sc3 st0.004 T159     -0.001  0.085        0.014         6.089  0.010      1.000       0.160
+slope/vol       N92 2011- sc3 st0.004 T159     -0.002  0.121        0.020         6.090  0.005      1.000       0.231
+                                       cfg  null_mean  shift  sampling_sd  ncp_per_1pct   size  power1pct  monthly_sd
+top20%-pool     N92 2011- sc3 st0.007 T159     -0.009  0.856        0.237         3.614  0.000      0.885       2.751
+top-bottom      N92 2011- sc3 st0.007 T159     -0.039  1.709        0.433         3.949  0.005      0.945       5.068
+top sector-adj  N92 2011- sc3 st0.007 T159     -0.013  0.791        0.222         3.562  0.005      0.890       2.510
+top vol-wtd     N92 2011- sc3 st0.007 T159     -0.007  0.855        0.227         3.760  0.000      0.905       2.655
+rankIC          N92 2011- sc3 st0.007 T159     -0.002  0.080        0.019         4.130  0.010      0.950       0.225
+slope/vol       N92 2011- sc3 st0.007 T159     -0.002  0.118        0.028         4.161  0.010      0.975       0.333
+                                        cfg  null_mean  shift  sampling_sd  ncp_per_1pct  size  power1pct  monthly_sd
+top20%-pool     N250 2011- sc3 st0.002 T159     -0.010  0.863        0.093         9.325   0.0        1.0       1.222
+top-bottom      N250 2011- sc3 st0.002 T159     -0.017  1.722        0.153        11.240   0.0        1.0       2.091
+top sector-adj  N250 2011- sc3 st0.002 T159     -0.011  0.838        0.083        10.049   0.0        1.0       1.146
+top vol-wtd     N250 2011- sc3 st0.002 T159     -0.008  0.863        0.089         9.718   0.0        1.0       1.142
+rankIC          N250 2011- sc3 st0.002 T159     -0.001  0.087        0.007        13.053   0.0        1.0       0.090
+slope/vol       N250 2011- sc3 st0.002 T159     -0.001  0.122        0.009        13.023   0.0        1.0       0.130
+                                        cfg  null_mean  shift  sampling_sd  ncp_per_1pct  size  power1pct  monthly_sd
+top20%-pool     N250 2011- sc3 st0.004 T159     -0.012  0.863        0.122         7.077   0.0        1.0       1.633
+top-bottom      N250 2011- sc3 st0.004 T159     -0.026  1.722        0.219         7.849   0.0        1.0       3.010
+top sector-adj  N250 2011- sc3 st0.004 T159     -0.013  0.838        0.113         7.428   0.0        1.0       1.557
+top vol-wtd     N250 2011- sc3 st0.004 T159     -0.010  0.863        0.119         7.269   0.0        1.0       1.573
+rankIC          N250 2011- sc3 st0.004 T159     -0.001  0.085        0.010         8.101   0.0        1.0       0.139
+slope/vol       N250 2011- sc3 st0.004 T159     -0.002  0.121        0.015         8.216   0.0        1.0       0.200
+                                        cfg  null_mean  shift  sampling_sd  ncp_per_1pct  size  power1pct  monthly_sd
+top20%-pool     N250 2011- sc3 st0.007 T159     -0.011  0.863        0.178         4.842   0.0      0.988       2.422
+top-bottom      N250 2011- sc3 st0.007 T159     -0.040  1.723        0.339         5.083   0.0      0.988       4.674
+top sector-adj  N250 2011- sc3 st0.007 T159     -0.013  0.839        0.169         4.966   0.0      0.975       2.334
+top vol-wtd     N250 2011- sc3 st0.007 T159     -0.009  0.862        0.175         4.914   0.0      0.988       2.380
+rankIC          N250 2011- sc3 st0.007 T159     -0.002  0.080        0.016         5.014   0.0      1.000       0.212
+slope/vol       N250 2011- sc3 st0.007 T159     -0.003  0.118        0.023         5.089   0.0      0.988       0.315
+                                       cfg  null_mean  shift  sampling_sd  ncp_per_1pct  size  power1pct  monthly_sd
+top20%-pool     N250 2020- sc3 st0.004 T49      0.000  0.863        0.226         3.817   0.0      0.867       1.630
+top-bottom      N250 2020- sc3 st0.004 T49     -0.008  1.722        0.413         4.168   0.0      0.950       2.992
+top sector-adj  N250 2020- sc3 st0.004 T49     -0.007  0.839        0.218         3.859   0.0      0.875       1.545
+top vol-wtd     N250 2020- sc3 st0.004 T49      0.003  0.863        0.218         3.964   0.0      0.917       1.565
+rankIC          N250 2020- sc3 st0.004 T49     -0.000  0.085        0.020         4.333   0.0      0.975       0.139
+slope/vol       N250 2020- sc3 st0.004 T49     -0.000  0.121        0.029         4.236   0.0      0.975       0.199
+                                        cfg  null_mean  shift  sampling_sd  ncp_per_1pct  size  power1pct  monthly_sd
+top20%-pool     N460 2011- sc3 st0.004 T159     -0.025  0.862        0.091         9.513   0.0        1.0       1.500
+top-bottom      N460 2011- sc3 st0.004 T159     -0.056  1.721        0.190         9.064   0.0        1.0       2.820
+top sector-adj  N460 2011- sc3 st0.004 T159     -0.025  0.849        0.089         9.515   0.0        1.0       1.450
+top vol-wtd     N460 2011- sc3 st0.004 T159     -0.024  0.862        0.092         9.363   0.0        1.0       1.461
+rankIC          N460 2011- sc3 st0.004 T159     -0.002  0.085        0.009         9.460   0.0        1.0       0.134
+slope/vol       N460 2011- sc3 st0.004 T159     -0.003  0.121        0.013         9.320   0.0        1.0       0.193
