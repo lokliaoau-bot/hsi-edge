@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 from .hkex import hsi_close, ReportMismatch, ReportUnavailable
 from .strategy import clean, numeric_bars, validate_session_keys
-from .calendar import sessions,last_completed
+from .calendar import sessions,last_completed,half_days
 ROOT=Path(__file__).resolve().parents[1]
 BENCHMARK='^HSI'
 DB=ROOT/'data'/'prices.sqlite'
@@ -214,6 +214,12 @@ def _retry_stock_daily(history, raw, validated, expected):
             not missing.isin(checked.index).all() or
             not overlap_required.isin(checked.index).all()):
         raise ValueError('短区间仍缺有效日线或核对日')
+    # clean() keeps zero-volume rows, but a recovered day must prove that it traded: Yahoo also prints flat
+    # placeholders when it has no quote yet. Accepting those would turn "no data" into "suspended" and get
+    # past the release gate. Only a half-day has no volume by design, and then the close must have moved.
+    no_trade = checked.volume.le(0) & (~checked.index.isin(half_days()) | checked.close_raw.eq(checked.close_raw.shift()))
+    if no_trade.loc[missing].any():
+        raise ValueError('短区间的最新日线没有成交量，无法确认是真实行情')
     common = recent.index.intersection(raw.index).difference(missing)
     old_values = numeric_bars(raw.loc[common, DAILY_FIELDS]).to_numpy(dtype=float)
     new_values = numeric_bars(recent.loc[common, DAILY_FIELDS]).to_numpy(dtype=float)
@@ -333,7 +339,7 @@ def _live_prices(ticker, refresh, expected, db):
                 raise StaleDataError(reason)
             try:
                 raw, f, daily_retry = _retry_stock_daily(history, raw, f, expected)
-            except Exception as exc:
+            except ValueError as exc:  # a timeout or rate limit is not an answer: scan_market retries it
                 raise StaleDataError(f'{reason}；短区间重取未通过：{str(exc) or type(exc).__name__}') from exc
         if not f.index.isin(sessions(f.index[0],expected)).all(): raise ValueError('Unexpected non-session bar')
         store=raw.loc[f.index]  # unadjusted values of exactly the validated rows
