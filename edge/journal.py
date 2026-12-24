@@ -75,6 +75,11 @@ def problems(journal_dir) -> list[str]:
         data = path.read_bytes() if path.exists() else b''
         if not data:
             continue
+        try:
+            data.decode('utf-8')
+        except UnicodeDecodeError:
+            found.append(f'{name}：有无法识别的字符')
+            continue
         if data.splitlines()[0] != ','.join(cols).encode():
             found.append(f'{name}：表头和程序的字段不一致')
         if not data.endswith(b'\n'):

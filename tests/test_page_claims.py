@@ -297,3 +297,12 @@ def test_a_broken_stock_page_does_not_block_the_others(live, phone):
     broken, chart, fine = phone(live, "go('#stock-0700');go('#stock-1088');const a=[seen('v-stock'),$('chartCard').style.display];go('#stock-0700');return[...a,seen('v-stock')]")
     assert '这一块显示不出来' in broken and '腾讯控股' not in broken and chart == 'none'         # nor the chart of the stock seen before
     assert '这一块显示不出来' not in fine and '腾讯控股' in fine
+    redrawn = phone(live, """go('#stock-0700');D.stocks['0700.HK'].bars=null;at('2026-12-30T12:00:00Z');
+        return[seen('v-stock'),$('chartCard').style.display]""", now='2026-12-23T12:00:00Z')           # the page redraws itself when it gets old
+    assert '这一块显示不出来' in redrawn[0] and redrawn[1] == 'none'
+
+
+def test_a_broken_guide_leaves_the_other_parts(live, phone):
+    del live['meta']['costs']['fee_bps'], live['caveats']
+    headline, guide = phone(live, "return[seen('headline'),seen('v-about')]")
+    assert '只股票出现' in headline and '这一块显示不出来' in guide

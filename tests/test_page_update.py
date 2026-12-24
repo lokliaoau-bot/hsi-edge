@@ -130,3 +130,11 @@ def test_a_page_without_a_build_stamp_is_never_saved():
 def test_the_first_copy_does_not_come_from_the_browser_cache():
     worker("""let asked;network=async(u,o)=>{asked=o;return page('new')};let done;on.install({waitUntil:p=>done=p});await done;
       assert.equal(asked&&asked.cache,'no-store');""")
+
+
+def test_a_full_or_blocked_cache_does_not_stop_the_page():
+    worker("""let fail=true;caches.open=async()=>({put:async(k,v)=>{if(fail)throw Error('QuotaExceededError');stored.set(k,v)},match:async k=>stored.get(k)});
+      network=async()=>page('first',22);assert.equal((await open()).name,'first');
+      fail=false;network=async()=>page('new',24);assert.equal((await open()).name,'new');
+      assert.equal(stored.get(scope+'index.html').name,'new');
+      caches.open=async()=>{throw Error('SecurityError')};network=async()=>page('second',25);assert.equal((await open()).name,'second');""")

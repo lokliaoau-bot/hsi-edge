@@ -1,6 +1,9 @@
 """A signal the page has shown must not disappear without a word when the data source changes its history."""
 import csv
 
+from types import SimpleNamespace
+
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -9,7 +12,7 @@ from edge import journal
 from edge.calendar import sessions
 from edge.data import StaleDataError, get_prices
 from edge.scanner import scan_market as real_scan
-from test_phone_page import phone  # noqa: F401  (fixture)
+from test_phone_page import candidate, demo, live, phone  # noqa: F401  (fixtures)
 
 TODAY = pd.Timestamp('2026-12-11')
 REAL = ('1929.HK', '2026-11-19', 'LONG')                       # a signal the demo prices do have
@@ -37,7 +40,7 @@ def write_journal(folder, *signals):
 
 @pytest.fixture
 def page(monkeypatch, tmp_path, phone):
-    def run(*signals, without=(), damage=False):
+    def run(*signals, without=(), suspended=(), damage=False, every=False, today=TODAY):
         write_journal(tmp_path / 'journal', *signals)
         if damage:
             with (tmp_path / 'journal' / 'runs.csv').open('a') as fh:
@@ -46,13 +49,16 @@ def page(monkeypatch, tmp_path, phone):
         def loader(t, mode, refresh):
             if t in without:
                 raise StaleDataError(f'{t} 最新日线不是当天')
-            return get_prices(t).loc[:TODAY]
+            f = get_prices(t).loc[:today]
+            if t in suspended:
+                f.loc[today, ['open', 'high', 'low', 'close', 'volume']] = [f.close.iloc[-2]] * 4 + [0]
+            return f
         monkeypatch.setattr(build_site, 'JOURNAL_DIR', tmp_path / 'journal')
-        monkeypatch.setattr(build_site, 'scan_market', lambda mode, refresh=False: real_scan(mode, ['1929.HK', '0700.HK', '9988.HK'], loader=loader))
+        monkeypatch.setattr(build_site, 'scan_market', lambda mode, refresh=False: real_scan(mode, ['1929.HK', '0700.HK', '9901.HK', '9988.HK'], loader=loader))
         payload = build_site.build('live', False, 0)
         rows = {**{t: s['follow'] for t, s in payload['stocks'].items()}, **payload['left_out']}
-        text = phone(payload, "return seen('follow')", now='2026-12-11T12:00:00Z')
-        return {t: [r for r in x if r['status'] in ('REVISED', 'NO_DATA')] for t, x in rows.items()}, text
+        text = phone(payload, "return seen('follow')", now=str(today.date()) + 'T12:00:00Z')
+        return {t: [r for r in x if every or r['status'] in ('REVISED', 'NO_DATA', 'NO_ENTRY')] for t, x in rows.items()}, text
     return run
 
 
@@ -76,18 +82,108 @@ def test_only_signals_that_could_still_be_held_are_named(page):
     assert len(rows['0700.HK']) == 1 and rows['9988.HK'] == []
 
 
+def test_a_suspended_stock_keeps_its_open_position_too(page):
+    rows, _ = page(('9901.HK', '2026-01-06', 'SHORT'), suspended=['9901.HK'], every=True, today=pd.Timestamp('2026-01-09'))
+    assert [(r['status'], r['side']) for r in rows['9901.HK']] == [('HELD', 'LONG'), ('REVISED', 'SHORT')]
+
+
 def test_a_damaged_journal_names_nothing(page):
     rows, _ = page(('0700.HK', '2026-12-09', 'LONG'), damage=True)
     assert not any(rows.values())
 
 
-@pytest.mark.parametrize('row, named', [
-    (dict(status='HELD', side='LONG', signal_date='2026-12-08'), False),
-    (dict(status='HELD', side='SHORT', signal_date='2026-12-08'), True),
-    (dict(status='CLOSED', side='LONG', signal_date='2026-12-07', exit_date='2026-12-10'), False),
-    (dict(status='CLOSED', side='LONG', signal_date='2026-12-01', exit_date='2026-12-08'), True),        # another, earlier trade
-    (dict(status='SKIPPED', side='LONG', signal_date='2026-12-10'), True)])
-def test_a_signal_already_followed_is_not_named_twice(row, named):
-    scan = type('S', (), dict(left_out={}, signals={'0700.HK': pd.DataFrame(dict(date=[], side=[], state=[]))}))
-    said = [dict(ticker='0700.HK', side='LONG', data_date='2026-12-09', stop='95.5', target='113.5')]
-    assert bool(build_site.lost_signals(scan, {'0700.HK': [row]}, said)) is named
+# --- one stock, bought at 100 on the day after the signal; what the page still says about it afterwards
+DAYS = sessions('2026-09-01', '2026-10-30')
+
+
+def said(*signals, today=20, edit=None, ready=(), left_out=False, gone=False):
+    """lost_signals() for signals announced on days (index) with a history that ends on day `today`."""
+    f = pd.DataFrame({'open': 100., 'high': 101., 'low': 99., 'close': 100., 'volume': 1e6, 'est_bar': False, 'est_uncertain': False}, index=DAYS)
+    if edit:
+        edit(f)
+    f = f.dropna().iloc[:today + 1]
+    sig = pd.DataFrame([dict(date=DAYS[i], side='LONG', state='READY', score=90, close=100., stop=95.) for i in ready],
+                       columns=['date', 'side', 'state', 'score', 'close', 'stop'])
+    scan = SimpleNamespace(date=DAYS[today + left_out], features={} if gone or left_out else {'0700.HK': f},
+                           left_out={'0700.HK': f} if left_out else {}, signals={} if gone or left_out else {'0700.HK': sig})
+    build_site_signals, build_site.signals = build_site.signals, lambda _: sig
+    try:
+        rows = build_site.lost_signals(scan, [dict(ticker='0700.HK', side='LONG', data_date=str(DAYS[i].date()), stop='95', target='115') for i in signals])
+    finally:
+        build_site.signals = build_site_signals
+    return [(r['status'], DAYS.get_loc(r['signal_date'])) for r in rows.get('0700.HK', [])]
+
+
+def flat(day):
+    def edit(f):
+        f.loc[DAYS[day], ['high', 'low']] = 100.
+        f.loc[DAYS[day], 'est_bar'] = True
+    return edit
+
+
+def stopped(day):
+    def edit(f):
+        f.loc[DAYS[day], 'low'] = 90.
+    return edit
+
+
+def missing(day):
+    def edit(f):
+        f.loc[DAYS[day]] = np.nan
+    return edit
+
+
+def test_followed_signals_are_not_named_again():
+    assert said(10, ready=[10]) == []                          # held
+    assert said(10, 11, ready=[10, 11]) == []                  # two evenings in a row
+    assert said(10, 11, ready=[10]) == []                      # the second evening is gone; the position was already followed
+    assert said(10, 11, ready=[10], today=30, edit=stopped(14)) == []      # also long after it was stopped out
+
+
+def test_a_position_whose_entry_day_lost_its_price_is_named_every_day_after():
+    """0291.HK: announced on 23 Dec 2026, bought on the half-day of 24 Dec. The page said "still held" that evening;
+    once Yahoo keeps only one price for the day the rule has no entry, and the position was gone without a word."""
+    assert said(10, ready=[10], today=11, edit=flat(11)) == []             # that evening follow_up() says why
+    for today in (12, 13, 20):
+        assert said(10, ready=[10], today=today, edit=flat(11)) == [('NO_ENTRY', 10)]
+        assert said(10, ready=[10], today=today, edit=missing(11)) == [('NO_ENTRY', 10)]
+
+
+def test_every_lost_signal_is_named_not_only_the_latest():
+    assert said(5, 15, ready=[15]) == [('REVISED', 5)]
+    assert said(5, 15) == [('REVISED', 5), ('REVISED', 15)]
+    assert said(10, 14, ready=[10], edit=stopped(14)) == [('REVISED', 14)]  # announced on the evening the earlier trade ended
+
+
+def test_a_signal_whose_entry_day_is_not_confirmed_is_named():
+    assert said(20, ready=[20], left_out=True) == [('NO_DATA', 20)]
+    assert said(18, ready=[18], left_out=True) == []           # held up to the last confirmed day: follow_up() has it
+    assert said(20, ready=[20]) == []                          # announced today
+    assert said(18, gone=True) == [('NO_DATA', 18)]
+
+
+def test_an_odd_price_in_the_journal_does_not_stop_the_page():
+    scan = SimpleNamespace(date=DAYS[20], features={}, left_out={}, signals={})
+    row, = build_site.lost_signals(scan, [dict(ticker='0700.HK', side='LONG', data_date='2026-09-20', stop='', target='n/a')])['0700.HK']
+    assert row['stop'] is None and row['target'] is None
+
+
+def test_only_signals_not_candidates_are_announced(tmp_path):
+    write_journal(tmp_path, ('0700.HK', '2026-12-09', 'LONG'))
+    for name, old, new in (('signals.csv', 'READY', 'WATCH'), ('runs.csv', ',1,0,recorded', ',0,1,recorded')):
+        (tmp_path / name).write_text((tmp_path / name).read_text().replace(old, new))
+    assert journal.problems(tmp_path) == [] and journal.announced(tmp_path, '2026-12-01') == []
+
+
+def test_bytes_that_are_not_text_are_a_named_problem(tmp_path):
+    write_journal(tmp_path, ('0700.HK', '2026-12-09', 'LONG'))
+    with (tmp_path / 'signals.csv').open('ab') as fh:
+        fh.write(b'\xff\xfe\n')
+    assert journal.problems(tmp_path) == ['signals.csv：有无法识别的字符'] and journal.announced(tmp_path, '2026-12-01') == []
+    assert 'problem' in journal.summary(tmp_path)
+
+
+def test_the_page_explains_a_lost_entry_day(live, phone):  # noqa: F811
+    live['stocks']['1088.HK']['follow'] = [dict(status='NO_ENTRY', side='LONG', signal_date='2026-12-23', entry_date='2026-12-24', stop=22.2, target=26.9)]
+    text = phone(live, "return seen('follow')")
+    assert '照规则该在12 月 24 日开盘买入，但那天的开盘价现在没法确认' in text and '止损价是 22.20' in text and '说不准' in text

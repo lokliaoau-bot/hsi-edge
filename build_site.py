@@ -38,6 +38,7 @@ BARS = 120
 HORIZONS = (5, 10, 20)
 REWARDS = (3.0, 5.0)
 PLAN_DAYS, PLAN_REWARD = 20, 3.0               # the exits shown with a signal; same setting as the headline track record
+NO_ENTRY = ('MISSING_ENTRY_BAR', 'INVALID_ENTRY_BAR', 'ESTIMATED_ENTRY_BAR', 'UNKNOWN_ENTRY_OPEN')  # the entry day has no price to trust
 RECENT = 5                                     # sessions: how long a finished signal stays on the first page
 CLOSES = 40                                    # sessions: how far the page can count how long it has not been updated
 # HKEX names are in Traditional Chinese; the app and its search are in Simplified. Characters of the 95 names only.
@@ -150,22 +151,41 @@ def left_out_follow(features: dict, date) -> dict:
     return {t: [dict(x, **late.get(t, {})) for x in r] for t, r in rows.items() if r}
 
 
-def lost_signals(scan, follow: dict, announced: list[dict]) -> dict:
-    """Signals the page once showed that cannot be followed any more: today's data has no such signal, or no data at all.
+def lost_signals(scan, announced: list[dict]) -> dict:
+    """Signals the page once showed that the rule cannot follow any more, because the data has changed or is missing.
 
     Yahoo changes past rows (a half-day has real prices on the day and one flat price later), and every build starts
-    from its current history. Without this the page would silently forget a signal somebody may have acted on."""
-    rows, ready = {}, {}
-    for t, s in {**{t: signals(f) for t, f in scan.left_out.items()}, **scan.signals}.items():
-        ready[t] = {(day(r.date), r.side) for r in s[s.state.eq('READY')].itertuples()}
-    for r in {(r['ticker'], r['side']): r for r in announced}.values():          # the latest one of each stock and side
-        t = r['ticker']
-        followed = any(x['side'] == r['side'] and (x['status'] == 'HELD' or 'gap' in x or x.get('exit_date', '') >= r['data_date'])
-                       for x in follow.get(t, []))
-        if followed or (r['data_date'], r['side']) in ready.get(t, ()):
-            continue
-        rows.setdefault(t, []).append(dict(status='REVISED' if t in ready else 'NO_DATA', side=r['side'], signal_date=r['data_date'],
-                                           stop=num(float(r['stop']), 3), target=num(float(r['target']), 3)))
+    from its current history. Without this the page would silently forget a signal somebody may have acted on.
+    REVISED: today's data has no such signal. NO_ENTRY: it has, but the opening price of the entry day is gone.
+    NO_DATA: nothing is known about the stock today."""
+    cfg, rows, known = replace(Config(), reward_r=PLAN_REWARD), {}, {}
+    said = {}
+    for r in announced:
+        said.setdefault(r['ticker'], []).append(r)
+    for t in said:
+        f = scan.features.get(t, scan.left_out.get(t))
+        if f is not None:
+            known[t] = f, simulate(f, scan.signals[t] if t in scan.signals else signals(f), cfg, PLAN_DAYS, **COSTS)
+    for t, found in said.items():
+        for r in found:
+            date, side, status, more = pd.Timestamp(r['data_date']), r['side'], 'NO_DATA', {}
+            if t in known and date <= known[t][0].index[-1]:
+                f, tr = known[t]
+                last, audit = f.index[-1], tr.attrs['audit']
+                own = audit[audit.signal_date.eq(date) & audit.side.eq(side)]
+                running = [(x.signal_date, x.exit_date) for x in tr.itertuples() if x.side == side]
+                running += [(x['signal_date'], last + pd.Timedelta(1, 'D')) for k in ('open', 'unsettled')
+                            if (x := tr.attrs[k]) and x['side'] == side]
+                if own.empty:
+                    if any(start <= date < end for start, end in running):
+                        continue                    # one more day of a signal the rule had already followed
+                    status = 'REVISED'
+                elif own.reason.iloc[0] in NO_ENTRY and own.entry_date.iloc[0] < last:
+                    status, more = 'NO_ENTRY', dict(entry_date=day(own.entry_date.iloc[0]))
+                elif own.status.iloc[0] != 'PENDING' or last == scan.date:      # pending: today's price could not be confirmed
+                    continue                        # followed, or told on the entry day why not (follow_up)
+            rows.setdefault(t, []).append(dict(status=status, side=side, signal_date=r['data_date'],
+                                               stop=num(r['stop'], 3), target=num(r['target'], 3), **more))
     return rows
 
 
@@ -348,8 +368,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
         research=research, prereg=dict(h07=h07_runs()), caveats=CAVEATS, gates_zh=GATES_ZH)
     since = day(sessions(scan.date - pd.Timedelta(60, 'D'), scan.date)[-(PLAN_DAYS + 1)])            # a signal is held for PLAN_DAYS at most
     if mode == 'live' and (announced := journal.announced(JOURNAL_DIR, since)):
-        follow = {**payload['left_out'], **{t: s['follow'] for t, s in payload['stocks'].items()}}
-        for t, rows in lost_signals(scan, follow, announced).items():
+        for t, rows in lost_signals(scan, announced).items():
             if t in payload['stocks']:
                 payload['stocks'][t]['follow'] += rows
             else:
