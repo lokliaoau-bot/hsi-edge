@@ -19,7 +19,7 @@ from numbers import Integral, Real
 import numpy as np
 import pandas as pd
 
-from .backtest import simulate
+from .backtest import run_order, session_bars, simulate
 from .calendar import sessions
 from .strategy import Config
 
@@ -120,20 +120,17 @@ def all_trades(scan, horizon: int, cfg: Config, *, audit_counts=None, **costs):
     return trades, unresolved, skipped
 
 
-def control_signal(f: pd.DataFrame, cal: pd.DatetimeIndex, d, side_label: str, stop_pct: float,
-                   slippage_bps: float = COSTS['slippage_bps']):
-    """A random-entry READY signal on day d whose stop sits `stop_pct` from the control's own fill
-    (next session open plus slippage, exactly as simulate() fills), so the realized stop %, the
+def control_signal(bar_at, j: int, side: int, stop_pct: float, slippage_bps: float = COSTS['slippage_bps']):
+    """(close, stop) of a random entry filled on session j, whose stop sits `stop_pct` from the control's
+    own fill (that open plus slippage, exactly as run_order() fills), so the realized stop %, the
     target R and the costs match the real trade and only the timing differs.
     The control is a research comparison, not a tradable rule, so placing the stop from the known
     next open is allowed. None when there is no next-session bar to fill on."""
-    side = 1 if side_label == 'LONG' else -1
-    j = int(cal.searchsorted(d)) + 1
-    if j >= len(cal) or cal[j] not in f.index:
+    bar = bar_at(j)
+    if bar is None:
         return None
-    entry = float(f.at[cal[j], 'open']) * (1 + side * slippage_bps / 10000)
-    return pd.DataFrame([dict(date=d, side=side_label, score=0, state='READY', close=float(f.at[d, 'close']),
-                              stop=entry * (1 - side * stop_pct))])
+    entry = float(bar['open']) * (1 + side * slippage_bps / 10000)
+    return float(bar_at(j - 1)['close']), entry * (1 - side * stop_pct)
 
 
 CONTROL_VERSION = 'exploratory-calendar-v2'
@@ -173,8 +170,11 @@ def random_control(scan, trades: pd.DataFrame, horizon: int, cfg: Config, reps: 
             # Keep 60 observations for warm-up. Count future time by scheduled sessions.
             pool = f.index[60:]
             pool = pool[pool <= cal[-horizon-1]] if len(cal) > horizon else pool[:0]
-            windows[tr.ticker] = cal, pool
-        cal, pool = windows[tr.ticker]
+            pool = cal.get_indexer(pool)
+            if (pool < 0).any():
+                raise ValueError(f'{tr.ticker}: bar outside the session calendar')
+            windows[tr.ticker] = cal, pool, session_bars(f, cal)
+        cal, pool, bar_at = windows[tr.ticker]
         if not len(pool):
             no_window += 1
             continue
@@ -186,18 +186,18 @@ def random_control(scan, trades: pd.DataFrame, horizon: int, cfg: Config, reps: 
             if got >= reps:
                 break
             attempts += 1
-            sig = control_signal(f, cal, pool[rng.integers(len(pool))], tr.side, stop_pct)
-            if sig is None:
+            j = int(pool[rng.integers(len(pool))]) + 1       # signal on the drawn session, fill on the next
+            signal = control_signal(bar_at, j, side, stop_pct)
+            if signal is None:
                 rejected['MISSING_ENTRY_BAR'] += 1
                 continue
-            out = simulate(f, sig, cfg, horizon, session_index=cal, **COSTS)
-            if out.empty:
-                rejected[out.attrs['audit'].iloc[0].reason] += 1
+            status, reason, done = run_order(bar_at, cal, j, side, *signal, cfg, horizon, **COSTS)
+            if status != 'CLOSED':
+                rejected[reason] += 1
                 continue
-            entry_date = out.entry_date.iloc[0]
-            fills.add((tr.Index, entry_date))
+            fills.add((tr.Index, done['entry_date']))
             rows.append(dict(trade_id=tr.Index, ticker=tr.ticker, side=tr.side,
-                             entry_date=entry_date, net_r=float(out.net_r.iloc[0])))
+                             entry_date=done['entry_date'], net_r=float(done['net_r'])))
             got += 1
     result = pd.DataFrame(rows)
     result.attrs['audit'] = dict(version=CONTROL_VERSION, seed=int(seed), attempts=attempts,
