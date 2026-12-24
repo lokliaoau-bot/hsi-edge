@@ -61,15 +61,18 @@ def git(root: Path, *args: str) -> str | None:
         return None
 
 
-def code_hash(root: Path = ROOT) -> str:
+def code_hash(root: Path = ROOT, files: list[str] | None = None) -> str:
     h = hashlib.sha256()
-    for rel in CODE_FILES:
+    for rel in files or CODE_FILES:
         h.update(rel.encode() + b'\0' + (root / rel).read_bytes() + b'\0')
     return h.hexdigest()
 
 
-def verify_preregistration(root: Path = ROOT, remote: str = 'origin', expect_repo: str | None = REMOTE_REPO) -> dict:
-    """Fail closed unless the live remote main carries the H07 pre-registration and this checkout uses it verbatim."""
+def verify_preregistration(root: Path = ROOT, remote: str = 'origin', expect_repo: str | None = REMOTE_REPO, *,
+                           name: str = 'H07', marks: tuple = ('## H07 趋势离场', h07.ISOLATION_MARK),
+                           sections: tuple | None = None, files: list[str] | None = None) -> dict:
+    """Fail closed unless the live remote main carries the pre-registration of this experiment and this checkout
+    uses it verbatim. research/x01_rank.py passes its own name, headings, sections and code files."""
     url = (git(root, 'remote', 'get-url', remote) or '').strip()
     if expect_repo:
         host, path = expect_repo.split('/', 1)
@@ -86,20 +89,20 @@ def verify_preregistration(root: Path = ROOT, remote: str = 'origin', expect_rep
     if tracked != sha:
         raise Refused(f'未运行：本地的 {remote}/main（{tracked[:7] or "没有"}）不是远端最新的 main（{sha[:7]}），先 git fetch')
     text = git(root, 'show', f'{sha}:{PREREG}')
-    if not text or '## H07 趋势离场' not in text or h07.ISOLATION_MARK not in text:
-        raise Refused('未运行：远端 main 上的 research/PREREGISTRATION.md 还没有 H07 及其数据隔离补充。预注册合并以后才能跑真实数据。')
+    if not text or any(mark not in text for mark in marks):
+        raise Refused(f'未运行：远端 main 上的 research/PREREGISTRATION.md 还没有完整的 {name} 登记。预注册合并以后才能跑真实数据。')
     main_bytes = subprocess.run(['git', 'show', f'{sha}:{PREREG}'], cwd=root, capture_output=True, check=True).stdout
     if (root / PREREG).read_bytes() != main_bytes:
         raise Refused('未运行：本地的 research/PREREGISTRATION.md 和远端 main 不一致（门槛可能被改过）')
     if expect_repo:
         if (git(root, 'rev-parse', 'HEAD') or '').strip() != sha:
             raise Refused('未运行：执行版本不是远端 main')
-        for rel in CODE_FILES:
+        for rel in files or CODE_FILES:
             version = subprocess.run(['git', 'show', f'{sha}:{rel}'], cwd=root, capture_output=True)
             path = root / rel
             if version.returncode or not path.is_file() or path.read_bytes() != version.stdout:
                 raise Refused(f'未运行：{rel} 与远端版本不符')
-    rules = h07_rules(main_bytes.decode('utf-8'))
+    rules = h07_rules(main_bytes.decode('utf-8'), sections)
     return dict(main_sha=sha, prereg_sha256=hashlib.sha256(rules.encode('utf-8')).hexdigest(),
                 prereg_file_sha256=hashlib.sha256(main_bytes).hexdigest())
 
@@ -107,26 +110,27 @@ def verify_preregistration(root: Path = ROOT, remote: str = 'origin', expect_rep
 RULE_SECTIONS = ('## 通用设定', '## H07 趋势离场')
 
 
-def h07_rules(text: str) -> str:
+def h07_rules(text: str, sections: tuple | None = None) -> str:
     """The parts of the pre-registration that govern H07: the general settings and the H07 section with
     its sub-sections (each from its '## ' heading to the next '## ' heading). The locked test run is bound
     to the hash of these parts only, so later pre-registrations (S01, step 3, ...) appended to the same
     file do not lock H07 out, while any change to H07's own rules or the general gates does."""
+    sections = sections or RULE_SECTIONS
     parts, current = {}, None
     for line in text.splitlines(keepends=True):
         if line.startswith('## '):
-            current = next((h for h in RULE_SECTIONS if line.startswith(h)), None)
+            current = next((h for h in sections if line.startswith(h)), None)
             if current in parts:
                 raise Refused(f'未运行：预注册里有两个“{current}”小节')
             if current:
                 parts[current] = []
         if current:
             parts[current].append(line)
-    missing = [h for h in RULE_SECTIONS if h not in parts]
+    missing = [h for h in sections if h not in parts]
     if missing:
         raise Refused('未运行：预注册缺少 ' + '、'.join(missing))
     # Trailing blank lines depend on what follows a section, so they are not part of the rules.
-    return '\n\n'.join(''.join(parts[h]).rstrip() for h in RULE_SECTIONS) + '\n'
+    return '\n\n'.join(''.join(parts[h]).rstrip() for h in sections) + '\n'
 
 
 def trusted_dev(ledger: Ledger, run_id: str, meta: dict) -> tuple[str, dict]:

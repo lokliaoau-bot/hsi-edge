@@ -26,7 +26,7 @@ def test_unmerged_branches_cannot_deploy_or_write_the_journal():
     assert DEPLOY['jobs']['build']['if'] == "github.ref == 'refs/heads/main'"
     assert all('build' in (j['needs'] if isinstance(j['needs'], list) else [j['needs']])
                for name, j in DEPLOY['jobs'].items() if name != 'build')
-    assert FLOWS['research']['jobs']['h07']['if'] == "github.ref == 'refs/heads/main'"
+    assert FLOWS['research']['jobs']['study']['if'] == "github.ref == 'refs/heads/main'"
 
 
 def test_each_deploy_job_has_only_the_write_access_it_uses():
