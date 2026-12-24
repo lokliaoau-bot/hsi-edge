@@ -135,7 +135,7 @@ jobs:
             text=""
           fi
           found=$(gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D" \
-            --jq 'map(select(.title == env.TITLE)) | .[0] // empty | "\(.number) \(.updated_at)"')
+            --jq 'map(select(.title == env.TITLE)) | .[0] // empty | "\(.number) \(.created_at)"')
           number=${found% *}
           if [ -z "$text" ]; then
             if [ -n "$number" ]; then gh issue close "$number" --comment "已经恢复正常：$RUN"; fi
@@ -148,6 +148,9 @@ jobs:
           下一个时段会自动再试。想马上再试：Actions → 上线手机版 → Run workflow。恢复以后这条提醒会自动关闭。"
           if [ -z "$number" ]; then
             gh issue create --title "$TITLE" --assignee "$OWNER" --body "$body"
-          elif [[ "${found#* }" < "$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)" ]]; then
-            gh issue comment "$number" --body "$body"
+          elif day=$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ); [[ "${found#* }" < "$day" ]]; then
+            # 只看自己上次提醒的时间：Issue 是公开的，别人留言不能让提醒停下来
+            own=$(gh api "repos/$GH_REPO/issues/$number/comments?since=$day&per_page=100" \
+              --jq 'map(select(.user.login == "github-actions[bot]")) | length')
+            if [ "$own" = 0 ]; then gh issue comment "$number" --body "$body"; fi
           fi

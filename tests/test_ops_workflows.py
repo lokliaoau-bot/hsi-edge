@@ -93,13 +93,16 @@ def test_claude_never_runs_code_from_a_fork_with_write_access():
 FAKE_GH = """import json, os, sys
 with open(os.environ['GH_LOG'], 'a', encoding='utf-8') as log:
     log.write(json.dumps(sys.argv[1:]) + chr(10))
-if sys.argv[1] == 'api' and os.environ['OPEN_ISSUE']:
-    print(os.environ['OPEN_ISSUE'])
+if sys.argv[1] == 'api' and '/comments' in sys.argv[2]:
+    print(os.environ['OWN_COMMENTS'])
+elif sys.argv[1] == 'api' and os.environ['OPEN_ISSUE']:
+    number, created = os.environ['OPEN_ISSUE'].split()
+    print(number, created if 'created_at' in sys.argv[-1] else os.environ['LAST_ACTIVITY'] or created)
 """
 HOURS_AGO = lambda n: (datetime.now(timezone.utc) - timedelta(hours=n)).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
-def alert(tmp_path, site, journal, open_issue=''):
+def alert(tmp_path, site, journal, open_issue='', own_comments=0, last_activity=''):
     """Run the workflow's own shell step with a stand-in for `gh`; returns the calls that change something."""
     (tmp_path / 'fake_gh.py').write_text(FAKE_GH, encoding='utf-8')
     gh = tmp_path / 'gh'
@@ -107,6 +110,7 @@ def alert(tmp_path, site, journal, open_issue=''):
     gh.chmod(0o755)
     step = DEPLOY['jobs']['alert']['steps'][0]
     env = dict(os.environ, PATH=f'{tmp_path}{os.pathsep}{os.environ["PATH"]}', GH_LOG=str(tmp_path / 'log'), OPEN_ISSUE=open_issue,
+               OWN_COMMENTS=str(own_comments), LAST_ACTIVITY=last_activity,
                GH_REPO='o/r', OWNER='o', RUN='https://run', TITLE=step['env']['TITLE'], SITE=site, JOURNAL=journal)
     subprocess.run(['bash', '-e', '-c', step['run']], env=env, check=True, capture_output=True)
     calls = [json.loads(line) for line in (tmp_path / 'log').read_text(encoding='utf-8').splitlines()]
@@ -131,6 +135,17 @@ def test_open_issue_is_repeated_at_most_daily_and_closed_on_recovery(tmp_path):
     assert call[:3] == ['issue', 'comment', '7']
     call = alert(tmp_path, 'success success', 'success', f'7 {HOURS_AGO(1)}')[-1]
     assert call[:3] == ['issue', 'close', '7']
+
+
+@posix
+def test_a_comment_from_anybody_does_not_silence_the_reminder(tmp_path):
+    """The issue is public. A remark on it every day kept `updated_at` fresh, and the owner heard nothing more."""
+    (call,) = alert(tmp_path, 'failure skipped', 'skipped', f'7 {HOURS_AGO(120)}', last_activity=HOURS_AGO(1))
+    assert call[:3] == ['issue', 'comment', '7']
+    (tmp_path / 'log').unlink()
+    assert alert(tmp_path, 'failure skipped', 'skipped', f'7 {HOURS_AGO(120)}', own_comments=1) == []
+    calls = [json.loads(line) for line in (tmp_path / 'log').read_text(encoding='utf-8').splitlines()]
+    assert '/issues/7/comments?since=20' in calls[-1][1] and '.user.login == "github-actions[bot]"' in calls[-1][-1]
 
 
 @posix
