@@ -199,6 +199,12 @@ def _retry_stock_daily(history, raw, validated, expected):
     return combined, clean_combined, [str(day.date()) for day in missing]
 
 
+def _rows(ticker, store):
+    """Column-wise table rows; the same floats as reading `store` row by row, without a Series per bar."""
+    columns = [store[c].astype(float).tolist() for c in ('open', 'high', 'low', 'close', 'volume', 'adj close')]
+    return [(ticker, d.date().isoformat(), *values) for d, *values in zip(store.index, *columns)]
+
+
 def _check_concurrent_snapshot(conn, ticker, expected):
     newest = conn.execute('SELECT MAX(date) FROM bars WHERE ticker=?', (ticker,)).fetchone()[0]
     if newest is not None and pd.Timestamp(newest) > expected:
@@ -259,11 +265,11 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
         fetched=pd.Timestamp.now(tz='UTC').isoformat()
         # Re-check under the write lock: another scan may have saved a newer session
         # while this request was downloading. Never overwrite it with an older snapshot.
+        rows = _rows(ticker, store)  # built first: the lock is held only for the write itself
         conn.execute('BEGIN IMMEDIATE')
         _check_concurrent_snapshot(conn, ticker, expected)
         conn.execute('DELETE FROM bars WHERE ticker=?',(ticker,))
-        conn.executemany('INSERT INTO bars (ticker,date,open,high,low,close,volume,adj_close) VALUES (?,?,?,?,?,?,?,?)',
-                         [(ticker,d.date().isoformat(),float(r['open']),float(r['high']),float(r['low']),float(r['close']),float(r['volume']),float(r['adj close'])) for d,r in store.iterrows()])
+        conn.executemany('INSERT INTO bars (ticker,date,open,high,low,close,volume,adj_close) VALUES (?,?,?,?,?,?,?,?)', rows)
         conn.execute('INSERT OR REPLACE INTO cache_metadata VALUES (?,?,?,?)',(ticker,fetched,'yfinance',BASIS))
         f.attrs.update(fetched_at=fetched,source='yfinance',basis=BASIS)
         if daily_retry:
