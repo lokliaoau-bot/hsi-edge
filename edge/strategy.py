@@ -217,10 +217,11 @@ def signals(f, cfg=Config()):
     usable = np.isfinite(f[_REQUIRED].to_numpy(dtype=float, na_value=np.nan)).all(axis=1)
     usable &= f.atr.to_numpy(dtype=float, na_value=np.nan) > 0
     closes = f.close.to_numpy()
+    bars = list(f.itertuples(index=False))
     rows = []
     for side, label in ((1, 'LONG'), (-1, 'SHORT')):
         last = None
-        for i, r in enumerate(f.itertuples(index=False)):
+        for i, r in enumerate(bars):
             breakout = r.long_break if side == 1 else r.short_break
             if breakout:
                 last, br = i, r
