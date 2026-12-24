@@ -45,3 +45,9 @@ def test_the_t_of_a_ranking_study_is_not_shown_as_the_t_of_the_average(live, pho
     """The registered t belongs to the slope over all stocks. For W1 it is -0.71, while the average next to it has -1.66."""
     text = phone(live, "go('#research');return seen('ranking')")
     assert text.count('全部股票排名的 t') == 5 and '%· t' not in text.replace(' ', '').replace('全部股票排名的t', '#')
+
+
+def test_the_direction_of_the_survivorship_bias_is_said(live, phone):  # noqa: F811
+    """No-edge prices, today's 95 against the real list: buys read 0.075R too good, shorts 0.077R too bad, together about 0."""
+    said = phone(live, "go('#about');return seen('caveats')")
+    assert '做多的成绩会偏好看，做空的会偏难看' in said
