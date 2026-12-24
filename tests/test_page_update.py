@@ -50,7 +50,8 @@ const scope='https://example.test/hsi-edge/',on={},stored=new Map(),later=[],kep
 const self={registration:{scope},addEventListener:(k,v)=>on[k]=v,skipWaiting:async()=>{self.skipped=true},clients:{claim:async()=>{}},
  setTimeout:(f,ms,v)=>{assert(ms>=3000&&ms<=10000);later.push(()=>f(v))}};
 const caches={open:async()=>({put:async(k,v)=>stored.set(k,v),match:async k=>stored.get(k)})};
-const page=name=>({name,ok:true,url:scope,headers:{get:()=>'text/html; charset=utf-8'},clone(){return this}});
+const page=(name,day=name==='new'||name==='second'?24:23)=>({name,ok:true,url:scope,headers:{get:()=>'text/html; charset=utf-8'},clone(){return this},text:async()=>'<meta name="build-stamp" content="2026-12-'+day+'T10:00:00+00:00">'});
+
 vm.runInNewContext(SW,{self,caches,URL,Response,fetch:(...a)=>network(...a)});
 const open=()=>{let r;on.fetch({request:{url:scope,mode:'navigate',method:'GET'},respondWith:p=>r=p,waitUntil:p=>kept.push(p)});return r};
 const tick=()=>new Promise(r=>setImmediate(r));
@@ -93,3 +94,47 @@ def test_page_loads_nothing_from_other_sites():
 def test_a_rebuild_with_the_same_prices_is_not_called_new_results(live, phone):
     note, button, _ = phone(live, f"let VERSION='{NEW}';" + SITE + "DATE='2026-12-23';await checkVersion(false);return look()")
     assert note.startswith('不是实时价格。下次开盘') and '行情还是同一天的' in note and '旧的' not in note and button == '更新'
+
+def test_slow_old_response_cannot_replace_the_newer_offline_page():
+    worker("""stored.set(scope+'index.html',page('first',22));let arrive;network=()=>new Promise(r=>arrive=r);
+      const a=open();await tick();later[0]();assert.equal((await a).name,'first');
+      network=async()=>page('new',24);assert.equal((await open()).name,'new');
+      arrive(page('old',23));await kept[0];
+      network=async()=>{throw Error('offline')};
+      assert.equal((await open()).name,'new');
+      assert.equal(stored.get(scope+'index.html').name,'new');""")
+
+
+def test_network_cannot_downgrade_a_newer_offline_page():
+    worker("""stored.set(scope+'index.html',page('new',24));network=async()=>page('old',23);
+      assert.equal((await open()).name,'new');assert.equal(stored.get(scope+'index.html').name,'new');""")
+
+
+def test_two_downloads_finishing_together_keep_the_newer_page():
+    """The older page is still being written when the newer one has been compared: it must not land on top of it."""
+    worker("""stored.set(scope+'index.html',page('first',22));let written;const wait=new Promise(r=>written=r);
+      caches.open=async()=>({put:async(k,v)=>{if(v.name==='old')await wait;stored.set(k,v)},match:async k=>stored.get(k)});
+      network=async()=>page('old',23);const a=open();await tick();await tick();
+      network=async()=>page('new',24);const b=open();await tick();await tick();
+      written();await Promise.all([a,b]);await Promise.all(kept);assert.equal(stored.get(scope+'index.html').name,'new');""")
+
+
+def test_a_page_without_a_build_stamp_is_never_saved():
+    """The sign-in page of a hotel or train network answers under our address, with status 200."""
+    worker("""const strange=()=>Object.assign(page('wifi'),{text:async()=>'<html>Sign in to Wi-Fi</html>'});
+      network=async()=>strange();assert.equal((await open()).name,'wifi');assert.equal(stored.size,0);
+      stored.set(scope+'index.html',page('new',24));assert.equal((await open()).name,'new');
+      assert.equal(stored.get(scope+'index.html').name,'new');""")
+
+
+def test_the_first_copy_does_not_come_from_the_browser_cache():
+    worker("""let asked;network=async(u,o)=>{asked=o;return page('new')};let done;on.install({waitUntil:p=>done=p});await done;
+      assert.equal(asked&&asked.cache,'no-store');""")
+
+
+def test_a_full_or_blocked_cache_does_not_stop_the_page():
+    worker("""let fail=true;caches.open=async()=>({put:async(k,v)=>{if(fail)throw Error('QuotaExceededError');stored.set(k,v)},match:async k=>stored.get(k)});
+      network=async()=>page('first',22);assert.equal((await open()).name,'first');
+      fail=false;network=async()=>page('new',24);assert.equal((await open()).name,'new');
+      assert.equal(stored.get(scope+'index.html').name,'new');
+      caches.open=async()=>{throw Error('SecurityError')};network=async()=>page('second',25);assert.equal((await open()).name,'second');""")

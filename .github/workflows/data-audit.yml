@@ -1,0 +1,44 @@
+# 行情体检：拿 Yahoo 的日线和港交所官方日报逐只核对，再用真实行情生成一次页面。只打印结果，不上线，不改任何数据或规则。
+# 在 Actions 里手动点 Run workflow，或分支上改动体检脚本、读行情和核对的代码时自动跑。
+name: 行情体检
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths: ['qa/data_audit.py', '.github/workflows/data-audit.yml', 'edge/data.py', 'edge/hkex.py', 'edge/scanner.py']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: 读取前瞻记录（只读，和上线时一样）
+        uses: actions/checkout@v5
+        with:
+          ref: journal
+          path: journal
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+      - run: pip install -r requirements-lock.txt
+      - run: python -W ignore qa/data_audit.py --recent 45
+      - name: 用真实行情完整生成一次手机版（只检查，不上线，不写前瞻记录）
+        run: |
+          python -W ignore build_site.py --mode live --refresh --reps 2
+          python - <<'PY'
+          import json, re
+          page = open('site/index.html', encoding='utf-8').read()
+          data = json.loads(re.search(r'<script[^>]*type="application/json"[^>]*>(.*?)</script>', page, re.S).group(1))
+          for side in ('all', 'long', 'short'):
+              print('页面上的基线战绩', side, {k: data['research']['h20_r3'][side].get(k) for k in ('n', 'mean', 't', 'win_rate')})
+          print('当天满足全部条件', [(r['ticker'], r['side']) for r in data['rank'] if r['state'] == 'READY'])
+          rows = [(t, r) for t, s in data['stocks'].items() for r in s['follow']] + [(t, r) for t, x in data['left_out'].items() for r in x]
+          print('说过但现在跟不了的信号', [(t, r['status'], r['side'], r['signal_date']) for t, r in rows if r['status'] in ('REVISED', 'NO_DATA', 'NO_ENTRY')])
+          PY

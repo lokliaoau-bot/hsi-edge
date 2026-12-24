@@ -1,5 +1,6 @@
 """The phone page as a beginner reads it: the real page script runs on real-shaped data (tests/phone_dom.js)."""
 import copy
+import functools
 import json
 import os
 import re
@@ -22,12 +23,17 @@ EVENING, OPEN, CLOSED = '2026-12-23T12:00:00Z', '2026-12-24T02:00:00Z', '2026-12
 GATES = [g for g in build_site.GATES_ZH if g not in ('waiting_pullback', 'no active setup')]
 
 
-@pytest.fixture(scope='module')
-def demo():
+@functools.cache                                        # six modules use it, and none changes it: live() works on a copy
+def built_demo():
     with pytest.MonkeyPatch.context() as m:
         m.setattr(build_site, 'scan_market', lambda mode, refresh=False: real_scan(
             mode, tickers=['0700.HK', '9988.HK', '1088.HK'], refresh=refresh))
         return build_site.build('demo', False, reps=1)
+
+
+@pytest.fixture
+def demo():
+    return built_demo()
 
 
 def candidate(ticker, side, state='WATCH', gates=(), **more):
@@ -111,7 +117,7 @@ def test_a_signal_never_appears_without_its_losing_record(live, phone):
 def test_card_says_when_to_buy_and_when_to_sell(live, phone):
     buy, sell = phone(live, "return $('ready').kids.map(c=>c.seen)")
     lo, hi = live['rank'][0]['open_range']
-    assert f'什么时候买\n12 月 24 日开盘。开盘价在 {lo:.2f} 到 {hi:.2f} 之间才买，超出就放弃。' in buy and '那天只开半天' in buy
+    assert f'什么时候买\n12 月 24 日开盘。开盘价在 {lo:.2f} 到 {hi:.2f} 之间才买，超出就放弃。' in buy and '那天只开半天，数据源过后不留真实开盘价' in buy
     assert re.search(r'什么时候卖\n+跌到 95\.00：止损，约亏 5\.0%\n涨到 115\.00：到目标，约赚 15\.0%（按 100\.00 买入算）\n拿满 20 个交易日', buy)
     assert f'{lo:.2f} 买入，目标是 {lo + 3 * (lo - 95):.2f}；{hi:.2f} 买入，目标是 {hi + 3 * (hi - 95):.2f}。' in buy
     assert '500 股约 50,000 港元。止损约亏 2,500 港元，到目标约赚 7,500 港元' in buy

@@ -7,7 +7,7 @@ import pandas as pd
 # Every rule and default is registered in RULE_REGISTRY.yaml; tests/test_registry.py keeps them in sync.
 # Change a rule only after its hypothesis and pass gate are merged in research/PREREGISTRATION.md, and bump the version.
 STRATEGY_ID = 'B3'
-STRATEGY_VERSION = 'B3-v0.2-r5'
+STRATEGY_VERSION = 'B3-v0.2-r6'
 STRATEGY_NAME_ZH = 'v0.2 技术基线（近似规则，不是 J Law 原规则）'
 
 @dataclass(frozen=True)
@@ -40,10 +40,22 @@ def inside_band(value, low, high):
     return bool(np.isfinite(value) and low - eps <= value <= high + eps)
 
 
-def validate_session_keys(f):
-    """Reject ambiguous daily records. Only the source can resolve conflicting revisions."""
+def by_session(frame, cutoff=None):
+    """Lower-case columns; Hong Kong calendar dates as a naive, sorted, unique index.
+
+    Ambiguous daily records are refused: only the source can resolve conflicting revisions.
+    Rows after `cutoff` are dropped first, so that they can never fail a check."""
+    f = frame.copy()
+    f.columns = [str(c).lower() for c in f.columns]
+    f.index = pd.to_datetime(f.index, errors="raise")
+    if f.index.tz is not None:
+        f.index = f.index.tz_convert("Asia/Hong_Kong").tz_localize(None)
+    f.index = f.index.normalize().rename(None)
+    if cutoff is not None:
+        f = f.loc[f.index.isna() | (f.index <= cutoff)]
     if f.index.hasnans or not f.index.is_unique or not f.columns.is_unique:
         raise ValueError('missing or duplicate trading date / duplicate price column')
+    return f.sort_index()
 
 
 def numeric_bars(frame):
@@ -56,20 +68,16 @@ def numeric_bars(frame):
 
 
 def clean(frame):
-    f = frame.copy()
-    f.columns = [str(c).lower() for c in f.columns]
-    f.index = pd.to_datetime(f.index, errors="raise")
-    if f.index.tz is not None:
-        f.index = f.index.tz_convert("Asia/Hong_Kong").tz_localize(None)
-    f.index = f.index.normalize()
-    validate_session_keys(f)
-    f = f.sort_index()
+    f = by_session(frame)
     cols = ['open','high','low','close','volume']
-    # close_raw: unadjusted close kept beside dividend-adjusted OHLC (live data); est_bar: repaired placeholder.
+    # close_raw: unadjusted close kept beside dividend-adjusted OHLC (live data); open_unknown: edge/data.py.
+    flag = f.open_unknown.astype(bool) if 'open_unknown' in f.columns else None
     extra = [c for c in ('close_raw',) if c in f.columns]
     f = numeric_bars(f[cols+extra]).dropna()
     if extra:
         f = f.loc[f.close_raw > 0]
+    if flag is not None:
+        f['open_unknown'] = flag.loc[f.index]
     return f.loc[(f[cols[:4]] > 0).all(axis=1) & (f.volume >= 0) & (f.high >= f[['open','close','low']].max(axis=1)) & (f.low <= f[['open','close','high']].min(axis=1))]
 
 
@@ -217,10 +225,11 @@ def signals(f, cfg=Config()):
     usable = np.isfinite(f[_REQUIRED].to_numpy(dtype=float, na_value=np.nan)).all(axis=1)
     usable &= f.atr.to_numpy(dtype=float, na_value=np.nan) > 0
     closes = f.close.to_numpy()
+    bars = list(f.itertuples(index=False))
     rows = []
     for side, label in ((1, 'LONG'), (-1, 'SHORT')):
         last = None
-        for i, r in enumerate(f.itertuples(index=False)):
+        for i, r in enumerate(bars):
             breakout = r.long_break if side == 1 else r.short_break
             if breakout:
                 last, br = i, r

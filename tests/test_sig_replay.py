@@ -1,6 +1,7 @@
 """simulate() and entry_range() against a slow day-by-day replay written from ENTRY01, EXIT01 and COST01."""
 import collections
 import datetime as dt
+import functools
 from dataclasses import replace
 from fractions import Fraction as F
 
@@ -10,8 +11,8 @@ import pytest
 
 from edge.backtest import entry_range, simulate
 from edge.calendar import sessions
-from edge.strategy import Config, features
-from test_sig_reference import BENCH, exact, mean, path
+from edge.strategy import Config, features_from_closes
+from test_sig_reference import CLOSES, exact, mean, path
 
 
 def replay(frame, orders, cfg, horizon, *, fee, slip, carry, gap=.03, rule='fixed', calendar=None):
@@ -123,7 +124,8 @@ def replay(frame, orders, cfg, horizon, *, fee, slip, carry, gap=.03, rule='fixe
 
 def replay_differences(out, trades, audit):
     """Where a simulate() result departs from the reference, trade by trade and order by order."""
-    a = [(r.signal_date.date(), r.side, r.status, r.reason) for r in out.attrs['audit'].itertuples()]
+    log = out.attrs.pop('audit')                       # pandas would copy it for every column read below
+    a = [(r.signal_date.date(), r.side, r.status, r.reason) for r in log.itertuples()]
     if a != audit:
         return [('audit', x, y) for x, y in zip(a, audit) if x != y] or [('audit length', len(a), len(audit))]
     bad = []
@@ -150,17 +152,22 @@ def orders(sig):
     return list(zip(sig.date, sig.side, sig.close, sig.stop))
 
 
+@functools.cache                                   # the exit rules are compared on the same prices and orders
+def situation(seed, grid):
+    rng = np.random.default_rng(seed)
+    f = features_from_closes(path(rng, n=200, grid=grid, start=['2024-08-01', '2024-10-02', '2025-01-02'][seed % 3]), CLOSES)
+    if seed % 5 == 0:
+        f.iloc[int(rng.integers(60, 190)), f.columns.get_loc('high')] = np.nan
+    cfg, horizon = Config(reward_r=float(rng.choice([1, 3, 5]))), int(rng.choice([1, 2, 5, 10, 20, 60]))
+    return f, cfg, horizon, float(rng.choice([0, 10, 50])), random_orders(f, rng, 40)
+
+
 @pytest.mark.parametrize('rule', ['fixed', 'ma10', 'ma20'])
 def test_simulation_equals_the_slow_replay(rule):
     seen = collections.Counter()
     for seed in range(45):
-        rng = np.random.default_rng(seed)
         # MA exits on price ticks can meet a close exactly on the average; 4-decimal prices keep to clear cases.
-        f = features(path(rng, n=200, grid=rule == 'fixed' and seed % 2 == 0, start=['2024-08-01', '2024-10-02', '2025-01-02'][seed % 3]), BENCH)
-        if seed % 5 == 0:
-            f.iloc[int(rng.integers(60, 190)), f.columns.get_loc('high')] = np.nan
-        cfg, horizon = Config(reward_r=float(rng.choice([1, 3, 5]))), int(rng.choice([1, 2, 5, 10, 20, 60]))
-        slip, sig = float(rng.choice([0, 10, 50])), random_orders(f, rng, 40)
+        f, cfg, horizon, slip, sig = situation(seed, rule == 'fixed' and seed % 2 == 0)
         for start in range(0, len(sig), 4):       # short lists: one unresolved trade blocks everything after it
             part = sig.iloc[start:start + 4]
             out = simulate(f, part, cfg, horizon, slippage_bps=slip, exit_rule=rule)

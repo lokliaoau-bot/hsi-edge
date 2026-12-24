@@ -19,7 +19,7 @@ import pytest
 
 import build_site
 from edge import research
-from edge.backtest import simulate
+from edge.backtest import session_bars, simulate
 from edge.calendar import half_days, sessions
 from edge.data import StaleDataError
 from edge.research import cluster_stats, control_signal, pooled, random_control, summarize, verdict
@@ -171,9 +171,11 @@ def test_control_stop_pct_survives_gap_and_slippage(side, gap):
     idx = sessions('2026-03-02', '2026-04-30')
     f = pd.DataFrame({'open': 100., 'high': 103., 'low': 97., 'close': 100., 'volume': 1e6}, index=idx)
     f.loc[idx[1], 'open'] = 100 * gap                                                 # Codex: close 100, next open 102
-    sig = control_signal(f, idx, idx[0], side, .03)
-    out = simulate(f, sig, horizon=5, **research.COSTS)
     s = 1 if side == 'LONG' else -1
+    f.loc[idx[1], 'close'] = 101.
+    close, stop = control_signal(session_bars(f, idx), 1, s, .03)
+    assert close == 100                                                               # known before the fill, not after it
+    out = simulate(f, pd.DataFrame([dict(date=idx[0], side=side, score=0, state='READY', close=close, stop=stop)]), horizon=5, **research.COSTS)
     realized = s * (out.entry.iloc[0] - out.stop.iloc[0]) / out.entry.iloc[0]
     assert realized == pytest.approx(.03, abs=1e-12)                                  # v0.3: 4.997% for the long +2% gap
 
@@ -189,10 +191,12 @@ def test_random_control_uses_the_real_trades_realized_stop(monkeypatch):
     sig = pd.DataFrame([dict(date=d, side='LONG', score=90, state='READY', close=f.at[d, 'close'], stop=f.at[d, 'close'] * .99)])
     trades = simulate(f, sig, horizon=5, **research.COSTS).assign(ticker='X.HK')
     want = (trades.entry.iloc[0] - trades.stop.iloc[0]) / trades.entry.iloc[0]
-    seen, real_simulate = [], research.simulate
+    seen, real_order = [], research.run_order
     def spy(*a, **k):
-        out = real_simulate(*a, **k); seen.extend(((out.entry - out.stop) / out.entry).tolist()); return out
-    monkeypatch.setattr(research, 'simulate', spy)
+        out = real_order(*a, **k)
+        if out[0] == 'CLOSED': seen.append((out[2]['entry'] - out[2]['stop']) / out[2]['entry'])
+        return out
+    monkeypatch.setattr(research, 'run_order', spy)
     random_control(types.SimpleNamespace(features={'X.HK': f}), trades, 5, Config(), reps=10, seed=3)
     assert len(seen) >= 5 and np.allclose(seen, want, atol=1e-12)
 

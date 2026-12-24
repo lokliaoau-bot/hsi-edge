@@ -22,8 +22,8 @@ def bars(ticker, blank, moved=False, day=DAY):
     return f
 
 
-def scan(blank, **kw):
-    return scanner.scan_market('live', loader=lambda t, m, r: bars(t, blank, **kw))
+def scan(blank, tickers=None, **kw):
+    return scanner.scan_market('live', tickers, loader=lambda t, m, r: bars(t, blank, **kw))
 
 
 def problem(s):
@@ -34,7 +34,8 @@ def problem(s):
 @pytest.mark.parametrize('moved', [False, True])             # called "suspended" / silently estimated
 def test_many_stocks_without_volume_are_not_published(moved):
     limit = build_site.MAX_NO_VOLUME
-    few, many = scan(STOCKS[:limit], moved=moved), scan(STOCKS[:limit + 1], moved=moved)
+    asked = STOCKS[:limit + 3]                               # the gate counts stocks without volume; more healthy ones change nothing
+    few, many = scan(STOCKS[:limit], asked, moved=moved), scan(STOCKS[:limit + 1], asked, moved=moved)
     assert few.no_volume == STOCKS[:limit] and not few.stale and problem(few) is None
     assert many.no_volume == STOCKS[:limit + 1] and not many.stale
     assert '没有成交量' in problem(many)
@@ -43,8 +44,9 @@ def test_many_stocks_without_volume_are_not_published(moved):
 def test_a_half_day_without_any_moved_price_is_not_published():
     """60 stocks at the previous close on 24 December: placeholders, although a half-day never has volume."""
     eve, limit = pd.Timestamp('2025-12-24'), build_site.MAX_NO_VOLUME_HALF_DAY
-    assert problem(scan(STOCKS[:limit], day=eve)) is None      # quiet stocks do close unchanged on a half-day
-    many = scan(STOCKS[:limit + 1], day=eve)
+    asked = STOCKS[:limit + 3]
+    assert problem(scan(STOCKS[:limit], asked, day=eve)) is None      # quiet stocks do close unchanged on a half-day
+    many = scan(STOCKS[:limit + 1], asked, day=eve)
     assert many.no_volume == STOCKS[:limit + 1] and '收盘价完全没变' in problem(many)
 
 
@@ -53,14 +55,14 @@ def test_yesterdays_index_close_is_not_todays(day):
     """A flat ^HSI bar at the previous close would shift the relative strength of every stock."""
     with pytest.raises(data.StaleDataError, match='和前一个交易日完全相同'):
         scan([BENCHMARK], day=day)
-    assert scan([BENCHMARK], moved=True, day=pd.Timestamp('2025-12-24')).features
+    assert scan([BENCHMARK], STOCKS[:3], moved=True, day=pd.Timestamp('2025-12-24')).features
 
 
 def test_an_error_page_is_retried_like_a_dropped_connection(monkeypatch):
     """A 502 page raises JSONDecodeError, which is a ValueError; it used to end the whole build."""
     broken, waits = {BENCHMARK, '0005.HK'}, []
 
-    def get_prices(ticker, mode, refresh, *, now):
+    def get_prices(ticker, mode, refresh, *, now, **_):
         if ticker in broken:
             broken.remove(ticker)
             raise json.JSONDecodeError('Expecting value', '<html>502</html>', 0)
@@ -105,5 +107,5 @@ def test_the_reminder_starts_when_the_next_review_takes_effect(monkeypatch, day,
     scanned = scanner.scan_market('demo', tickers=['0700.HK'])
     scanned.mode, scanned.date = 'live', pd.Timestamp(day)
     monkeypatch.setattr(build_site, 'scan_market', lambda *a, **k: scanned)
-    monkeypatch.setattr(build_site, 'stock_payload', lambda f, s: {})
+    monkeypatch.setattr(build_site, 'stock_payload', lambda *a: {})
     assert build_site.build('live', False, 0)['meta']['universe_due'] == due

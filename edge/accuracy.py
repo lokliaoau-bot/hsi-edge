@@ -23,7 +23,7 @@ def _complete(window, expected):
             window.low > window[['open', 'close', 'high']].min(axis=1)).any():
         return False
     return not any(col in window and (window[col].isna().any() or window[col].any())
-                   for col in ('est_bar', 'est_uncertain'))
+                   for col in ('est_bar', 'est_uncertain', 'open_unknown'))
 
 
 def explain_setup(ticker, frame, signal, cfg=Config()):

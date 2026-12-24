@@ -9,17 +9,39 @@ function isAppPage(request){
   return request.method==='GET' && request.mode==='navigate' &&
     u.origin===ROOT.origin && (u.pathname===ROOT.pathname || u.pathname===new URL(PAGE).pathname);
 }
+// build_site.py embeds the snapshot's own build-stamp. HTTP headers or
+// request order cannot tell which of two responses is newer during deployment.
+async function buildStamp(response){
+  try {
+    const head=(await response.clone().text()).slice(0,4096);
+    const stamp=/<meta name="build-stamp" content="([^"]+)">/.exec(head);
+    return stamp ? Date.parse(stamp[1]) : NaN;
+  } catch { return NaN; }
+}
+// Serialize the compare-and-write, not the downloads. An older response
+// still arriving after the six-second timeout must never undo a newer copy.
+let writes=Promise.resolve();
 async function save(response){
-  if(response.ok && (response.headers.get('content-type')||'').includes('text/html') &&
-     new URL(response.url).origin===ROOT.origin &&
-     [ROOT.pathname,new URL(PAGE).pathname].includes(new URL(response.url).pathname)){
-    try { const cache=await caches.open(CACHE); await cache.put(PAGE,response.clone()); } catch {}
-  }
+  if(!response.ok || !(response.headers.get('content-type')||'').includes('text/html') ||
+     new URL(response.url).origin!==ROOT.origin ||
+     ![ROOT.pathname,new URL(PAGE).pathname].includes(new URL(response.url).pathname)) return response;
+  const incoming=await buildStamp(response);
+  const task=writes.then(async()=>{
+    const cache=await caches.open(CACHE), previous=await cache.match(PAGE);
+    const prior=previous ? await buildStamp(previous) : NaN;
+    if(Number.isFinite(prior) && (!Number.isFinite(incoming) || incoming<prior)) return previous;
+    if(Number.isFinite(incoming)) await cache.put(PAGE,response.clone());
+    return response;
+  });
+  // A cache access failure must not break online navigation or poison the
+  // serialization queue for the next successful response.
+  writes=task.catch(()=>undefined);
+  return task.catch(()=>response);
 }
 async function saved(){ try { const cache=await caches.open(CACHE); return await cache.match(PAGE); } catch {} }
-async function load(request){ const response=await fetch(request,{cache:'no-store'}); await save(response); return response; }
+async function load(request){ return save(await fetch(request,{cache:'no-store'})); }
 // The first visit happens before this worker exists: save that page too, or the app opened once shows nothing offline.
-async function saveFirstVisit(){ if(!await saved()) try { await save(await fetch(ROOT.href)); } catch {} }
+async function saveFirstVisit(){ if(!await saved()) try { await save(await fetch(ROOT.href,{cache:'no-store'})); } catch {} }
 async function answer(e){
   const network=load(e.request).catch(()=>undefined);
   const slow=new Promise(done=>self.setTimeout?.(done,PATIENCE,'slow'));

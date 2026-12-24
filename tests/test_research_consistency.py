@@ -137,3 +137,12 @@ def test_equal_counts_do_not_mask_wrong_signal(monkeypatch):
     monkeypatch.setattr(r,'simulate',lambda *a,**k:t)
     with pytest.raises(ValueError, match='ledger'):
         r.all_trades(s,20,Config())
+
+
+def test_bar_outside_the_calendar_never_becomes_a_random_entry():
+    """scan_market() refuses such stocks. Counting sessions from an unknown day would fill on an unrelated one."""
+    scan, tr = sample(100)
+    f = scan.features['X.HK']
+    scan.features['X.HK'] = pd.concat([f, f.iloc[[61]].set_axis([f.index[61] + pd.offsets.Week(weekday=5)])]).sort_index()
+    with pytest.raises(ValueError, match='calendar'):
+        r.random_control(scan, tr, 20, Config(), reps=1, seed=1)

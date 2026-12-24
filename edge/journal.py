@@ -30,6 +30,7 @@ SIGNAL_COLS = ['data_date', 'recorded_utc', 'strategy_version', 'code_sha', 'tic
 RUN_COLS = ['run_utc', 'data_date', 'mode', 'strategy_version', 'code_sha', 'requested', 'covered',
             'n_ready', 'n_watch', 'status']
 CANDIDATE_STATES = ('READY', 'WATCH')
+RUN_STATUSES = ('recorded', 'duplicate', 'stale', 'late')
 ROW_KEYS = ('ticker', 'code', 'side', 'state', 'score', 'close', 'stop', 'target', 'stop_pct', 'anchor', 'break_date')
 
 
@@ -74,6 +75,11 @@ def problems(journal_dir) -> list[str]:
         data = path.read_bytes() if path.exists() else b''
         if not data:
             continue
+        try:
+            data.decode('utf-8')
+        except UnicodeDecodeError:
+            found.append(f'{name}：有无法识别的字符')
+            continue
         if data.splitlines()[0] != ','.join(cols).encode():
             found.append(f'{name}：表头和程序的字段不一致')
         if not data.endswith(b'\n'):
@@ -83,7 +89,16 @@ def problems(journal_dir) -> list[str]:
     if found:
         return found                                        # the columns cannot be read by name
     signals = _read(d / 'signals.csv')
-    recorded = [r for r in _read(d / 'runs.csv') if r['status'] == 'recorded']
+    all_runs = _read(d / 'runs.csv')
+    if any(r['mode'] != 'live' for r in all_runs):
+        found.append('runs.csv：有的运行不是使用真实行情')
+    if any(r['status'] not in RUN_STATUSES for r in all_runs):
+        found.append('runs.csv：有的运行状态无法识别')
+    if any(s['state'] not in CANDIDATE_STATES for s in signals):
+        found.append('signals.csv：有的信号状态不合法')
+    if any(s['side'] not in ('LONG', 'SHORT') or not s['ticker'] for s in signals):
+        found.append('signals.csv：有的信号方向或股票代码不合法')
+    recorded = [r for r in all_runs if r['status'] == 'recorded']
     runs = {r['data_date']: r for r in recorded}
     if [r['data_date'] for r in recorded] != sorted(runs):
         found.append('runs.csv：同一交易日记了两次，或日期顺序不对')
@@ -99,6 +114,9 @@ def problems(journal_dir) -> list[str]:
         elif any((s['recorded_utc'], s['code_sha']) != (run['run_utc'], run['code_sha'])
                  for s in signals if s['data_date'] == day):
             found.append(f'{day}：信号的记录时间或程序版本和运行记录不一致')
+        elif any(s['strategy_version'] != run['strategy_version']
+                 for s in signals if s['data_date'] == day):
+            found.append(f'{day}：信号的策略版本和运行记录不一致')
     return found
 
 
@@ -135,6 +153,11 @@ def overdue(journal_dir, *, now=None) -> bool:
     later one normally repairs stays quiet. Needs exchange_calendars, unlike the rest of this module."""
     from .calendar import calendar, last_completed
     now = _now_utc() if now is None else now
+    found = problems(journal_dir)
+    if found:
+        # The workflow alerts when it cannot determine overdue, rather than
+        # silence a failed build using untrustworthy journal dates.
+        raise ValueError('journal is inconsistent: ' + '；'.join(found))
     built = {r.get('data_date') for r in _read(Path(journal_dir) / 'runs.csv')}      # whatever its journal status
     latest = last_completed(now)
     if str(latest.date()) in built:
@@ -219,8 +242,25 @@ def append(inp: dict, journal_dir, *, now=None) -> str:
     return status
 
 
+def announced(journal_dir, since: str) -> list[dict]:
+    """The READY signals the page has shown for sessions from `since` on; nothing from files that fail their check."""
+    if problems(journal_dir):
+        return []
+    return [r for r in _read(Path(journal_dir) / 'signals.csv') if r['state'] == 'READY' and r['data_date'] >= since]
+
+
+def last_built(journal_dir, before: str) -> str | None:
+    """The latest session before `before` whose page was built, whatever its journal status; None without a sound record."""
+    if problems(journal_dir):
+        return None
+    return max((r['data_date'] for r in _read(Path(journal_dir) / 'runs.csv') if r['data_date'] < before), default=None)
+
+
 def summary(journal_dir) -> dict | None:
-    """Counts for the phone app; None when nothing has been recorded yet."""
+    """Counts for the phone app; None when nothing has been recorded yet; `problem` when the files are inconsistent."""
+    found = problems(journal_dir)
+    if found:
+        return dict(problem='；'.join(found))
     d = Path(journal_dir)
     days = sorted(r['data_date'] for r in _read(d / 'runs.csv') if r.get('status') == 'recorded')
     if not days:

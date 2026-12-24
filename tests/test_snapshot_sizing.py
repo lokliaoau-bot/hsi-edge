@@ -92,7 +92,7 @@ def test_concurrent_newer_write_is_preserved(monkeypatch, tmp_path):
 
 def test_scan_uses_one_cutoff_for_all_default_loads(monkeypatch):
     seen = []
-    def load(t, mode, refresh, *, now):
+    def load(t, mode, refresh, *, now, **_):
         seen.append(now)
         return synthetic(t, end='2026-12-11')
     monkeypatch.setattr(scanner, 'get_prices', load)

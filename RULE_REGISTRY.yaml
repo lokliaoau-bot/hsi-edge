@@ -12,7 +12,7 @@
 
 strategy:
   id: B3
-  version: B3-v0.2-r5
+  version: B3-v0.2-r6
   name_zh: v0.2 技术基线（ChatGPT 定的近似规则；第三轮和 Codex 审查修了数据缺陷，规则本身没改）
   status: baseline        # 基线：保留作对照，不是买卖信号
   methodology: METHODOLOGY.md 第 17 章实验矩阵 B3；第 19 章 A05–A14
@@ -234,10 +234,30 @@ rules:
   - id: DATA03
     name_zh: 缺数据不凑数
     evidence: E
-    formula: 缺最新交易日或近 61 日不完整 → 报错或排除并写明原因；不回退旧缓存、不用合成数据冒充。每日上线：缺最新交易日的股票超过 2 只就不上线，保留上一版（2020 年以来 Yahoo 永久缺口最多同时 2 只）；全日市超过 10 只没有成交量也不上线（2024-01-15 有 52 只，是数据源故障，不是停牌）；半日市本来没有成交量，超过 30 只收盘完全没变就不上线；恒指收盘和前一天完全相同视为没有最新行情
+    formula: 缺最新交易日或近 61 日不完整 → 报错或排除并写明原因；不回退旧缓存、不用合成数据冒充。每日上线：缺最新交易日的股票超过 2 只就不上线，保留上一版（2020 年以来 Yahoo 永久缺口最多同时 2 只）；全日市超过 10 只没有成交量也不上线（2024-01-15 有 52 只，是数据源故障，不是停牌）；半日市本来没有成交量，超过 30 只收盘完全没变就不上线；恒指收盘和前一天完全相同视为没有最新行情。最新一天再和港交所官方日报逐只核对：恒指收盘不同就停止扫描；个股的收盘、最高、最低不同，成交量差 1% 以上，或官方没有成交而 Yahoo 有 → 当天的行情不采用，这只当作缺最新行情（半日市里只是重复前一天收盘的占位行除外，它们按 MAX_NO_VOLUME_HALF_DAY 计数），还没离场的旧信号照样显示并写明当天没法确认；半日市的占位行只能核对收盘价，会写明；日报还没出就照常进行并写明没核对
     params:
       MAX_STALE: {value: 2, source: const}
       MAX_NO_VOLUME: {value: 10, source: const}
       MAX_NO_VOLUME_HALF_DAY: {value: 30, source: const}
-    code: edge/data.py get_prices()；edge/scanner.py exclusion_reason()；build_site.py release_problem()
-    tests: [test_cache_no_stale_fallback, test_exclusion_reason_names_missing_days_not_suspension, test_benchmark_gap_fails, test_scan_reports_stocks_without_the_latest_bar_as_stale, test_release_gate_codex_case_one_of_95, test_main_exits_nonzero_and_writes_nothing_when_stale, test_many_stocks_without_volume_are_not_published, test_a_recovered_day_without_volume_is_not_a_real_bar, test_a_half_day_without_any_moved_price_is_not_published, test_yesterdays_index_close_is_not_todays]
+    code: edge/data.py get_prices()；edge/scanner.py exclusion_reason() check_official()；edge/hkex.py stock_quotes()；build_site.py release_problem()
+    tests: [test_cache_no_stale_fallback, test_exclusion_reason_names_missing_days_not_suspension, test_benchmark_gap_fails, test_scan_reports_stocks_without_the_latest_bar_as_stale, test_release_gate_codex_case_one_of_95, test_main_exits_nonzero_and_writes_nothing_when_stale, test_many_stocks_without_volume_are_not_published, test_a_recovered_day_without_volume_is_not_a_real_bar, test_a_half_day_without_any_moved_price_is_not_published, test_yesterdays_index_close_is_not_todays, test_a_close_that_contradicts_the_official_one_is_not_used, test_nothing_the_official_report_contradicts_goes_into_a_signal, test_more_than_two_contradicted_stocks_stop_the_release, test_contradicted_placeholders_count_against_the_release, test_a_contradicted_stock_with_a_short_history_does_not_break_the_page, test_only_plain_numbers_are_read, test_a_bar_for_a_suspended_stock_is_not_used, test_a_placeholder_is_only_confirmed_at_the_close, test_an_unconfirmed_price_does_not_hide_an_open_position, test_a_wrong_index_close_stops_the_scan, test_the_scan_does_not_wait_for_a_report_that_is_not_out]
+
+  - id: DATA04
+    name_zh: 开盘价超出当天范围时，只当开盘价不明，不丢整天
+    evidence: E
+    formula: 最高、最低、收盘、成交量都合理，只有开盘价落在最高最低价之外、且超出不到 5% → 这一天照常使用，但开盘价标为不明（open_unknown，用收盘价占位）：不算收盘高于或低于开盘，所以当天不会有突破或触发；不在这天进场；持仓中碰到止损、或本来要在这天开盘离场的，不猜成交价，算未了结（UNKNOWN_EXIT_OPEN），手机页写明该离场但价格没法确认。超出 5% 以上，或还有别的矛盾 → 整行不用。缓存仍存 Yahoo 原值。上市前没有成交量的占位行不算历史。研究用的 get_history() 暂不采用，要等下一个实验在预注册里写明
+    params:
+      OPEN_LIMIT: {value: 0.05, source: const}
+    code: edge/data.py unknown_opens() _validated() _since_listing()；edge/backtest.py run_order()
+    tests: [test_an_open_is_unknown_only_when_everything_else_fits, test_the_stock_is_scanned_again, test_the_cache_keeps_what_yahoo_said_and_reads_back_the_same, test_a_bad_open_on_the_latest_day_is_not_a_missing_day, test_a_recovered_latest_day_may_have_a_bad_open_nearby, test_rows_before_the_listing_are_not_history, test_nothing_is_bought_at_an_unknown_open, test_no_price_is_assumed_for_a_stop_on_such_a_day, test_target_and_time_exits_do_not_need_the_open, test_an_exit_due_at_an_unknown_open_is_not_settled, test_such_a_day_is_neither_a_rise_nor_a_fall_from_the_open, test_the_page_gets_no_price_for_an_unknown_open]
+    known_issues: [2020 年至 2026-12-23 共 57 行；真实开盘价没有免费的官方来源]
+
+  - id: DATA05
+    name_zh: Yahoo 最新一天的数据没有完整时，用港交所官方日报补齐
+    evidence: E
+    formula: 只补最新一天，而且收盘价空着、或收盘、最高、最低、成交量还和官方不同；前一天要是完整的（前一天也空就没法核对除息，不补）。收盘、最高、最低、成交量用那一天的官方日报，开盘价仍用 Yahoo（日报不印开盘价）。Yahoo 剩下的半成品必须落在官方范围内（最高不高于、最低不低于官方，收盘价不超出当天范围，成交量是官方的 10%–110%），否则不补，照旧当成对不上、不采用。半日市第二天早上 Yahoo 只剩一个价格、没有成交量，而且那是收盘竞价以前的价格 → 收盘、最高、最低、成交量同样用官方日报，开盘价算不明（DATA04）。读不到日报、官方没有成交 → 不补，照旧处理。补的行只在内存里用，不存进缓存，页面写明来源
+    params:
+      UNFINISHED_VOLUME: {value: [0.1, 1.1], source: const}
+    code: edge/data.py _official_bars()；edge/scanner.py scan_market()
+    tests: [test_the_night_run_finds_exactly_what_the_evening_run_found, test_a_half_day_reduced_to_one_price_gets_the_official_bar_without_an_open, test_one_price_without_a_report_or_outside_it_is_treated_as_before, test_one_price_without_volume_on_a_full_day_is_not_completed, test_a_second_empty_day_is_refused, test_an_evening_row_that_lacks_the_last_trades_is_completed, test_a_complete_row_stays_yahoos_own, test_an_open_outside_the_official_range_stays_unknown, test_the_report_is_read_once_for_all_stocks, test_a_row_that_does_not_fit_the_report_is_not_completed, test_nothing_is_filled_without_proof, test_an_empty_day_in_the_middle_is_left_alone, test_a_completed_row_is_never_stored_as_yahoo_prices, test_the_page_says_where_the_close_comes_from]
+    known_issues: [10% 和 110% 是判断值，只用来认出是不是同一天（用的是官方的成交量）；2026-12-24 实测 95 只在 84% 到 101.1% 之间。全日市的半成品还没有实测过, 补的那天刚好除息时，Yahoo 是否已经调整更早的价格没有验证, 以前的半日市 Yahoo 只有一个价格，2026-12-24 那天有 65 只和官方收盘不同（多数差 0.1%–0.5%），更早的半日市没有官方日报可以核对]

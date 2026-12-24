@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 import requests
 
-from edge import data, scanner
+from edge import data, hkex, scanner
 from edge.calendar import sessions
 
 DAY = pd.Timestamp('2026-12-15')
@@ -258,6 +258,35 @@ def test_half_day_report_uses_the_morning_close(feed):
     assert result.index[-1] == eve and result.close.iloc[-1] == 22400.12
 
 
+# As printed on 24 Dec 2026: a half-day gives the change in percent with two decimals, the 43 full days before it with three.
+EVE = """EXCHANGE SQUARE, HONG KONG      TEL: 25221122       DATE: 24 DEC 2026 (THURSDAY)
+
+                                    Morning  Afternoon Prev    Change %change
+                                    Closing  Closing
+                  HANG SENG INDEX   22697.41     -    22593.49   +103.92   +0.46
+"""
+
+
+def test_the_real_half_day_report_is_read(feed):
+    eve = pd.Timestamp('2026-12-24')
+    assert hkex._parse_close(EVE, eve, 22593.49) == 22697.41
+    idx = sessions('2026-08-03', eve)
+    feed.raw = pd.DataFrame([bars().iloc[0]] * len(idx), index=idx)
+    feed.raw.loc[idx[-2]] = [22600., 22700., 22500., 22593.49, 1000000., 22593.49]
+    blank(feed, eve)
+    feed.report = EVE
+    result = prices(now='2026-12-25T03:15:00+08:00')
+    assert result.close.iloc[-1] == 22697.41 and result.attrs['index_repairs'] == {'2026-12-24': 'HKEX'}
+
+
+@pytest.mark.parametrize('old,new', [('+0.46', '+0.47'), ('+0.46', '-0.46'), ('22697.41', '22697.42'), ('+0.46', '+0.462')])
+def test_two_decimals_do_not_loosen_the_check(old, new):
+    """0.45996% may be printed as 0.46 or 0.460, and as nothing else."""
+    with pytest.raises(hkex.ReportMismatch):
+        hkex._parse_close(EVE.replace(old, new), pd.Timestamp('2026-12-24'), 22593.49)
+    assert hkex._parse_close(EVE.replace('+0.46', '+0.460'), pd.Timestamp('2026-12-24'), 22593.49) == 22697.41
+
+
 def test_missing_afternoon_close_on_a_full_day_is_refused(feed):
     feed.report = report(DAY, 22126.36, 22332.37, afternoon='-')
     with pytest.raises(data.StaleDataError, match='不是半日市'):
@@ -296,7 +325,7 @@ def test_scan_retries_network_errors_only_and_with_a_budget(monkeypatch):
     calls, waits = [], []
     monkeypatch.setattr(scanner.time, 'sleep', waits.append)
 
-    def flaky(ticker, mode, refresh, now):
+    def flaky(ticker, mode, refresh, now, **_):
         calls.append(ticker)
         if ticker == '0700.HK' and calls.count(ticker) == 1:
             raise ConnectionError('dropped')
@@ -330,3 +359,64 @@ def test_offline_install_does_not_need_requests():
     code = "import sys; sys.modules['requests'] = None; from edge.data import get_prices; print(len(get_prices('^HSI')))"
     r = subprocess.run([sys.executable, '-c', code], cwd=data.ROOT, capture_output=True, text=True)
     assert r.returncode == 0 and int(r.stdout) > 700, r.stderr
+
+
+def test_asking_again_really_asks_again(monkeypatch):
+    """The installed yfinance keeps answers about past dates, a 502 page too: every retry got the same page back."""
+    from yfinance.data import YfData
+    from edge import scanner
+    pages = iter(['<html>502</html>', '<html>502</html>'])
+    monkeypatch.setattr(YfData, 'get', lambda self, url, params=None, timeout=30: next(pages, '{}'))
+    YfData.cache_get.cache_clear()
+
+    def get_prices(ticker, *a, **k):
+        return data.json.loads(YfData().cache_get('chart/' + ticker)) or data.demo(ticker)
+    monkeypatch.setattr(scanner, 'get_prices', get_prices)
+    monkeypatch.setattr(scanner.time, 'sleep', lambda s: None)
+    try:
+        scan = scanner.scan_market('demo', ['0700.HK'], refresh=True)
+    finally:
+        YfData.cache_get.cache_clear()
+    assert '0700.HK' in scan.features and next(pages, None) is None
+
+
+def test_a_stock_that_was_not_listed_yet_is_not_asked_for_again():
+    from yfinance.exceptions import YFPricesMissingError
+    assert not data.no_answer(YFPricesMissingError('0300.HK', '', yahoo_reason="Data doesn't exist for startDate = 1262534400"))
+    assert data.no_answer(YFPricesMissingError('0700.HK', '(Yahoo status_code = 502)'))
+
+
+def test_every_eve_from_2010_to_2028_is_a_half_day():
+    from exchange_calendars.lunisolar_holidays import chinese_lunar_new_year_dates
+    from edge.calendar import calendar, half_days
+    new_year = [d for d in map(pd.Timestamp, chinese_lunar_new_year_dates) if 2010 <= d.year <= 2028]
+    eves = [d - pd.Timedelta(days=1) for d in new_year] + [pd.Timestamp(y, 12, d) for y in range(2010, 2029) for d in (24, 31)]
+    assert [d for d in eves if calendar().is_session(d) and d not in half_days()] == []
+
+
+@pytest.mark.parametrize('trouble,asked', [(requests.Timeout(), 3), (requests.ConnectionError(), 3), (503, 3), (404, 1), (403, 1)])
+def test_a_dropped_connection_to_the_report_is_tried_again(monkeypatch, trouble, asked):
+    """One blip at night left all 95 stocks without a close. A report that is not out yet is not asked for again."""
+    calls = []
+
+    class Answer:
+        def __init__(self, status): self.status_code = status
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def raise_for_status(self):
+            if self.status_code >= 400: raise requests.HTTPError(response=self)
+        def iter_content(self, chunk_size): yield EVE.encode()
+
+    def get(url, **kw):
+        calls.append(url)
+        if len(calls) < 3:
+            if isinstance(trouble, Exception): raise trouble
+            return Answer(trouble)
+        return Answer(200)
+    monkeypatch.setattr(requests, 'get', get)
+    if asked == 3:
+        assert hkex.hsi_close(pd.Timestamp('2026-12-24')) == 22697.41
+    else:
+        with pytest.raises(hkex.ReportUnavailable):
+            hkex.hsi_close(pd.Timestamp('2026-12-24'))
+    assert len(calls) == asked
