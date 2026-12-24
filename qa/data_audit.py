@@ -22,7 +22,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from edge import data, strategy  # noqa: E402
 from edge.calendar import half_days, last_completed, sessions  # noqa: E402
-from edge.hkex import ReportUnavailable, _read, hsi_close, stock_quotes  # noqa: E402
+from edge.hkex import ReportUnavailable, _parse_close, _read, hsi_close, stock_quotes  # noqa: E402
 from edge.scanner import scan_market  # noqa: E402
 
 PAUSE = 1.0  # seconds between two reports: one reader, not a crawler
@@ -258,12 +258,36 @@ def index_lines(day):
         print('认不出：', type(e).__name__, e)
 
 
+def index_rows(days):
+    """Every index row still online: the shapes the numbers come in, and the rows the reader refuses."""
+    head(f'最近 {len(days)} 份日报的恒指栏')
+    shapes, bad = Counter(), []
+    for day in days:
+        time.sleep(PAUSE)
+        try:
+            text = _read(day, lambda body: len(body) >= 16384)[:16384]
+        except ReportUnavailable as e:
+            bad.append((str(day.date()), str(e)))
+            continue
+        row = next((line.strip() for line in text.splitlines() if line.strip().startswith('HANG SENG INDEX')), '没有这一行')
+        shapes[' '.join(re.sub(r'\d', '9', re.sub(r'\d+(?=\.)', '9', row)).split())] += 1
+        try:
+            _parse_close(text, day)
+        except ValueError as e:
+            bad.append((str(day.date()), row, str(e)))
+    for shape, n in shapes.most_common():
+        print(n, shape)
+    print('读不出的：', *(bad or ['没有']), sep='\n  ')
+
+
 def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument('--recent', type=int, default=20, help='latest sessions to compare; HKEX keeps about two months online')
     p.add_argument('--layout', action='store_true', help="also print a piece of the report's raw text")
     a = p.parse_args()
-    index_lines(last_completed(pd.Timestamp.now(tz='UTC')))
+    newest = last_completed(pd.Timestamp.now(tz='UTC'))
+    index_lines(newest)
+    index_rows(sessions(newest - pd.Timedelta(days=70), newest)[-a.recent:])
     scan = scan_market('live')
     print('行情日期', scan.date.date(), '可扫描', len(scan.features), '排除', scan.errors, '指数补数', scan.index_repairs)
     raw = raw_rows()
