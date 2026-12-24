@@ -117,3 +117,15 @@ def stock_quotes(day, codes):
         rows = seen.findall(body, max(0, len(body) - 6000))
         return len(body) >= QUOTES_LIMIT or (len(body) > 100_000 and len(rows) > 2 and int(rows[-2]) > last)
     return _parse_quotes(_read(day, enough), day, codes)
+
+
+def disagreement(bar, quote):
+    """What Yahoo's unadjusted bar of the day has wrong against the official quote: a list of field names.
+
+    `bar`: close, high, low, volume. High, low and volume are compared only when Yahoo has a volume: a half-day
+    placeholder repeats the close in every field."""
+    if quote is None or not quote['volume']:
+        return ['traded'] if bar['volume'] > 0 else []
+    fields = ('close', 'high', 'low', 'volume') if bar['volume'] > 0 else ('close',)
+    # Yahoo's prices are 32-bit and rounded to 0.0001; the smallest price step is 0.04% of the price.
+    return [k for k in fields if quote[k] is None or abs(bar[k] / quote[k] - 1) > 1e-4]

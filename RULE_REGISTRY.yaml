@@ -12,7 +12,7 @@
 
 strategy:
   id: B3
-  version: B3-v0.2-r5
+  version: B3-v0.2-r6
   name_zh: v0.2 技术基线（ChatGPT 定的近似规则；第三轮和 Codex 审查修了数据缺陷，规则本身没改）
   status: baseline        # 基线：保留作对照，不是买卖信号
   methodology: METHODOLOGY.md 第 17 章实验矩阵 B3；第 19 章 A05–A14

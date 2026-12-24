@@ -93,6 +93,39 @@ def adjust_dividends(raw):
     return out
 
 
+OPEN_LIMIT = .05  # the largest one since 2020 was 3.5%; anything further out is not a slip in one field
+
+
+def repair_opens(raw):
+    """Move an opening price that lies outside the day's own high-low range to the nearest end of that range.
+
+    Yahoo's daily open is sometimes the previous close or a quote from before the opening: 57 rows on the 95
+    stocks from 2020 to 23 Dec 2026. Close, high, low and volume are right on those days (Yahoo's hourly bars
+    give the same ones, and their first open is always inside the range). Refusing the whole row looked like a
+    missing day and kept the stock out of the scan for the next 61 sessions. The rows stored are Yahoo's own;
+    a row with anything else wrong is left alone and still refused."""
+    fields = ['open', 'high', 'low', 'close', 'volume']
+    if not set(fields) <= set(raw):
+        return raw
+    f = numeric_bars(raw[fields])
+    sound = f.volume.gt(0) & f.low.gt(0) & f.low.le(f.close) & f.high.ge(f.close)
+    inside = f.open.clip(f.low, f.high)
+    moved = sound & f.open.ne(inside) & (inside / f.open - 1).abs().le(OPEN_LIMIT)
+    return raw.assign(open=f.open.mask(moved, inside)) if moved.any() else raw
+
+
+def _validated(raw):
+    """Adjusted, validated bars of one stock or the index, as the scan uses them."""
+    return clean(adjust_dividends(repair_opens(raw)))
+
+
+def _since_listing(f):
+    """Without the zero-volume rows before the first trade: 0300.HK listed on 17 Sep 2024, and Yahoo has a
+    price of 2.49 for July. A stock that never traded is returned unchanged."""
+    traded = f.volume.gt(0)
+    return f.loc[traded.cummax()] if traded.any() else f
+
+
 SCHEMA_VERSION = 1  # PRAGMA user_version; caches written before it existed read 0. Price basis has its own column.
 
 
@@ -216,7 +249,7 @@ def _retry_stock_daily(history, raw, validated, expected):
                                 raise_errors=True, timeout=15))
     if not recent.index.isin(planned).all():
         raise ValueError('短区间日线返回范围外或非交易日数据')
-    checked = clean(adjust_dividends(recent))
+    checked = _validated(recent)
     if (not checked.index.equals(recent.index) or
             not missing.isin(checked.index).all() or
             not overlap_required.isin(checked.index).all()):
@@ -234,7 +267,7 @@ def _retry_stock_daily(history, raw, validated, expected):
         raise ValueError('两次 Yahoo 日线的原价、成交量或复权价不一致')
     combined = pd.concat([raw.loc[~raw.index.isin(missing), DAILY_FIELDS],
                           recent.loc[missing, DAILY_FIELDS]]).sort_index()
-    clean_combined = clean(adjust_dividends(combined))
+    clean_combined = _validated(combined)
     if not clean_combined.index.equals(validated.index.append(missing)):
         raise ValueError('合并日线后有效日期不一致')
     return combined, clean_combined, [str(day.date()) for day in missing]
@@ -321,7 +354,7 @@ def _live_prices(ticker, refresh, expected, db):
             cached=pd.read_sql_query('SELECT date,open,high,low,close,adj_close AS "adj close",volume FROM bars WHERE ticker=? ORDER BY date',conn,params=(ticker,),parse_dates=['date']).set_index('date')
             if not cached.empty:
                 try:
-                    f=clean(adjust_dividends(cached))
+                    f=_validated(cached)
                 except (ValueError, KeyError, TypeError):
                     f=pd.DataFrame()  # invalid cached snapshot: try a fresh download, never fall back
                 # Only validated rows are ever stored, so a row that no longer validates is damage: refetch.
@@ -335,7 +368,7 @@ def _live_prices(ticker, refresh, expected, db):
         raw=_normalize(history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15))
         if len(raw) and raw.index[-1]>expected:
             raise ValueError(f'{ticker}：数据源返回晚于 {expected.date()} 的行情，拒绝混用不同时点快照')
-        f=clean(adjust_dividends(raw))
+        f=_validated(raw)
         if ticker == BENCHMARK:
             closes = _index_closes(raw, f, expected)
             if closes is not None:
@@ -352,6 +385,7 @@ def _live_prices(ticker, refresh, expected, db):
                 if no_answer(exc): raise  # scan_market retries it
                 raise StaleDataError(f'{reason}；短区间重取未通过：{str(exc) or type(exc).__name__}') from exc
         if not f.index.isin(sessions(f.index[0],expected)).all(): raise ValueError('Unexpected non-session bar')
+        if ticker != BENCHMARK: f = _since_listing(f)
         store=raw.loc[f.index]  # unadjusted values of exactly the validated rows
         fetched=pd.Timestamp.now(tz='UTC').isoformat()
         # Re-check under the write lock: another scan may have saved a newer session

@@ -305,7 +305,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
         quality=dict(index_repairs=scan.index_repairs, requested=len(scan.requested), covered=len(scan.features), errors=scan.errors,
                      error_names={t: simple(names.name_zh[t[:-3].zfill(5)]) for t in scan.errors if t[:-3].zfill(5) in names.index},
                      error_names_hk={t: names.name_zh[t[:-3].zfill(5)] for t in scan.errors if t[:-3].zfill(5) in names.index},
-                     stale=list(scan.stale), failed=list(scan.failed), no_volume=list(scan.no_volume), upcoming_half_days=upcoming),
+                     stale=list(scan.stale), failed=list(scan.failed), no_volume=list(scan.no_volume), official=scan.official, upcoming_half_days=upcoming),
         rank=rows,
         sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
         stocks={t: stock_payload(f, scan.signals[t]) for t, f in scan.features.items()},
@@ -395,6 +395,8 @@ def main() -> int:
     out = write_site(payload)
     if a.mode == 'live':                       # synthetic data never goes into the journal
         write_journal_input(payload, JOURNAL_INPUT)
+    if q.get('official'):
+        print('港交所官方日报：', q['official'])
     print(f"{a.mode.upper()} | {payload['meta']['data_date']} | {q['covered']}/{q['requested']} covered | {out} ({out.stat().st_size/1e6:.2f} MB)")
     return 0 if q['covered'] else 1
 

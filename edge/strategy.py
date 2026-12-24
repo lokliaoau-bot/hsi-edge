@@ -7,7 +7,7 @@ import pandas as pd
 # Every rule and default is registered in RULE_REGISTRY.yaml; tests/test_registry.py keeps them in sync.
 # Change a rule only after its hypothesis and pass gate are merged in research/PREREGISTRATION.md, and bump the version.
 STRATEGY_ID = 'B3'
-STRATEGY_VERSION = 'B3-v0.2-r5'
+STRATEGY_VERSION = 'B3-v0.2-r6'
 STRATEGY_NAME_ZH = 'v0.2 技术基线（近似规则，不是 J Law 原规则）'
 
 @dataclass(frozen=True)

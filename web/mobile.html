@@ -582,12 +582,18 @@ function about(){const m=D.meta,v=(D.research[planKey()]||{}).verdict||{title:'�
  put($('quality'),h('table',{},h('tbody',{},
    row('行情来源',m.source),row('价格口径',m.basis==='dividend_adjusted_v1'?'分红复权（避免除息被当成跌破）；成交额用未复权价':m.basis),
    row('成分股名单',`恒指 ${m.universe_asof} 快照（95 只）`),row('名称 / 每手 / 可卖空',`港交所证券名单 ${m.hkex_asof}，名称转成简体`),
-   row('成功扫描',`${q.covered} / ${q.requested}`),row('前瞻记录',journalText(m.journal)),
+   row('成功扫描',`${q.covered} / ${q.requested}`),officialText(q.official)?row('和官方核对',officialText(q.official)):null,row('前瞻记录',journalText(m.journal)),
    row('回测成本',`单边手续费 ${m.costs.fee_bps}bp + 滑点 ${m.costs.slippage_bps}bp + 年化持仓成本 ${m.costs.annual_carry*100}%（示例，不是你券商的报价）`),
    q.upcoming_half_days&&q.upcoming_half_days.length?row('快到的半日市',q.upcoming_half_days.join('、')):null,
    row('版本',`v${m.app} · 代码 ${m.code} · 规则 ${m.strategy?m.strategy.version:'—'} · 生成于香港时间 ${m.built_hkt}`))),
   errs.length?h('div',{},h('h3',{},'这次没法检查的股票'),h('ul',{class:'small'},errs.map(([t,e])=>h('li',{},`${(q.error_names||{})[t]||''} ${t}：${e}`)))):h('p',{class:'small muted'},'所有股票都检查成功。'));
  put($('caveats'),...D.caveats.map(c=>h('li',{},c)),h('li',{},'没有接入新闻、行业主题和券商的实际做空/借券数据，这些都显示为“未核实”。'),h('li',{},'Yahoo 行情是非官方接口，可能延迟、缺失或被修正；缺数据时宁可不扫描，也不拿旧数据凑。'))}
+
+/** The latest bars against HKEX's own daily report; null when nothing was compared (demo, older data). */
+function officialText(o){if(!o||o.checked===undefined)return null;
+ if(!o.checked)return '港交所官方日报还没出或读不到，这次没核对';
+ const names={high:'最高价',low:'最低价',volume:'成交量'},odd=Object.entries(o.differ||{});
+ return `恒指和 ${o.checked} 只股票的收盘价，和港交所官方日报一致`+(odd.length?`；${odd.length} 只的其他数字有出入：`+odd.map(([t,f])=>`${t}（${f.map(k=>names[k]||k).join('、')}）`).join('、'):'，最高价、最低价和成交量也一致')}
 
 function route(){const hs=location.hash.slice(1)||'radar';let [v,arg]=hs.startsWith('stock-')?['stock',hs.slice(6)+'.HK']:hs.split('/');  // #stock-0700 (old #stock/0700.HK still works)
  if(!['radar','sector','stock','research','about'].includes(v))v='radar';

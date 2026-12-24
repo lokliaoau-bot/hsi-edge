@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 from .data import universe,get_prices,no_answer,BENCHMARK,INDEX_SOURCES,StaleDataError
 from .calendar import half_days,sessions
+from .hkex import disagreement,hsi_close,stock_quotes,ReportMismatch,ReportUnavailable
 from .strategy import clean,features_from_closes,signals,sector_context,Config
 
 @dataclass
@@ -21,6 +22,7 @@ class Scan:
     failed:list=field(default_factory=list)  # unexpected processing errors
     index_repairs:dict=field(default_factory=dict)  # session -> source of an HSI close Yahoo left blank
     no_volume:list=field(default_factory=list)  # latest bar shows no trade (volume 0; on a half-day also an unchanged close)
+    official:dict=field(default_factory=dict)  # latest bars against HKEX's daily report: checked, differ, unread
 
     @property
     def source(self):
@@ -46,6 +48,30 @@ def exclusion_reason(f, date, bench_index):
     zero=f.index[f.index.isin(window)&f.volume.le(0).to_numpy()]
     if len(zero): return f'近 61 个交易日有 {len(zero)} 天零成交（疑似停牌）：'+'、'.join(d.date().isoformat() for d in zero[:5])
     return '近 61 个交易日行情不完整'
+
+def official_quotes(date, bench, u):
+    """HKEX's own numbers for the session, after checking the index close against them.
+    {} and the reason when the report cannot be read: it appears in the evening, and the scan does not wait for it."""
+    try:
+        close=hsi_close(date,bench.iloc[-2])
+        if abs(close-bench.iloc[-1])>=.01: raise ReportMismatch(f'官方 {close}，行情 {bench.iloc[-1]:.2f}')
+        return stock_quotes(date,[int(c) for c in u.code]),None
+    except ReportMismatch as e: raise StaleDataError(f'^HSI：{date.date()} 的收盘和港交所官方日报不同，不采用：{e}') from e
+    except ReportUnavailable as e: return {},str(e)
+
+
+def check_official(ticker, bars, quotes, official):
+    """Compare the latest bar with the official report. A wrong close stops this stock; other fields are only counted."""
+    code=int(ticker[:-3])
+    if code not in quotes: return
+    last=bars.iloc[-1]; raw=last.close_raw/last.close if 'close_raw' in bars else 1.
+    wrong=disagreement(dict(close=last.close*raw,high=last.high*raw,low=last.low*raw,volume=last.volume),quotes[code])
+    if 'traded' in wrong: raise StaleDataError(f'{ticker}：港交所官方日报 {bars.index[-1].date()} 没有成交，Yahoo 却有，不采用')
+    if 'close' in wrong: raise StaleDataError(f'{ticker}：{bars.index[-1].date()} 的收盘价和港交所官方日报不同（官方 {quotes[code]["close"]}，Yahoo {last.close*raw:.4g}），不采用')
+    if quotes[code] is None or not quotes[code]['volume']: return     # suspended in both: nothing to confirm
+    official['checked']+=1
+    if wrong: official['differ'][ticker]=wrong
+
 
 RETRIES=5     # for the whole scan: rides out a network blip, still fails fast in an outage
 RETRY_WAIT=4  # seconds
@@ -86,6 +112,8 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
     if mode=='live' and str(date.date()) not in repairs and bench.close.iloc[-1]==bench.close.iloc[-2]:
         # To the cent, an index never closes where it closed the day before: this is yesterday's price, not today's.
         raise StaleDataError(f'^HSI：{date.date()} 的收盘和前一个交易日完全相同，像是占位数据，不当作最新行情')
+    quotes,unread=official_quotes(date,bench.close,u) if default_loader and mode=='live' else ({},None)
+    official=dict(checked=0,differ={},unread=unread) if default_loader and mode=='live' else {}
     fs={}; ss={}; errors={}; stale=[]; failed=[]; rows=[]; no_volume=[]; full_day=date not in half_days()
     for i,t in enumerate(selected):
         try:
@@ -103,6 +131,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
                 continue
             if not bars.index.isin(sessions(bars.index[0],date)).all():
                 raise ValueError('股票行情含非交易日记录')
+            check_official(t,bars,quotes,official)
             quote=bars.close_raw if 'close_raw' in bars else bars.close
             if bars.volume.iloc[-1]<=0 and (full_day or quote.iloc[-1]==quote.shift().iloc[-1]):
                 no_volume.append(t)           # before the repair estimates one; a half-day never has volume
@@ -131,4 +160,4 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
             if progress: progress((i+1)/len(selected))
     rank=pd.DataFrame(rows) if rows else pd.DataFrame(columns=['ticker','date','side','score','state','close','catalyst','failed_gates'])
     rank=rank.merge(u,on='ticker').assign(data_mode=mode,short_availability='UNVERIFIED').sort_values(['score','ticker','side'],ascending=[False,True,True]).reset_index(drop=True)
-    return Scan(mode,date,selected,fs,ss,errors,rank,sector_context(fs,u,date),stale,failed,repairs,no_volume)
+    return Scan(mode,date,selected,fs,ss,errors,rank,sector_context(fs,u,date),stale,failed,repairs,no_volume,official)
