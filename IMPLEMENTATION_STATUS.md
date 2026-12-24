@@ -79,6 +79,12 @@
 - 手机版：`build_site.py` 新增 `h07_runs()`，读取 `research/results/H07-*.json`，只接受真实数据、run_id 与文件名一致的记录，并用 `edge.h07.decide` 按登记门槛重算；与存档结论不一致就停止构建。payload 新增 `prereg.h07`。`web/mobile.html`“回测”页顶部新增 H07 卡片，用大白话写结论、四种卖法、及格线和研究记录链接，并按手机窄屏改为上下排列。未改任何 H07 代码哈希文件（CODE_FILES）、预注册或 B3 规则。
 - 实测（Python 3.13.18，离线）：`python -m pytest -q` 401 passed（新增 tests/test_h07_phone.py 16 项：真实记录展示为未通过、账本哈希、篡改结论或统计会被拒、非真实或非 H07 记录会被拒、Node 渲染卡片文字；按 Codex 对 #17 的 P1，锁定检验期的最终结论用开发期记录和 `h07.final_verdict` 重算，缺开发期记录、开发期未选出变体、存档 final 不一致、开发期带 final 都会被拒）；`python build_site.py --mode demo --reps 2` 95/95；Chromium 390px 宽截图检查卡片，无页面错误。
 
+## 研究账本只追加历史核验（2026-12-24，Codex Swarm）
+
+- **问题（P0）**：锁定检验只能预约一次，但旧实现只读当前 trials.csv，普通非强制提交删除或改写预约即可解除门槛，恢复旧内容也无法察觉曾被改过；未闭合引号还可能在后续追加时吞掉预约行。
+- **修复**：完整线性 Git 历史的每个 trials.csv blob 逐字节前缀核对、逐版严格 CSV 与语义前缀核验，拒绝截断、浅 ledger、损坏记录、重复预约与无对应预约的结束行；保持既有远端非强制推送和失败判定。拟追加行先核验。只读真实当前 CSV（blob da17f10）仍能解析 H07 开发期 reserved + completed 两行，未改任何研究记录。无法识别彻底替换远端历史，仍需 GitHub 分支保护。
+- **验收**：旧代码 3 个主要反例失败；交叉审查发现历史引号隐匿与孤立结束行，第一版另2项失败，再修后账本+H07 runner 50 passed；全量 676 passed（7243 warnings），模拟页面 95/95。未执行真实数据实验。ledger.py 属于 H07 的 code_hash，变化后旧开发期结果不能解锁检验期（既有保守准入规则不变）。
+
 ## ChatGPT v1.2 加固包移植（2026-12-14，Claude 独立复核；排在 PR #13 之后，未合并）
 
 - 来源：ChatGPT 交接包 HSI-Edge-v1.2（patches/from-pr13.patch），基底为 PR #13 头 21f238a（树 ef76bff），原样应用，结果树 74a62b0 与交接包目标一致；`python verify.py` 120 项清单通过。只做工程加固：输入校验更严（重复日期、布尔/非正原始收盘、XHKG 日历 61 日完整性）、做多现金含进场费的仓位上限（Python 与手机版一致）、逐股执行台账核对、随机对照按交易独立定种子（exploratory-calendar-v2）、多空分列配对差、同一批成交的成本拆分、演示数据不出结论、H07 范围与代码哈希加严（哈希新增 requirements-lock.txt、RULE_REGISTRY.yaml、edge/__init__.py；须 HEAD 等于远端 main）。未改 B3 规则、分数、止损、成本、退出参数或预注册。
