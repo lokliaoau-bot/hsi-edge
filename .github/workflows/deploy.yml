@@ -106,6 +106,15 @@ jobs:
           git push origin HEAD:journal
       - name: 核对全部旧记录有没有被改过（今天的已经记好，这里不过只是让人知道）
         run: python -m edge.journal verify journal
+      - name: 备份前瞻记录和研究记录（核对通过才备份；恢复方法见 docs/RUNBOOK.md）
+        working-directory: journal
+        run: git bundle create ../build/records.bundle origin/journal origin/research-ledger
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        continue-on-error: true         # 明天的备份包含今天的全部内容，偶尔传不上去不用提醒
+        with:
+          name: records-backup
+          path: build/records.bundle
+          retention-days: 90
   alert:
     # 出问题时开一个 Issue 指派给仓库主人（被指派的人会收到 GitHub 通知），最多每天提醒一次；恢复后自动关闭。
     # 12 月 16–22 日连续 12 次失败，只在 Actions 页面留下红叉，没有人知道。

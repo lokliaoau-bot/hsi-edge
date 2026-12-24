@@ -171,3 +171,34 @@ def test_old_journal_lines_are_checked_after_todays_record_is_safe():
     push = next(i for i, r in enumerate(run) if 'git push' in r)
     assert 'edge.journal append' in run[push - 1] and 'edge.journal verify' in run[push + 1]
     assert next(s for s in steps if (s.get('with') or {}).get('ref') == 'journal')['with']['fetch-depth'] == 0
+
+
+def test_both_append_only_branches_can_be_restored_from_the_daily_backup(tmp_path):
+    """They exist only as unprotected branches: a wrong push or a deleted branch would have lost them for good."""
+    def git(cwd, *args):
+        return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=cwd, check=True,
+                              capture_output=True, text=True).stdout.strip()
+    steps = DEPLOY['jobs']['journal']['steps']
+    at = next(i for i, s in enumerate(steps) if 'git bundle' in s.get('run', ''))
+    assert 'edge.journal verify' in steps[at - 1]['run'] and steps[at + 1]['with']['path'] == 'build/records.bundle'
+    assert steps[at + 1]['with']['retention-days'] == 90
+    for name in ('remote', 'build', 'journal', 'rescue'):
+        (tmp_path / name).mkdir()
+    remote = tmp_path / 'remote'
+    git(remote, 'init', '-q')
+    for branch in ('main', 'journal', 'research-ledger'):
+        git(remote, 'checkout', '-q', '--orphan', branch)
+        for day in ('1', '2'):
+            (remote / 'runs.csv').write_text(branch + day, encoding='utf-8')
+            git(remote, 'add', '-A')
+            git(remote, 'commit', '-qm', branch + day)
+    git(tmp_path, 'clone', '-q', '--branch', 'journal', str(remote), 'journal')      # like checkout with fetch-depth 0
+    (tmp_path / 'journal' / 'runs.csv').write_text('journal3', encoding='utf-8')     # today's record, pushed a moment ago
+    git(tmp_path / 'journal', 'commit', '-qam', 'today')
+    git(tmp_path / 'journal', 'push', '-q', 'origin', 'HEAD:journal')
+    subprocess.run(['bash', '-e', '-c', steps[at]['run']], cwd=tmp_path / steps[at]['working-directory'], check=True, capture_output=True)
+    git(tmp_path / 'rescue', 'init', '-q')
+    git(tmp_path / 'rescue', 'fetch', '-q', '../build/records.bundle', 'refs/remotes/origin/*:refs/heads/*')
+    for branch, last in (('journal', 'journal3'), ('research-ledger', 'research-ledger2')):
+        assert git(tmp_path / 'rescue', 'rev-parse', branch) == git(remote, 'rev-parse', branch)
+        assert git(tmp_path / 'rescue', 'show', f'{branch}:runs.csv') == last
