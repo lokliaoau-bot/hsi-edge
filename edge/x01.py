@@ -110,8 +110,9 @@ def scores(p: Panel, t: int, ok: np.ndarray) -> dict:
         who = np.flatnonzero(ok & np.isfinite(value))
         out[name] = who, percentile(value[who])
     who = np.flatnonzero(ok & p.valid[t - 5])
-    fall = 1 - percentile(p.close[t, who] / p.close[t - 5, who] - 1)
-    out['V3'] = who, percentile((percentile(nearness(p, t - 5)[who]) + fall) / 2)
+    # The registered mean of two percentiles, compared by whole and half ranks: as decimals, equal means differ in the last digit.
+    strong, fell = (pd.Series(v).rank().to_numpy() for v in (nearness(p, t - 5)[who], -p.close[t, who] / p.close[t - 5, who]))
+    out['V3'] = who, percentile(strong + fell)
     return out
 
 
