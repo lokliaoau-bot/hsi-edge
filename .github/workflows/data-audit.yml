@@ -1,4 +1,4 @@
-# 行情体检：拿 Yahoo 的日线和港交所官方日报逐只核对，只打印结果，不改任何数据、规则或页面。
+# 行情体检：拿 Yahoo 的日线和港交所官方日报逐只核对，再用真实行情生成一次页面。只打印结果，不上线，不改任何数据或规则。
 # 在 Actions 里手动点 Run workflow，或改动体检脚本时自动跑。
 name: 行情体检
 on:
@@ -23,3 +23,5 @@ jobs:
           cache-dependency-path: requirements-lock.txt
       - run: pip install -r requirements-lock.txt
       - run: python -W ignore qa/data_audit.py --recent 45
+      - name: 用真实行情完整生成一次手机版（只检查，不上线，不写前瞻记录）
+        run: python -W ignore build_site.py --mode live --refresh --reps 2
