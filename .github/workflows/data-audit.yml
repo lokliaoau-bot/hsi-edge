@@ -16,6 +16,12 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+      - name: 读取前瞻记录（只读，和上线时一样）
+        uses: actions/checkout@v5
+        with:
+          ref: journal
+          path: journal
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -32,4 +38,7 @@ jobs:
           data = json.loads(re.search(r'<script[^>]*type="application/json"[^>]*>(.*?)</script>', page, re.S).group(1))
           for side in ('all', 'long', 'short'):
               print('页面上的基线战绩', side, {k: data['research']['h20_r3'][side].get(k) for k in ('n', 'mean', 't', 'win_rate')})
+          print('当天满足全部条件', [(r['ticker'], r['side']) for r in data['rank'] if r['state'] == 'READY'])
+          rows = [(t, r) for t, s in data['stocks'].items() for r in s['follow']] + [(t, r) for t, x in data['left_out'].items() for r in x]
+          print('说过但现在跟不了的信号', [(t, r['status'], r['side'], r['signal_date']) for t, r in rows if r['status'] in ('REVISED', 'NO_DATA')])
           PY

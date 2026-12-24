@@ -150,6 +150,25 @@ def left_out_follow(features: dict, date) -> dict:
     return {t: [dict(x, **late.get(t, {})) for x in r] for t, r in rows.items() if r}
 
 
+def lost_signals(scan, follow: dict, announced: list[dict]) -> dict:
+    """Signals the page once showed that cannot be followed any more: today's data has no such signal, or no data at all.
+
+    Yahoo changes past rows (a half-day has real prices on the day and one flat price later), and every build starts
+    from its current history. Without this the page would silently forget a signal somebody may have acted on."""
+    rows, ready = {}, {}
+    for t, s in {**{t: signals(f) for t, f in scan.left_out.items()}, **scan.signals}.items():
+        ready[t] = {(day(r.date), r.side) for r in s[s.state.eq('READY')].itertuples()}
+    for r in {(r['ticker'], r['side']): r for r in announced}.values():          # the latest one of each stock and side
+        t = r['ticker']
+        followed = any(x['side'] == r['side'] and (x['status'] == 'HELD' or 'gap' in x or x.get('exit_date', '') >= r['data_date'])
+                       for x in follow.get(t, []))
+        if followed or (r['data_date'], r['side']) in ready.get(t, ()):
+            continue
+        rows.setdefault(t, []).append(dict(status='REVISED' if t in ready else 'NO_DATA', side=r['side'], signal_date=r['data_date'],
+                                           stop=num(float(r['stop']), 3), target=num(float(r['target']), 3)))
+    return rows
+
+
 def dropped(f: pd.DataFrame, sig: pd.DataFrame) -> dict | None:
     """The latest breakout the rule could still be watching by age, for a stock it no longer watches.
 
@@ -327,6 +346,14 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
         stocks={t: stock_payload(f, scan.signals[t]) for t, f in scan.features.items()},
         left_out=left_out_follow(scan.left_out, scan.date),
         research=research, prereg=dict(h07=h07_runs()), caveats=CAVEATS, gates_zh=GATES_ZH)
+    since = day(sessions(scan.date - pd.Timedelta(60, 'D'), scan.date)[-(PLAN_DAYS + 1)])            # a signal is held for PLAN_DAYS at most
+    if mode == 'live' and (announced := journal.announced(JOURNAL_DIR, since)):
+        follow = {**payload['left_out'], **{t: s['follow'] for t, s in payload['stocks'].items()}}
+        for t, rows in lost_signals(scan, follow, announced).items():
+            if t in payload['stocks']:
+                payload['stocks'][t]['follow'] += rows
+            else:
+                payload['left_out'][t] = payload['left_out'].get(t, []) + rows
     return clean_json(payload)
 
 

@@ -210,6 +210,24 @@ def signal_days(raw, features, signals):
     print(f'信号第二天就除息：{len(before_ex)} 次', '；'.join(before_ex[:40]))
 
 
+def half_day_later(scan):
+    """Yahoo has real prices on the evening of a half-day and one flat price later. Which signals will that take away?"""
+    if scan.date not in half_days():
+        return
+    head(f'G. {scan.date.date()} 只开半天：以后行情变成一个价格，今天的信号还在不在')
+    bench, gone, real = data.get_prices(data.BENCHMARK, 'live').close, [], 0
+    for t, s in scan.signals.items():
+        f = data.get_prices(t, 'live')
+        real += f.volume.iloc[-1] > 0
+        today = s[s.date.eq(scan.date) & s.state.eq('READY')]
+        f.loc[f.index[-1], ['open', 'high', 'low']] = f.close.iloc[-1]
+        f.loc[f.index[-1], 'volume'] = 0
+        later = strategy.signals(strategy.features_from_closes(f, bench))
+        later = later[later.date.eq(scan.date) & later.state.eq('READY')]
+        gone += [f'{t} {r.side}' for r in today.itertuples() if r.side not in set(later.side)]
+    print(f'现在有成交量的 {real} 只；以后会消失的信号：', '、'.join(gone) or '没有')
+
+
 def layout(day):
     """Raw text around a few stocks, to see the report's columns when parsing fails."""
     head(f'日报原文 {day.date()}')
@@ -242,6 +260,7 @@ def main() -> int:
     dropped_rows(scan.date)
     compare(raw, sessions(scan.date - pd.Timedelta(days=70), scan.date)[-a.recent:], codes)
     signal_days(raw, scan.features, scan.signals)
+    half_day_later(scan)
     return 0
 
 

@@ -237,6 +237,13 @@ def append(inp: dict, journal_dir, *, now=None) -> str:
     return status
 
 
+def announced(journal_dir, since: str) -> list[dict]:
+    """The READY signals the page has shown for sessions from `since` on; nothing from files that fail their check."""
+    if problems(journal_dir):
+        return []
+    return [r for r in _read(Path(journal_dir) / 'signals.csv') if r['state'] == 'READY' and r['data_date'] >= since]
+
+
 def summary(journal_dir) -> dict | None:
     """Counts for the phone app; None when nothing has been recorded yet; `problem` when the files are inconsistent."""
     found = problems(journal_dir)
