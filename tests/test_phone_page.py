@@ -1,5 +1,6 @@
 """The phone page as a beginner reads it: the real page script runs on real-shaped data (tests/phone_dom.js)."""
 import copy
+import functools
 import json
 import os
 import re
@@ -22,12 +23,17 @@ EVENING, OPEN, CLOSED = '2026-12-23T12:00:00Z', '2026-12-24T02:00:00Z', '2026-12
 GATES = [g for g in build_site.GATES_ZH if g not in ('waiting_pullback', 'no active setup')]
 
 
-@pytest.fixture(scope='module')
-def demo():
+@functools.cache                                        # six modules use it, and none changes it: live() works on a copy
+def built_demo():
     with pytest.MonkeyPatch.context() as m:
         m.setattr(build_site, 'scan_market', lambda mode, refresh=False: real_scan(
             mode, tickers=['0700.HK', '9988.HK', '1088.HK'], refresh=refresh))
         return build_site.build('demo', False, reps=1)
+
+
+@pytest.fixture
+def demo():
+    return built_demo()
 
 
 def candidate(ticker, side, state='WATCH', gates=(), **more):

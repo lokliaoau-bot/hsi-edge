@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 import build_site
-from edge.backtest import entry_range, simulate
+from edge.backtest import entry_range, run_order, simulate
 from edge.calendar import sessions
 from edge.data import get_prices, universe
 from edge.research import COSTS, verdict
@@ -32,8 +32,8 @@ def ready(f, *rows):
 @pytest.mark.parametrize('side,label', [(1, 'LONG'), (-1, 'SHORT')])
 def test_shown_opening_range_is_exactly_what_the_simulation_buys(side, label):
     rng = np.random.default_rng(7)
-    limits = set()
-    for _ in range(300):
+    limits, day = set(), lambda price: dict(open=price, high=price, low=price, close=price, volume=1e6)
+    for n in range(300):
         close = float(rng.uniform(5, 500))
         stop = close * (1 - side * float(rng.uniform(CFG.min_stop_pct, CFG.max_stop_pct)))
         low, high = entry_range(close, stop, side)
@@ -41,10 +41,13 @@ def test_shown_opening_range_is_exactly_what_the_simulation_buys(side, label):
         assert low <= shown[0] <= shown[1] <= high and shown[0] - low < .01 and high - shown[1] < .01
         for price, inside in ((low * (1 - 1e-6), False), (low * (1 + 1e-6), True), (shown[0], True), (shown[1], True),
                               (high * (1 - 1e-6), True), (high * (1 + 1e-6), False)):
-            f = bars([close, price])
-            a = simulate(f, ready(f, (0, label, close, stop)), session_index=f.index).attrs['audit'].iloc[0]
-            assert (a.status == 'UNRESOLVED') is inside, (close, stop, price, a.reason)
-            limits.add(a.reason)
+            status, reason, _ = run_order([day(close), day(price)].__getitem__, DAYS[:2], 1, side, close, stop, CFG, 20, **COSTS)
+            assert (status == 'UNRESOLVED') is inside, (close, stop, price, reason)
+            limits.add(reason)
+            if n < 20:                                                 # simulate() decides by the same function
+                f = bars([close, price])
+                a = simulate(f, ready(f, (0, label, close, stop)), session_index=f.index).attrs['audit'].iloc[0]
+                assert (a.status, a.reason) == (status, reason)
     assert limits == {'END_OF_DATA', 'ENTRY_GAP', 'STOP_DISTANCE'}     # both limits were met in the sample
 
 

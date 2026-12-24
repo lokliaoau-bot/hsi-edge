@@ -39,6 +39,15 @@ def test_duplicate_hk_day_is_not_silently_replaced(via, offset):
         (clean if via == 'clean' else data.adjust_dividends)(pd.concat([f, other]))
 
 
+@pytest.mark.parametrize('via', [clean, data.adjust_dividends])
+def test_bars_stamped_in_another_time_zone_keep_their_hong_kong_day(via):
+    """Midnight in Hong Kong is 16:00 UTC on the day before."""
+    f = raw()
+    shifted = f.set_axis(f.index.tz_localize('Asia/Hong_Kong').tz_convert('UTC').rename('Date'))
+    out = via(shifted)
+    assert out.index.equals(f.index) and out.index.tz is None and out.index.name is None
+
+
 def test_after_cutoff_duplicate_is_not_a_development_filter(monkeypatch,tmp_path):
     f = raw()
     provider(monkeypatch, pd.concat([f, f.tail(1).assign(volume=0)]))

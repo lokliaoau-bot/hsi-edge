@@ -205,7 +205,7 @@ def test_two_scans_that_find_the_same_damage_never_move_the_rebuilt_cache(feed, 
         if not others and threading.current_thread() is threading.main_thread():
             others.append(threading.Thread(target=prices, args=(feed,)))
             others[0].start()
-            others[0].join(2)                               # without a lock, A is finished by now
+            others[0].join(.5)                              # without a lock, A is finished by now (it needs about 0.03 s)
         unlink(self, missing_ok=missing_ok)
     monkeypatch.setattr(data.Path, 'unlink', pause)
     data._set_aside(feed.db, data._file_id(feed.db), sqlite3.DatabaseError('file is not a database'))

@@ -2,10 +2,13 @@
 
 Every test uses a local bare git repository as the remote; nothing touches GitHub or Yahoo.
 """
+import functools
 import hashlib
 import importlib.util
 import json
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -30,18 +33,25 @@ def sh(cwd, *args):
                           encoding='utf-8').stdout
 
 
-def make_remote(tmp_path, prereg=PREREG_OK):
-    """Bare 'origin' with main holding research/PREREGISTRATION.md, plus one clone of it."""
-    bare = tmp_path / 'origin.git'
-    sh(tmp_path, 'init', '-q', '--bare', '-b', 'main', str(bare))
-    seed = tmp_path / 'seed'
-    sh(tmp_path, 'init', '-q', '-b', 'main', str(seed))
+@functools.cache
+def seeded_remote(prereg):
+    """The bare repository of make_remote(). Seven git processes per test took longer than the tests."""
+    folder = tempfile.TemporaryDirectory(prefix='h07-remote-', ignore_cleanup_errors=True)   # lives as long as the cache
+    bare, seed = Path(folder.name) / 'origin.git', Path(folder.name) / 'seed'
+    sh(folder.name, 'init', '-q', '--bare', '-b', 'main', str(bare))
+    sh(folder.name, 'init', '-q', '-b', 'main', str(seed))
     (seed / 'research').mkdir()
     (seed / 'research' / 'PREREGISTRATION.md').write_bytes(prereg.encode())
     sh(seed, 'add', '-A')
     sh(seed, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'seed')
     sh(seed, 'remote', 'add', 'origin', str(bare))
     sh(seed, 'push', '-q', 'origin', 'main')
+    return folder, bare
+
+
+def make_remote(tmp_path, prereg=PREREG_OK):
+    """Bare 'origin' with main holding research/PREREGISTRATION.md, plus one clone of it."""
+    bare = Path(shutil.copytree(seeded_remote(prereg)[1], tmp_path / 'origin.git'))
     return bare, clone(tmp_path, bare, 'work')
 
 
