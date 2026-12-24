@@ -1,0 +1,90 @@
+"""A page that stays open, a bad connection, no connection: the reader must get the newest result that can be had."""
+import json
+import re
+
+import build_site
+from test_mobile_freshness import ROOT, node_run
+from test_phone_page import CLOSED, demo, live, phone  # noqa: F401  (fixtures)
+
+NEW = '2026-12-24T10:00:00+00:00'
+SITE = """let reloads=0,asked=0;location.protocol='https:';location.reload=()=>reloads++;
+globalThis.fetch=async(url,o)=>{asked++;if(url!=='version.json'||o.cache!=='no-store')throw Error(url);return{ok:true,json:async()=>({built_utc:VERSION})}};
+const look=()=>[seen('freshness').trim(),seen('reload').trim(),reloads];
+"""
+
+
+def test_site_carries_the_version_of_its_page(monkeypatch, tmp_path):
+    monkeypatch.setattr(build_site, 'OUT', tmp_path)
+    page = build_site.write_site({'meta': {'built_utc': NEW}}).read_text(encoding='utf-8')
+    assert json.loads((tmp_path / 'version.json').read_text(encoding='utf-8')) == {'built_utc': NEW}
+    assert f'<meta name="build-stamp" content="{NEW}">' in page
+
+
+def test_open_page_finds_out_that_a_new_version_is_there(live, phone):
+    same, noticed, back, again = phone(live, f"let VERSION='{live['meta']['built_utc']}';" + SITE + f"""
+        await checkVersion(true);const same=look();VERSION='{NEW}';
+        await checkVersion(false);const noticed=look();await checkVersion(true);const back=look();await checkVersion(true);return[same,noticed,back,look()]""", now=CLOSED)
+    assert '新结果还没出来' in same[0] and same[1:] == ['刷新', 0]
+    assert noticed == ['有更新了，点右上角的“更新”。下面还是旧的。', '更新', 0]          # while being read: say so, do not pull the page away
+    assert back[2] == 1 and again[2] == 1                             # coming back: load it, once per version (no endless reloading)
+
+
+def test_new_version_does_not_wipe_what_is_being_typed(live, phone):
+    got = phone(live, f"let VERSION='{NEW}';" + SITE + """
+        S.q='腾讯';await checkVersion(true);const search=reloads;S.q='';
+        go('#stock-0700');$('sizer').all(e=>e.tag==='input')[2].fire('input');await checkVersion(true);return[search,...look()]""")
+    assert got == [0, '有更新了，点右上角的“更新”。下面还是旧的。', '更新', 0]
+
+
+def test_version_check_is_silent_without_a_site(live, phone):
+    """Double-clicked from a folder, offline, or an error answer: the page works as before."""
+    got = phone(live, f"let VERSION='{NEW}';" + SITE + """
+        location.protocol='file:';await checkVersion(true);location.protocol='https:';navigator.onLine=false;await checkVersion(true);const none=asked;
+        navigator.onLine=true;fetch=async()=>({ok:false});await checkVersion(true);fetch=async()=>{throw Error('offline')};await checkVersion(true);return[none,...look()]""")
+    assert got[0] == 0 and '下次开盘' in got[1] and got[2:] == ['刷新', 0]
+
+
+WORKER = """
+const assert=require('node:assert/strict'),vm=require('node:vm');
+const scope='https://example.test/hsi-edge/',on={},stored=new Map(),later=[],kept=[];let network;
+const self={registration:{scope},addEventListener:(k,v)=>on[k]=v,skipWaiting:async()=>{self.skipped=true},clients:{claim:async()=>{}},
+ setTimeout:(f,ms,v)=>{assert(ms>=3000&&ms<=10000);later.push(()=>f(v))}};
+const caches={open:async()=>({put:async(k,v)=>stored.set(k,v),match:async k=>stored.get(k)})};
+const page=name=>({name,ok:true,url:scope,headers:{get:()=>'text/html; charset=utf-8'},clone(){return this}});
+vm.runInNewContext(SW,{self,caches,URL,Response,fetch:(...a)=>network(...a)});
+const open=()=>{let r;on.fetch({request:{url:scope,mode:'navigate',method:'GET'},respondWith:p=>r=p,waitUntil:p=>kept.push(p)});return r};
+const tick=()=>new Promise(r=>setImmediate(r));
+(async()=>{TEST})().then(()=>console.log('ok'),e=>{console.error(e);process.exitCode=1});
+"""
+
+
+def worker(test):
+    sw = (ROOT / 'web' / 'sw.js').read_text(encoding='utf-8')
+    assert node_run(WORKER.replace('SW,', json.dumps(sw) + ',').replace('TEST', test)) == 'ok'
+
+
+def test_bad_connection_shows_the_saved_page_and_keeps_the_download():
+    worker("""stored.set(scope+'index.html',page('old'));let arrive;network=()=>new Promise(r=>arrive=r);
+      const answer=open();await tick();let shown;answer.then(r=>shown=r);await tick();assert.equal(shown,undefined);
+      later[0]();assert.equal((await answer).name,'old');assert.equal(kept.length,1);
+      arrive(page('new'));await kept[0];assert.equal(stored.get(scope+'index.html').name,'new');""")
+
+
+def test_bad_connection_without_a_saved_page_keeps_waiting():
+    worker("""let arrive;network=()=>new Promise(r=>arrive=r);const answer=open();await tick();later[0]();await tick();
+      arrive(page('new'));assert.equal((await answer).name,'new');""")
+
+
+def test_one_visit_is_enough_to_open_the_page_offline():
+    worker("""network=async()=>page('first');let done;on.install({waitUntil:p=>done=p});await done;assert(self.skipped);
+      network=async()=>{throw Error('offline')};assert.equal((await open()).name,'first');
+      network=async()=>page('second');on.install({waitUntil:p=>done=p});await done;assert.equal(stored.get(scope+'index.html').name,'first');""")
+    worker("""network=async()=>{throw Error('offline')};let done;on.install({waitUntil:p=>done=p});await done;assert(self.skipped);""")
+
+
+def test_page_loads_nothing_from_other_sites():
+    """One self-contained file: no script, style, font or picture from elsewhere, and only its own version is asked for."""
+    html = (ROOT / 'web' / 'mobile.html').read_text(encoding='utf-8')
+    assert not re.search(r'<(script|img|iframe)[^>]*\ssrc=|@import|url\(|sendBeacon|XMLHttpRequest|WebSocket', html)
+    assert re.findall(r'fetch\(([^,)]*)', html) == ["'version.json'"]
+    assert all(not h.startswith(('http', '//')) for h in re.findall(r'<link[^>]*href="([^"]*)"', html))

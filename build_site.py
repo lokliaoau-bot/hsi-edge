@@ -323,6 +323,8 @@ def write_site(payload: dict) -> Path:
     for name in ('manifest.webmanifest', 'sw.js'):
         text = (ROOT / 'web' / name).read_text(encoding='utf-8').replace('__BUILD_STAMP__', stamp)
         (OUT / name).write_text(text, encoding='utf-8')
+    # What an open page asks for, to learn that this version has replaced it. The page itself needs no other file.
+    (OUT / 'version.json').write_text(json.dumps(dict(built_utc=stamp)), encoding='utf-8')
     for icon in (ROOT / 'web' / 'icons').glob('*.png'):
         shutil.copy2(icon, OUT / icon.name)
     (OUT / '.nojekyll').write_text('', encoding='utf-8')
