@@ -45,7 +45,8 @@ def candidate(ticker, side, state='WATCH', gates=(), **more):
 def live(demo):
     """A buy signal (0700), a sell signal (9988), and one stock watched on both sides (1088); 1044 has no data."""
     d = copy.deepcopy(demo)
-    d['meta'].update(mode='live', data_date=DAY, built_utc='2026-12-23T10:00:00+00:00', snapshot=snapshot_window(DAY))
+    d['meta'].update(mode='live', data_date=DAY, built_utc='2026-12-23T10:00:00+00:00', snapshot=snapshot_window(DAY),
+                     closes=build_site.next_closes(DAY))
     d['quality'].update(errors={'1044.HK': '近 61 个交易日缺 1 天行情'}, error_names={'1044.HK': '恒安国际'},
                         upcoming_half_days=[str(x.date()) for x in half_days() if str(x.date()) > DAY][:3])
     d['rank'] = [candidate('0700.HK', 'LONG', 'READY', name='腾讯控股', name_hk='騰訊控股'),

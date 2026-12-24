@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 from edge.backtest import entry_range, metrics, simulate
-from edge.calendar import half_days, journal_window, snapshot_window
+from edge.calendar import calendar, half_days, journal_window, snapshot_window
 from edge.data import BASIS, ROOT, StaleDataError
 from edge.research import CAVEATS, COSTS, pooled, verdict
 from edge import h07, journal
@@ -39,6 +39,7 @@ HORIZONS = (5, 10, 20)
 REWARDS = (3.0, 5.0)
 PLAN_DAYS, PLAN_REWARD = 20, 3.0               # the exits shown with a signal; same setting as the headline track record
 RECENT = 5                                     # sessions: how long a finished signal stays on the first page
+CLOSES = 40                                    # sessions: how far the page can count how long it has not been updated
 # HKEX names are in Traditional Chinese; the app and its search are in Simplified. Characters of the 95 names only.
 SIMPLIFIED = str.maketrans('亞倉創動匯國團壽奧娛學實寧師撈攜時東業極樂橋氣潤濟濰爾瑪產發礦網義聯華萬藥製訊設豐車農達遞鉬銀鋁鋪鐵長陽際險電領騰體鴻黃龍',
                            '亚仓创动汇国团寿奥娱学实宁师捞携时东业极乐桥气润济潍尔玛产发矿网义联华万药制讯设丰车农达递钼银铝铺铁长阳际险电领腾体鸿黄龙')
@@ -83,6 +84,12 @@ def num(v, nd=4):
 
 def day(v):
     return None if v is None or pd.isna(v) else str(pd.Timestamp(v).date())
+
+
+def next_closes(date, n=CLOSES) -> list[str]:
+    """UTC closing times of the n sessions after `date`: the page counts how many it has missed."""
+    cal = calendar()
+    return [cal.session_close(d).strftime('%Y-%m-%dT%H:%MZ') for d in cal.sessions_window(cal.next_session(pd.Timestamp(date)), n)]
 
 
 def git_sha() -> str:
@@ -273,7 +280,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                   hkex_asof=str(names.as_of.iloc[0]), costs=COSTS,
                   strategy=dict(id=STRATEGY_ID, version=STRATEGY_VERSION, name_zh=STRATEGY_NAME_ZH),
                   journal=journal.summary(JOURNAL_DIR) if mode == 'live' else None,
-                  snapshot=snapshot_window(scan.date),
+                  snapshot=snapshot_window(scan.date), closes=next_closes(scan.date),
                   plan=dict(days=PLAN_DAYS, reward=PLAN_REWARD)),
         quality=dict(index_repairs=scan.index_repairs, requested=len(scan.requested), covered=len(scan.features), errors=scan.errors,
                      error_names={t: simple(names.name_zh[t[:-3].zfill(5)]) for t in scan.errors if t[:-3].zfill(5) in names.index},

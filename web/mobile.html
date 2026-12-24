@@ -21,6 +21,7 @@ header{padding:calc(9px + env(safe-area-inset-top)) max(14px,calc(50% - 418px)) 
 header h1{margin:0;font-size:17px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 header .sub{font-size:13.5px;margin-top:2px}
 #freshness{margin:0 4px 10px}
+#freshness.alarm{margin:0 0 12px;padding:11px 13px;border:1px solid #a34b4b;border-radius:12px;background:#3a1f25;color:#ffd9d9;font-size:15px;font-weight:600}
 .badge{display:inline-block;font-size:11px;padding:2px 7px;border-radius:999px;background:var(--panel2);color:var(--muted);border:1px solid var(--line);font-weight:500;white-space:nowrap}
 .badge.live{color:#bfe3ff;border-color:#3b6fa3}.badge.demo{color:#ffd1d1;border-color:#a34b4b;background:#3a1f25}
 main{padding:12px 12px calc(88px + env(safe-area-inset-bottom));max-width:860px;margin:auto}
@@ -202,6 +203,7 @@ const TIP={
  sell:'做空 = 先借股票卖出，等跌了再买回来还，赚中间的差价。涨了就亏，而且涨多少亏多少，没有上限。要有专门的账户，还要付借券费。',
  short:'港交所指定可卖空证券：在香港市场可以合法卖空。差价合约（CFD）能否做空、借券费多少，要看你的券商。'
 };
+const UPDATES='https://github.com/lokliaoau-bot/hsi-edge/actions/workflows/deploy.yml';
 const D=(()=>{try{return JSON.parse($('hsi-data').textContent)}catch(e){return null}})();
 const S={side:'all',all:false,q:'',ticker:null,horizon:'20',reward:'3',span:60};
 try{Object.assign(S,JSON.parse(localStorage.getItem('hsi-ui')||'{}'))}catch(e){}
@@ -228,15 +230,21 @@ function snapshotStatus(m,now,online){
  if(online===false)return 'offline';
  return 'dated';
 }
-let snapshotState=null;
+// How many sessions have closed since the data date. One is normal: the update comes that evening or the next day, up to 21 hours late.
+const missed=now=>(D.meta.closes||[]).filter(t=>Date.parse(t)<=now).length;
+let snapshotState=null,said='';
 function header(){const m=D.meta;$('modeBadge').textContent=m.mode==='live'?'真实行情':'演示用的假数据';$('modeBadge').className='badge '+(m.mode==='live'?'live':'demo');
  $('stamp').textContent=`${zhDay(m.data_date,true)}收盘后的结果`;
- const state=snapshotStatus(m,Date.now(),navigator.onLine);
+ const state=snapshotStatus(m,Date.now(),navigator.onLine),n=missed(Date.now()),away=navigator.onLine===false,stuck=state==='stale'&&missed(Date.now()-3*36e5)>1;
+ const count=`后面已经有 ${n} 个${n<m.closes?.length?'':'以上'}交易日收盘`;
  const label={demo:'这是假数据，不能用来判断买卖。',unknown:'没法确认是不是最新，只能当历史看。',
-  stale:`过期了：${zhDay(nextDay())}已经收盘，新结果还没出来，通常当晚到第二天更新。先别照着做，过后点“刷新”。`,
+  stale:stuck?(away?`太旧了：手机里存的是 ${zhDay(m.data_date)}的结果，${count}。手机现在没有网络，连上网后点“刷新”。`:`停更了：结果还停在 ${zhDay(m.data_date)}，${count}，都没有更新。点“刷新”还是这样，多半是自动更新出了故障，要修好才会有新信号。`)+'下面都是旧的，别照着做。'
+   :away?`过期了：${zhDay(nextDay())}已经收盘。手机没有网络，看不到有没有新结果，连上网后点“刷新”。先别照着做。`
+   :`过期了：${zhDay(nextDay())}已经收盘，新结果还没出来，通常当晚到第二天更新。先别照着做，过后点“刷新”。`,
   historical:`${zhDay(nextDay())}已经开盘，下面的信号过时了，只能当历史看。收盘后会更新。`,
   offline:'手机没有网络，没法检查有没有更新，先当历史看。',dated:`不是实时价格。下次开盘：${nextOpen()}。`}[state];
- const el=$('freshness');if(el.textContent!==label){el.className='small '+(state==='dated'?'muted':'warn');el.textContent=label}   // unchanged text is not read out again
+ const el=$('freshness');if(said!==label){said=label;el.className=stuck?'alarm':'small '+(state==='dated'?'muted':'warn');   // unchanged text is not read out again
+  put(el,label,stuck&&!away?h('a',{href:UPDATES,target:'_blank',rel:'noopener'},'看更新记录'):null)}
  return state;
 }
 function updateFreshness(){const before=snapshotState;snapshotState=header();
@@ -270,6 +278,8 @@ const aim=(paid,stop)=>paid+D.meta.plan.reward*(paid-stop);
 // Earlier signals of every stock: exits on the data date first, then missed entries, open positions, older exits.
 function earlier(){const rank=x=>x.exit_date===D.meta.data_date?0:x.status==='SKIPPED'?1:x.status==='HELD'?2:3;
  return Object.entries(D.stocks).flatMap(([t,s])=>(s.follow||[]).map(x=>({ticker:t,...x}))).sort((a,b)=>rank(a)-rank(b)||(b.entry_date||'').localeCompare(a.entry_date||''))}
+// Old results still say "holding": what happened after the data date is not known here.
+const seenUntil=()=>planIsDated()?null:h('p',{class:'small warn'},`只算到 ${zhDay(D.meta.data_date)}收盘。之后有没有该离场的，这里还看不到。`);
 const nameAt=t=>nameOf(D.rank.find(r=>r.ticker===t)||{code:t});
 
 // Yahoo sends recent half-days as one price without an open. Then no stock can close above its open, the rule's last condition.
@@ -284,7 +294,7 @@ function headline(){const rk=D.rank,ready=rk.filter(r=>r.state==='READY'),q=D.qu
  const tile=(n,label,c)=>h('div',{class:'tile'},h('b',{class:n?c:'muted'},n),h('span',{},label));
  put($('headline'),
   D.meta.mode!=='live'?h('p',{class:'warn'},'⚠ 现在显示的是合成的假数据，不是真实行情，不能用来判断买卖。'):null,
-  h('div',{class:'answer'},ready.length?`${readySet.size} 只股票出现${buy&&sell?'买入或卖出':buy?'买入':'卖出'}信号`:'没有买入信号，也没有卖出信号'),
+  h('div',{class:'answer'},planIsDated()?'':zhDay(D.meta.data_date)+'：',ready.length?`${readySet.size} 只股票出现${buy&&sell?'买入或卖出':buy?'买入':'卖出'}信号`:'没有买入信号，也没有卖出信号'),
   ready.length?null:h('p',{class:'muted'},noOpens()?`${zhDay(D.meta.data_date)}只开半天，数据源没有真实的开盘价，规则的最后一个条件没法判断，所以这天不会有新信号。下个交易日再看。`:'没有信号很正常，不用硬找。'),
   h('div',{class:'tiles'},tile(buy,'▲ 买入信号','up'),tile(sell,'▼ 卖出信号','down'),tile(watchN,'还在等','')),
   exits.length?h('p',{},h('b',{class:'warn'},'旧信号该离场了：'),exits.map(x=>`${nameAt(x.ticker)}（${EXIT[x.reason]||x.reason}）`).join('、')+'，看下面。'):null,
@@ -335,7 +345,7 @@ function followRow(x,named){const L=x.side==='LONG',P=D.meta.plan,did=L?'买入'
    h('span',{},h('b',{class:isNew?'warn':''},title),x.ret==null?null:h('b',{class:x.ret>=0?'up':'down'},' '+change(x.ret)))),
   h('div',{class:'small muted',style:'margin-top:3px'},text))}
 function follow(){const all=earlier();$('follow').style.display=all.length?'':'none';
- put($('follow'),h('h2',{},'之前的信号，现在怎么样了？'),h('p',{class:'small muted'},'假设每次都照规则做：信号出现后，下个交易日开盘进场。已离场的扣了手续费，只留最近 5 个交易日的。'),all.map(x=>followRow(x,true)),caution(null,'这是规则的记录，不是买卖建议。'))}
+ put($('follow'),h('h2',{},'之前的信号，现在怎么样了？'),h('p',{class:'small muted'},'假设每次都照规则做：信号出现后，下个交易日开盘进场。已离场的扣了手续费，只留最近 5 个交易日的。'),seenUntil(),all.map(x=>followRow(x,true)),caution(null,'这是规则的记录，不是买卖建议。'))}
 
 function need(r){const L=r.side==='LONG';if(waiting(r))return `${zhDay(r.break_date)}刚${L?'突破':'跌破'}，先等 3 天，看${L?'回落':'反弹'}后站不站得住`;
  return `还差 ${r.gates.length} 项：`+r.gates.map(g=>CHECK[g]?CHECK[g][L?2:3]:D.gates_zh[g]||g).join('、')}
@@ -426,7 +436,7 @@ function stock(){const t=S.ticker||(D.rank.find(r=>r.state==='READY')||D.rank.fi
   return h('div',{class:'card lvl-'+(r.state==='READY'?(L?'good':'bad'):'mixed')},h('div',{class:'line'},sigBadge(r),h('span',{class:'small muted'},waiting(r)?`刚${L?'突破':'跌破'}`:r.gates.length?`满足 ${TOTAL-r.gates.length} / ${TOTAL} 项`:`${TOTAL} 项全部满足`)),
    r.state==='READY'?planView(r):h('p',{class:'plain'},`还没有${SIDE[r.side]}信号，先不用动。`,need(r)+'。'),
    h('h3',{},r.state==='READY'?'为什么有信号？':'走到哪一步了？'),story(r),waiting(r)?null:checks(r))}),
-  held.length?h('div',{class:'card'},h('h2',{},'之前的信号，现在怎么样了？'),held.map(x=>followRow(x,false)),caution(null,'这是规则的记录，不是买卖建议。')):null);
+  held.length?h('div',{class:'card'},h('h2',{},'之前的信号，现在怎么样了？'),seenUntil(),held.map(x=>followRow(x,false)),caution(null,'这是规则的记录，不是买卖建议。')):null);
  const mark=r.side==='LONG'?'突破价':'跌破价';
  spanChips();drawChart(st,r.state==='READY'?[['参考目标',r.target],[mark,r.anchor],['止损',r.stop]]:open?[['目标',open.target],['进场价',open.entry],['止损',open.stop]]:r.state==='WATCH'?[[mark,r.anchor]]:[]);
  priceTable(b);sizer(r,st);pastTrades(st);rawRecords(st)}
