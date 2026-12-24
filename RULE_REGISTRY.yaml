@@ -12,7 +12,7 @@
 
 strategy:
   id: B3
-  version: B3-v0.2-r4
+  version: B3-v0.2-r5
   name_zh: v0.2 技术基线（ChatGPT 定的近似规则；第三轮和 Codex 审查修了数据缺陷，规则本身没改）
   status: baseline        # 基线：保留作对照，不是买卖信号
   methodology: METHODOLOGY.md 第 17 章实验矩阵 B3；第 19 章 A05–A14
@@ -226,16 +226,18 @@ rules:
   - id: DATA02
     name_zh: 半日市 / 抽风日占位 K 线修复
     evidence: E
-    formula: 开高低收相同、成交量 0 的 K 线，若在半日市或收盘价有变动 → 用之前 20 根真实 K 线估计量和振幅并标为估计；收盘不变的全日 K 线仍当停牌。半日市上收盘不变的估计 K 线另标“不确定”（可能是停牌）：当天不扫描，回测持仓当天不出场
+    formula: 开高低收相同、成交量 0 的 K 线，若在半日市或未复权收盘价有变动（除息日会重算以前的复权价，不能用复权价判断）→ 用之前 20 根真实 K 线估计量和振幅并标为估计；收盘不变的全日 K 线仍当停牌。半日市上收盘不变的估计 K 线另标“不确定”（可能是停牌）：当天不扫描，回测持仓当天不出场
     params: {}
     code: edge/strategy.py repair_volume_defects()；edge/scanner.py exclusion_reason()；edge/backtest.py simulate()
-    tests: [test_half_day_placeholder_is_repaired_not_suspension, test_unchanged_flat_bar_on_full_session_stays_suspension, test_repair_uses_only_past_bars, test_time_bomb_scan_after_christmas_eve_2026, test_unchanged_half_day_bar_is_flagged_uncertain, test_no_time_exit_on_an_uncertain_half_day, test_scan_skips_a_stock_with_an_uncertain_latest_bar]
+    tests: [test_half_day_placeholder_is_repaired_not_suspension, test_unchanged_flat_bar_on_full_session_stays_suspension, test_repair_uses_only_past_bars, test_time_bomb_scan_after_christmas_eve_2026, test_unchanged_half_day_bar_is_flagged_uncertain, test_no_time_exit_on_an_uncertain_half_day, test_scan_skips_a_stock_with_an_uncertain_latest_bar, test_suspension_on_an_ex_dividend_date_is_still_a_suspension, test_lost_bar_on_an_ex_dividend_date_is_still_a_trading_day]
 
   - id: DATA03
     name_zh: 缺数据不凑数
     evidence: E
-    formula: 缺最新交易日或近 61 日不完整 → 报错或排除并写明原因；不回退旧缓存、不用合成数据冒充。每日上线：缺最新交易日的股票超过 2 只就不上线，保留上一版（2020 年以来 Yahoo 永久缺口最多同时 2 只）
+    formula: 缺最新交易日或近 61 日不完整 → 报错或排除并写明原因；不回退旧缓存、不用合成数据冒充。每日上线：缺最新交易日的股票超过 2 只就不上线，保留上一版（2020 年以来 Yahoo 永久缺口最多同时 2 只）；全日市超过 10 只没有成交量也不上线（2024-01-15 有 52 只，是数据源故障，不是停牌）；半日市本来没有成交量，超过 30 只收盘完全没变就不上线；恒指收盘和前一天完全相同视为没有最新行情
     params:
       MAX_STALE: {value: 2, source: const}
+      MAX_NO_VOLUME: {value: 10, source: const}
+      MAX_NO_VOLUME_HALF_DAY: {value: 30, source: const}
     code: edge/data.py get_prices()；edge/scanner.py exclusion_reason()；build_site.py release_problem()
-    tests: [test_cache_no_stale_fallback, test_exclusion_reason_names_missing_days_not_suspension, test_benchmark_gap_fails, test_scan_reports_stocks_without_the_latest_bar_as_stale, test_release_gate_codex_case_one_of_95, test_main_exits_nonzero_and_writes_nothing_when_stale]
+    tests: [test_cache_no_stale_fallback, test_exclusion_reason_names_missing_days_not_suspension, test_benchmark_gap_fails, test_scan_reports_stocks_without_the_latest_bar_as_stale, test_release_gate_codex_case_one_of_95, test_main_exits_nonzero_and_writes_nothing_when_stale, test_many_stocks_without_volume_are_not_published, test_a_recovered_day_without_volume_is_not_a_real_bar, test_a_half_day_without_any_moved_price_is_not_published, test_yesterdays_index_close_is_not_todays]

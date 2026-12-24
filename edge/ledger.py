@@ -99,11 +99,13 @@ class Ledger:
     # ---- writing -------------------------------------------------------------------------
     def _append_and_push(self, build, message: str):
         """build(work, rows) -> (new_rows, extra_files) or raises LedgerError. Retries on a lost race."""
-        last = None
+        last = sent = None
         for _ in range(self.attempts):
             with tempfile.TemporaryDirectory() as tmp:
                 work = self._checkout(Path(tmp))
                 try:
+                    if sent and _git(work, 'merge-base', '--is-ancestor', sent, 'HEAD', check=False).returncode == 0:
+                        return new_rows                 # the last push did land; nothing could be read right after it
                     new_rows, files = build(work, self._rows(work))
                     p = work / 'trials.csv'
                     write_header = not p.exists()
@@ -120,13 +122,25 @@ class Ledger:
                         target.write_bytes(data)
                     _git(work, 'add', '-A')
                     _git(work, *IDENT, 'commit', '-q', '-m', message)
+                    sent = _git(work, 'rev-parse', 'HEAD').stdout.strip()
                     pushed = _git(work, 'push', self.remote, f'HEAD:refs/heads/{self.branch}', check=False)
                     if pushed.returncode == 0:
                         return new_rows
                     last = (pushed.stderr or pushed.stdout).strip()[:300]
+                    if self._landed(work):
+                        return new_rows
                 finally:
                     self._cleanup(work)
         raise LedgerError(f'研究记录推送失败（可能有人同时在跑）：{last}')
+
+    def _landed(self, work: Path) -> bool:
+        """Whether a push that reported an error reached the remote anyway (connection lost after it was accepted).
+
+        Trying again would then find our own row and refuse it: the only locked test run would be spent
+        without reading a price, or a finished result would be reported as lost."""
+        ref = f'refs/ledger/{self.branch}'
+        _git(self.repo, 'fetch', '--no-tags', self.remote, f'+refs/heads/{self.branch}:{ref}', check=False)
+        return _git(work, 'merge-base', '--is-ancestor', 'HEAD', ref, check=False).returncode == 0
 
     def reserve(self, hypothesis: str, period: str, meta: dict, reason: str = '') -> str:
         run_id = f"{hypothesis}-{period}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:6]}"

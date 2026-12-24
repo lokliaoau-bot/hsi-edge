@@ -2,11 +2,14 @@ from pathlib import Path
 import sqlite3
 from contextlib import closing
 import hashlib
+import json
+import logging
+import os
 import numpy as np
 import pandas as pd
 from .hkex import hsi_close, ReportMismatch, ReportUnavailable
 from .strategy import clean, numeric_bars, validate_session_keys
-from .calendar import sessions,last_completed
+from .calendar import sessions,last_completed,half_days
 ROOT=Path(__file__).resolve().parents[1]
 BENCHMARK='^HSI'
 DB=ROOT/'data'/'prices.sqlite'
@@ -15,10 +18,35 @@ class StaleDataError(ValueError):
     """The source has no bar for the latest completed session (never filled from old data)."""
 
 
+def no_answer(exc):
+    """A timeout, a rate limit, a dropped connection, or an error page where JSON was expected: asking again may help.
+    Any other ValueError is about the data itself, and asking again does not change it."""
+    return not isinstance(exc, ValueError) or isinstance(exc, json.JSONDecodeError)
+
+
 def universe():
     u=pd.read_csv(ROOT/'data/hsi_constituents.csv',dtype={'code':str})
     if len(u)!=95 or u.ticker.nunique()!=95 or u.code.nunique()!=95 or u.isna().any().any() or not u.code.str.fullmatch(r'\d{5}').all(): raise ValueError('Invalid bundled universe snapshot')
     return u
+
+def next_review(effective):
+    """When the first quarterly HSI review after `effective` takes effect: the first session after the first
+    Friday of March, June, September or December (2023-12-04, 2024-12-09 and 2026-12-07 all fit).
+    Changes outside the quarterly reviews cannot be predicted."""
+    effective=pd.Timestamp(effective)
+    for first in pd.date_range(effective.replace(day=1),periods=5,freq='MS'):
+        if first.month%3: continue
+        friday=first+pd.Timedelta(days=(4-first.dayofweek)%7)
+        day=sessions(friday+pd.Timedelta(days=1),friday+pd.Timedelta(days=14))[0]
+        if day>effective: return day
+
+
+def universe_warning(day):
+    """Plain-language reminder once a quarterly review has passed since the bundled list; None before that."""
+    listed=universe().effective_date.max(); due=next_review(listed)
+    if pd.Timestamp(day)<due: return None
+    return f'成分股名单还是 {listed} 的，恒指季检应已在 {due.date()} 生效。请核对恒指公司公告，有变动就更新 data/hsi_constituents.csv 和 data/hkex_securities.csv'
+
 
 def demo(ticker):
     seed=int.from_bytes(hashlib.sha256(ticker.encode()).digest()[:4],'little'); rng=np.random.default_rng(seed)
@@ -65,11 +93,19 @@ def adjust_dividends(raw):
     return out
 
 
+SCHEMA_VERSION = 1  # PRAGMA user_version; caches written before it existed read 0. Price basis has its own column.
+
+
 def _ensure_schema(conn):
+    """Create or upgrade the tables in one write transaction, so two first runs cannot both alter them."""
+    if conn.execute('PRAGMA user_version').fetchone()[0] >= SCHEMA_VERSION: return
+    conn.execute('BEGIN IMMEDIATE')
     conn.execute('CREATE TABLE IF NOT EXISTS bars (ticker TEXT, date TEXT, open REAL, high REAL, low REAL, close REAL, volume REAL, PRIMARY KEY(ticker,date))')
     conn.execute('CREATE TABLE IF NOT EXISTS cache_metadata (ticker TEXT PRIMARY KEY, fetched_at TEXT NOT NULL, source TEXT NOT NULL, basis TEXT NOT NULL)')
     cols={r[1] for r in conn.execute('PRAGMA table_info(bars)')}
     if 'adj_close' not in cols: conn.execute('ALTER TABLE bars ADD COLUMN adj_close REAL')  # v0.2 caches are refetched (basis mismatch)
+    conn.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
+    conn.commit()
 
 
 MAX_INDEX_GAPS = 5  # one trading week; a longer hole is not a late update and needs a person
@@ -140,21 +176,139 @@ def _index_closes(raw, validated, expected):
     return closes
 
 
+# Yahoo sometimes drops the most recent finished daily row from long-range requests.
+# A fresh, differently ranged DAILY request can recover it without fabricating OHLCV or
+# changing the adjustment basis. Keep this out of the research reader.
+DAILY_RETRY_DAYS = 21
+DAILY_RETRY_MAX_GAP = 5
+DAILY_RETRY_OVERLAP = 3
+DAILY_FIELDS = ['open', 'high', 'low', 'close', 'adj close', 'volume']
+
+
+def _retry_stock_daily(history, raw, validated, expected):
+    """Recover only a blank trailing suffix, from a second bounded Yahoo daily response.
+
+    Require complete real daily bars for the entire missing suffix, and at least three
+    consecutive prior sessions identical in *all six raw fields*, including Adj Close.
+    Also compare every other overlapping date. Never replace valid or contradictory rows,
+    guess an open/volume/adjustment, fetch beyond the frozen cutoff, or reuse stale cache.
+    """
+    if validated.empty:
+        raise ValueError('没有历史日线可核对')
+    previous = validated.index[-1]
+    start = expected - pd.Timedelta(days=DAILY_RETRY_DAYS)
+    planned = sessions(start, expected)
+    missing = planned[planned > previous]
+    if not 1 <= len(missing) <= DAILY_RETRY_MAX_GAP or previous not in planned:
+        raise ValueError('最新日线缺口太长')
+    # Do not reinterpret a nonempty but invalid bar as a missing observation.
+    for day in missing.intersection(raw.index):
+        if not raw.loc[day, ['close', 'adj close']].isna().all():
+            raise ValueError('原日线有价格但校验失败，拒绝替换')
+    if not raw.index.isin(sessions(raw.index[0], expected)).all():
+        raise ValueError('原日线含非交易日')
+    overlap_required = planned[planned <= previous][-DAILY_RETRY_OVERLAP:]
+    if len(overlap_required) != DAILY_RETRY_OVERLAP or not overlap_required.isin(validated.index).all():
+        raise ValueError('原日线近邻不足，无法核对复权口径')
+    recent = _normalize(history(start=start.date().isoformat(),
+                                end=(expected + pd.Timedelta(days=1)).date().isoformat(),
+                                interval='1d', auto_adjust=False, actions=False,
+                                raise_errors=True, timeout=15))
+    if not recent.index.isin(planned).all():
+        raise ValueError('短区间日线返回范围外或非交易日数据')
+    checked = clean(adjust_dividends(recent))
+    if (not checked.index.equals(recent.index) or
+            not missing.isin(checked.index).all() or
+            not overlap_required.isin(checked.index).all()):
+        raise ValueError('短区间仍缺有效日线或核对日')
+    # clean() keeps zero-volume rows, but a recovered day must prove that it traded: Yahoo also prints flat
+    # placeholders when it has no quote yet. Accepting those would turn "no data" into "suspended" and get
+    # past the release gate. Only a half-day has no volume by design, and then the close must have moved.
+    no_trade = checked.volume.le(0) & (~checked.index.isin(half_days()) | checked.close_raw.eq(checked.close_raw.shift()))
+    if no_trade.loc[missing].any():
+        raise ValueError('短区间的最新日线没有成交量，无法确认是真实行情')
+    common = recent.index.intersection(raw.index).difference(missing)
+    old_values = numeric_bars(raw.loc[common, DAILY_FIELDS]).to_numpy(dtype=float)
+    new_values = numeric_bars(recent.loc[common, DAILY_FIELDS]).to_numpy(dtype=float)
+    if not np.array_equal(old_values, new_values):
+        raise ValueError('两次 Yahoo 日线的原价、成交量或复权价不一致')
+    combined = pd.concat([raw.loc[~raw.index.isin(missing), DAILY_FIELDS],
+                          recent.loc[missing, DAILY_FIELDS]]).sort_index()
+    clean_combined = clean(adjust_dividends(combined))
+    if not clean_combined.index.equals(validated.index.append(missing)):
+        raise ValueError('合并日线后有效日期不一致')
+    return combined, clean_combined, [str(day.date()) for day in missing]
+
+
+def _rows(ticker, store):
+    """Column-wise table rows; the same floats as reading `store` row by row, without a Series per bar."""
+    columns = [store[c].astype(float).tolist() for c in ('open', 'high', 'low', 'close', 'volume', 'adj close')]
+    return [(ticker, d.date().isoformat(), *values) for d, *values in zip(store.index, *columns)]
+
+
 def _check_concurrent_snapshot(conn, ticker, expected):
     newest = conn.execute('SELECT MAX(date) FROM bars WHERE ticker=?', (ticker,)).fetchone()[0]
     if newest is not None and pd.Timestamp(newest) > expected:
         raise ValueError(f'{ticker}：下载期间已有更新快照，拒绝覆盖较新缓存')
 
 
+def _is_damaged(exc):
+    """True only when SQLite says the file itself is broken, not when it is locked, full or read-only."""
+    cause = exc if isinstance(exc, sqlite3.Error) else exc.__cause__  # pandas wraps SQLite errors
+    return getattr(cause, 'sqlite_errorcode', 0) & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
+def _file_id(path):
+    try:
+        found = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return found.st_dev, found.st_ino
+
+
+def _set_aside(db, opened, exc):
+    """Rename a damaged cache so that a new one can be built. It only holds rows Yahoo serves again.
+
+    `opened` identifies the file that was read: another scan may have replaced it since, and that one is good.
+    The check and the rename happen under one lock shared by all processes, or a good new file could be moved
+    in between. SQLite itself is the lock, on a file of its own: the system releases it even after a crash.
+    """
+    db = Path(db)
+    kept = db.with_name(f'{db.stem}.damaged.sqlite')
+    try:
+        with closing(sqlite3.connect(db.with_name(f'{db.stem}.lock.sqlite'), timeout=15)) as lock:
+            lock.execute('BEGIN EXCLUSIVE')
+            if _file_id(db) != opened:
+                return                                     # already set aside, perhaps rebuilt, by another scan
+            Path(f'{db}-journal').unlink(missing_ok=True)  # must never be replayed into the new file
+            os.replace(db, kept)
+    except (OSError, sqlite3.Error) as problem:
+        raise ValueError(f'行情缓存文件已损坏，又无法改名（{problem}）。请关闭其他正在运行的扫描，删除 {db} 后再试') from exc
+    logging.getLogger(__name__).warning('行情缓存文件已损坏（%s），已改名为 %s，重新下载行情', exc, kept.name)
+
+
 def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
     """Validated bars. For ^HSI only, a repaired gap (_index_closes) returns a close-only frame.
 
     Such a frame is never stored as Yahoo OHLCV or reused in get_history.
+    A damaged cache file is set aside once and the prices are downloaded again.
     """
     if mode=='demo': return demo(ticker)
     if mode!='live': raise ValueError('Unknown data mode')
     if ticker not in set(universe().ticker)|{BENCHMARK}: raise ValueError('Ticker outside universe')
     expected=last_completed(now); db=DB if db_path is None else db_path
+    if ticker==BENCHMARK and (outdated:=universe_warning(expected)):  # the index is read once per scan
+        logging.getLogger(__name__).warning(outdated)
+    opened = _file_id(db)
+    try:
+        return _live_prices(ticker, refresh, expected, db)
+    except (sqlite3.Error, pd.errors.DatabaseError) as exc:
+        if not _is_damaged(exc): raise
+        _set_aside(db, opened, exc)
+    return _live_prices(ticker, refresh, expected, db)
+
+
+def _live_prices(ticker, refresh, expected, db):
     with closing(sqlite3.connect(db,timeout=15)) as conn, conn:
         _ensure_schema(conn)
         # A later snapshot can contain revised adjustment factors even in older rows.
@@ -170,13 +324,15 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
                     f=clean(adjust_dividends(cached))
                 except (ValueError, KeyError, TypeError):
                     f=pd.DataFrame()  # invalid cached snapshot: try a fresh download, never fall back
-                if (not f.empty and f.index[-1]==expected
+                # Only validated rows are ever stored, so a row that no longer validates is damage: refetch.
+                if (len(f)==len(cached) and f.index[-1]==expected
                         and f.index.isin(sessions(f.index[0],expected)).all()
                         and (ticker != BENCHMARK or f.index.equals(sessions(cached.index[0], expected)))):
                     f.attrs.update(fetched_at=meta[0],source=meta[1],basis=meta[2]); return f
         import yfinance as yf
         end=(expected+pd.Timedelta(days=1)).date().isoformat()
-        raw=_normalize(yf.Ticker(ticker).history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15))
+        history = yf.Ticker(ticker).history
+        raw=_normalize(history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15))
         if len(raw) and raw.index[-1]>expected:
             raise ValueError(f'{ticker}：数据源返回晚于 {expected.date()} 的行情，拒绝混用不同时点快照')
         f=clean(adjust_dividends(raw))
@@ -185,19 +341,33 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
             if closes is not None:
                 _check_concurrent_snapshot(conn, ticker, expected)
                 return closes
-        if f.empty or f.index[-1]!=expected: raise StaleDataError(f'{ticker}：数据源还没有 {expected.date()} 的行情，不用旧数据代替（missing latest completed session）')
+        daily_retry = []
+        if f.empty or f.index[-1] != expected:
+            reason = f'{ticker}：数据源还没有 {expected.date()} 的行情，不用旧数据代替（missing latest completed session）'
+            if ticker == BENCHMARK:
+                raise StaleDataError(reason)
+            try:
+                raw, f, daily_retry = _retry_stock_daily(history, raw, f, expected)
+            except Exception as exc:
+                if no_answer(exc): raise  # scan_market retries it
+                raise StaleDataError(f'{reason}；短区间重取未通过：{str(exc) or type(exc).__name__}') from exc
         if not f.index.isin(sessions(f.index[0],expected)).all(): raise ValueError('Unexpected non-session bar')
         store=raw.loc[f.index]  # unadjusted values of exactly the validated rows
         fetched=pd.Timestamp.now(tz='UTC').isoformat()
         # Re-check under the write lock: another scan may have saved a newer session
         # while this request was downloading. Never overwrite it with an older snapshot.
+        rows = _rows(ticker, store)  # built first: the lock is held only for the write itself
         conn.execute('BEGIN IMMEDIATE')
         _check_concurrent_snapshot(conn, ticker, expected)
         conn.execute('DELETE FROM bars WHERE ticker=?',(ticker,))
-        conn.executemany('INSERT INTO bars (ticker,date,open,high,low,close,volume,adj_close) VALUES (?,?,?,?,?,?,?,?)',
-                         [(ticker,d.date().isoformat(),float(r['open']),float(r['high']),float(r['low']),float(r['close']),float(r['volume']),float(r['adj close'])) for d,r in store.iterrows()])
+        conn.executemany('INSERT INTO bars (ticker,date,open,high,low,close,volume,adj_close) VALUES (?,?,?,?,?,?,?,?)', rows)
         conn.execute('INSERT OR REPLACE INTO cache_metadata VALUES (?,?,?,?)',(ticker,fetched,'yfinance',BASIS))
-        f.attrs.update(fetched_at=fetched,source='yfinance',basis=BASIS); return f
+        f.attrs.update(fetched_at=fetched,source='yfinance',basis=BASIS)
+        if daily_retry:
+            f.attrs['daily_retry'] = daily_retry
+            logging.getLogger(__name__).warning('%s：Yahoo 短区间重取并核对日线成功：%s',
+                                                ticker, '、'.join(daily_retry))
+        return f
 
 
 def _research_cache(db, ticker, cutoff):

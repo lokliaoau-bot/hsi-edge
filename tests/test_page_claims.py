@@ -1,0 +1,107 @@
+"""Sentences on the phone page checked against what the rule really did, on synthetic prices."""
+from dataclasses import replace
+
+import pytest
+
+import build_site
+from edge.backtest import simulate
+from edge.data import universe
+from edge.research import COSTS
+from edge.scanner import scan_market as real_scan
+from edge.strategy import Config
+from test_phone_page import candidate, demo, live, phone  # noqa: F401  (fixtures)
+from test_signal_plan import bars, ready
+
+
+def test_no_breakout_is_only_said_when_there_was_none(demo, live, phone):
+    """2,085 of 55,414 synthetic stock-days without a setup had a breakout within 15 days that the rule had given up."""
+    cfg, seen = Config(), {True: 0, False: 0}
+    scan = real_scan('demo', tickers=universe().ticker.tolist()[:20])
+    for t, f in scan.features.items():
+        sig, watched = scan.signals[t], set(scan.signals[t].date)
+        for i in range(400, len(f), 7):
+            if f.index[i] in watched:
+                continue
+            got = build_site.dropped(f.iloc[:i + 1], sig[sig.date <= f.index[i]])
+            window = f.iloc[i - cfg.max_age:i + 1]
+            broke = window.long_break | window.short_break
+            assert (got is not None) is bool(broke.any()), (t, f.index[i])
+            seen[got is not None] += 1
+            if got:                                       # the reason given on the page is the real one
+                side, after = (1 if got['side'] == 'LONG' else -1), f.loc[got['date']:f.index[i]].iloc[1:]
+                assert (side * (after.close - got['level']) < -cfg.zone_atr * after.atr).any()
+                assert got['date'] == str(broke[broke].index[-1].date())
+    assert seen[True] >= 20 and seen[False] >= 200
+    live['rank'] = [candidate('0700.HK', '—', 'NO_SETUP', gates=['no active setup'], dropped=None),
+                    candidate('9988.HK', '—', 'NO_SETUP', gates=['no active setup'], dropped=dict(date='2026-12-17', side='LONG', level=140.07)),
+                    candidate('1088.HK', '—', 'NO_SETUP', gates=['no active setup'], dropped=dict(date='2026-12-18', side='SHORT', level=30.5))]
+    none, up, down = phone(live, "return['0700','9988','1088'].map(t=>{go('#stock-'+t);return seen('setup')})")
+    assert '没有“放量突破”，也没有“放量跌破”' in none
+    assert '12 月 17 日放量涨破过 140.07，但后来跌回这个价以下太多，这一次不算了' in up and '没有“放量突破”' not in up
+    assert '12 月 18 日放量跌破过 30.50，但后来涨回这个价以上太多，这一次不算了' in down
+    assert all(('dropped' in r) and (r['state'] == 'NO_SETUP' or r['dropped'] is None) for r in demo['rank'])
+
+
+GAP = bars([100, 104])                                                  # opens 4% higher: over the limit of 3%, not bought
+STOPPED = bars([100, 100], low=[99, 96])                                # bought and stopped out on the same day
+HOLE = bars([100, 100, 100, 100, 100]).drop(bars([100] * 3).index[2])   # a held day without prices: never settled
+
+
+@pytest.mark.parametrize('f,days,says,not_says', [
+    (GAP, (0, 1), ('那次没成交：开盘价跳得太多（超过 3%）。', '战绩会按这次算'), '不会算'),
+    (STOPPED, (0, 1), ('规则手上没有这只股票，战绩会按这次算',), '没成交'),
+    (HOLE, (0, 3, 4), ('规则有一笔旧的因为缺行情没法结算，战绩不会算这一次',), '会按这次算')])
+def test_repeated_signal_says_whether_the_record_takes_it(live, phone, f, days, says, not_says):
+    """The page said "战绩按第一次出现算" on every second day, also when the rule holds nothing and enters tomorrow."""
+    cal = bars([100] * (days[-1] + 1)).index
+    sig = ready(bars([100] * len(cal)), *((i, 'LONG', 100., 97.) for i in days))
+    sig['close'] = f.close.reindex(sig.date).to_numpy()
+    sig['stop'] = sig.close * .97
+    tr = simulate(f, sig, replace(Config(), reward_r=build_site.PLAN_REWARD), build_site.PLAN_DAYS, session_index=cal, **COSTS)
+    audit, dates = tr.attrs['audit'], [str(d.date()) for d in sig.date]
+    assert tr.attrs['open'] is None and (audit.iloc[-1].status == 'PENDING') is ('会按这次算' in says[-1])   # what the rule really does
+    st, today = live['stocks']['0700.HK'], dates[-1]
+    live['meta'].update(data_date=today, built_utc=today + 'T10:00:00+00:00', snapshot=build_site.snapshot_window(today),
+                        closes=build_site.next_closes(today))
+    st['signals'] = [dict(st['signals'][0], date=x) for x in dates[-2:]]
+    st['bt']['h20_r3']['audit'] = [dict(signal=str(r.signal_date.date()), status=r.status, reason=r.reason) for r in audit.itertuples() if r.status != 'CLOSED']
+    card = phone(live, "return $('ready').kids.map(c=>c.seen).find(t=>t.includes(nameAt('0700.HK')))", now=today + 'T12:00:00Z')
+    assert '第 2 天（' in card and '战绩按第一次出现算' not in card and not_says not in card
+    for text in says:
+        assert text in card
+
+
+def test_means_are_rounded_once(demo, live, phone):
+    """-1.79046 was stored as -1.7905 and shown as 1,791, while the list of trades and the verdict said 1,790."""
+    case = {'mean': -1.7904635488196432, 't': 1.23456789, 'by_year': {'2025': {'mean': .223468}}}
+    assert build_site.clean_json(case) == {'mean': -1.790464, 't': 1.2346, 'by_year': {'2025': {'mean': .223468}}}
+    scan = real_scan('demo', tickers=['2688.HK', '0241.HK', '0006.HK'])
+    for t, f in scan.features.items():
+        payload = build_site.clean_json(build_site.stock_payload(f, scan.signals[t]))
+        tr = simulate(f, scan.signals[t], replace(Config(), reward_r=build_site.PLAN_REWARD), build_site.PLAN_DAYS, **COSTS)
+        live['stocks']['0700.HK']['bt'] = payload['bt']
+        shown = phone(live, "S.ticker='0700.HK';stockBtView();return withClass('stockBt','tile').map(x=>x.kids[0].textContent)")
+        mean = tr.net_r.mean()
+        assert shown == [str(len(tr)), f'{100 * (tr.net_r > 0).mean():.0f}%', f'{"−" if mean < 0 else "+"}{abs(mean) * 1000:.0f}']
+    stat = live['research']['h20_r3']['long']
+    stat.update(build_site.clean_json(dict(mean=-.223468)))
+    assert '平均每次亏 223 港元' in phone(live, "return record('LONG')")
+
+
+def test_last_day_of_a_position_is_announced_the_evening_before(live, phone):
+    """The rule sells at the close of the 20th session. The page is renewed after that close: too late to sell with the rule."""
+    cal = bars([100.] * 23).index
+    f = bars([100.] * 23)
+    sig = ready(f, (0, 'LONG', 100., 97.))
+    look = "go('#stock-0700');return[seen('headline'),seen('follow'),seen('setup')]"
+    for n in range(17, 22):
+        g = f.iloc[:n]
+        rows = build_site.follow_up(g, simulate(g, sig, replace(Config(), reward_r=build_site.PLAN_REWARD), build_site.PLAN_DAYS, session_index=g.index, **COSTS))
+        today, tomorrow = (str(cal[i].date()) for i in (n - 1, n))
+        live['meta'].update(data_date=today, built_utc=today + 'T10:00:00+00:00', snapshot=build_site.snapshot_window(today), closes=build_site.next_closes(today))
+        live['stocks']['0700.HK']['follow'] = rows
+        head, *lists = phone(live, look, now=today + 'T12:00:00Z')
+        when = f'{int(tomorrow[5:7])} 月 {int(tomorrow[8:])} 日收盘前'
+        assert (when + '该离场：腾讯控股（到时拿满 20 个交易日）' in head) is (n == 20)
+        assert all((f'都没碰到，{when}也要卖出，不管赚亏' in t) is (n == 20) for t in lists)
+        assert rows[0]['status'] == ('HELD' if n <= 20 else 'CLOSED') and (n != 21 or (rows[0]['reason'], rows[0]['exit_date']) == ('TIME', today))

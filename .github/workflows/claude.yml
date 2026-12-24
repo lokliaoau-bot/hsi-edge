@@ -61,6 +61,12 @@ jobs:
       id-token: write
       actions: read
     steps:
+      - name: 别人仓库开来的 PR 不运行（那里的代码会拿到这里的写权限和 Claude 令牌）
+        if: github.event.issue.pull_request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.issue.number }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.repo.full_name)" = "$GITHUB_REPOSITORY"
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
