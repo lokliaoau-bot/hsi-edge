@@ -124,9 +124,20 @@ class Ledger:
                     if pushed.returncode == 0:
                         return new_rows
                     last = (pushed.stderr or pushed.stdout).strip()[:300]
+                    if self._landed(work):
+                        return new_rows
                 finally:
                     self._cleanup(work)
         raise LedgerError(f'研究记录推送失败（可能有人同时在跑）：{last}')
+
+    def _landed(self, work: Path) -> bool:
+        """Whether a push that reported an error reached the remote anyway (connection lost after it was accepted).
+
+        Trying again would then find our own row and refuse it: the only locked test run would be spent
+        without reading a price, or a finished result would be reported as lost."""
+        ref = f'refs/ledger/{self.branch}'
+        _git(self.repo, 'fetch', '--no-tags', self.remote, f'+refs/heads/{self.branch}:{ref}', check=False)
+        return _git(work, 'merge-base', '--is-ancestor', 'HEAD', ref, check=False).returncode == 0
 
     def reserve(self, hypothesis: str, period: str, meta: dict, reason: str = '') -> str:
         run_id = f"{hypothesis}-{period}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:6]}"
