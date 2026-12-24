@@ -61,3 +61,22 @@ def test_stored_rows_are_exactly_the_provider_values(feed, kind):
     expected = [(T, d.date().isoformat(), *(float(r[c]) for c in ('Open', 'High', 'Low', 'Close', 'Volume', 'Adj Close')))
                 for d, r in feed.frame.iterrows()]
     assert execute(feed.db, 'SELECT ticker,date,open,high,low,close,volume,adj_close FROM bars ORDER BY date') == expected
+
+
+@pytest.mark.parametrize('damage', ['close=-1', 'close=NULL', "close='abc'", 'high=low/2', 'volume=-5', 'adj_close=NULL'])
+def test_a_damaged_cached_row_is_refetched_not_dropped(feed, damage):
+    first = prices(feed)
+    execute(feed.db, f"UPDATE bars SET {damage} WHERE date='2026-11-20'")
+    second = prices(feed)
+    assert len(feed.calls) == 2
+    pd.testing.assert_frame_equal(first, second)
+    prices(feed)
+    assert len(feed.calls) == 2                             # repaired, so the cache serves again
+
+
+def test_a_damaged_cached_row_never_hides_a_failed_download(feed):
+    prices(feed)
+    execute(feed.db, "UPDATE bars SET close=-1 WHERE date='2026-11-20'")
+    feed.frame = TimeoutError('offline')
+    with pytest.raises(TimeoutError):
+        prices(feed)

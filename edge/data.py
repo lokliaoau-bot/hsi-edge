@@ -235,7 +235,8 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
                     f=clean(adjust_dividends(cached))
                 except (ValueError, KeyError, TypeError):
                     f=pd.DataFrame()  # invalid cached snapshot: try a fresh download, never fall back
-                if (not f.empty and f.index[-1]==expected
+                # Only validated rows are ever stored, so a row that no longer validates is damage: refetch.
+                if (len(f)==len(cached) and f.index[-1]==expected
                         and f.index.isin(sessions(f.index[0],expected)).all()
                         and (ticker != BENCHMARK or f.index.equals(sessions(cached.index[0], expected)))):
                     f.attrs.update(fetched_at=meta[0],source=meta[1],basis=meta[2]); return f
