@@ -10,6 +10,7 @@ import pytest
 
 from edge import data, scanner
 from edge.calendar import last_completed, sessions
+from edge.hkex import ReportUnavailable
 
 PATH = Path(__file__).resolve().parents[1] / 'qa' / 'data_audit.py'
 
@@ -49,6 +50,10 @@ def test_the_audit_runs_and_reports_a_planted_difference(monkeypatch, tmp_path, 
             got[5]['close'] += .05
         return got
     monkeypatch.setattr(audit, 'stock_quotes', quotes)
+
+    def offline(day, enough):
+        raise ReportUnavailable('测试不联网')
+    monkeypatch.setattr(audit, '_read', offline)
     if emptied:
         monkeypatch.setattr(scanner, 'stock_quotes', quotes)
         monkeypatch.setattr(scanner, 'hsi_close', lambda day: history(data.BENCHMARK, '2000-01-01', end + pd.Timedelta(days=1)).Close[day])
@@ -60,5 +65,5 @@ def test_the_audit_runs_and_reports_a_planted_difference(monkeypatch, tmp_path, 
     assert ('最新一天是官方日报补的' in out) == bool(emptied)
     if emptied == 'all':
         return
-    assert "{'开盘价不可信': 1}" in out and f'0700.HK {idx[-5].date()} 开盘' in out
+    assert "'开盘价不可信': 1" in out and ("'没有采用': 1" in out) == bool(emptied) and f'0700.HK {idx[-5].date()} 开盘' in out
     assert '不一致 1 处' in out and f'{idx[-2].date()} 0005.HK close' in out
