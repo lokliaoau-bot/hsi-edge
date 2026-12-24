@@ -245,9 +245,9 @@ rules:
   - id: DATA04
     name_zh: 开盘价超出当天范围时，只当开盘价不明，不丢整天
     evidence: E
-    formula: 最高、最低、收盘、成交量都合理，只有开盘价落在最高最低价之外、且超出不到 5% → 这一天照常使用，但开盘价标为不明（open_unknown，用收盘价占位）：不算收盘高于或低于开盘，所以当天不会有突破或触发；不在这天进场；持仓中碰到止损按当天最差价成交。超出 5% 以上，或还有别的矛盾 → 整行不用。缓存仍存 Yahoo 原值。上市前没有成交量的占位行不算历史。研究用的 get_history() 暂不采用，要等下一个实验在预注册里写明
+    formula: 最高、最低、收盘、成交量都合理，只有开盘价落在最高最低价之外、且超出不到 5% → 这一天照常使用，但开盘价标为不明（open_unknown，用收盘价占位）：不算收盘高于或低于开盘，所以当天不会有突破或触发；不在这天进场；持仓中碰到止损按当天最差价成交；本来要在这天开盘离场的，算未了结。超出 5% 以上，或还有别的矛盾 → 整行不用。缓存仍存 Yahoo 原值。上市前没有成交量的占位行不算历史。研究用的 get_history() 暂不采用，要等下一个实验在预注册里写明
     params:
       OPEN_LIMIT: {value: 0.05, source: const}
     code: edge/data.py unknown_opens() _validated() _since_listing()；edge/backtest.py run_order()
-    tests: [test_an_open_is_unknown_only_when_everything_else_fits, test_the_stock_is_scanned_again, test_the_cache_keeps_what_yahoo_said_and_reads_back_the_same, test_a_bad_open_on_the_latest_day_is_not_a_missing_day, test_a_recovered_latest_day_may_have_a_bad_open_nearby, test_rows_before_the_listing_are_not_history, test_nothing_is_bought_at_an_unknown_open, test_a_stop_on_such_a_day_fills_at_the_worst_price, test_target_and_time_exits_do_not_need_the_open, test_such_a_day_is_neither_a_rise_nor_a_fall_from_the_open, test_the_page_gets_no_price_for_an_unknown_open]
+    tests: [test_an_open_is_unknown_only_when_everything_else_fits, test_the_stock_is_scanned_again, test_the_cache_keeps_what_yahoo_said_and_reads_back_the_same, test_a_bad_open_on_the_latest_day_is_not_a_missing_day, test_a_recovered_latest_day_may_have_a_bad_open_nearby, test_rows_before_the_listing_are_not_history, test_nothing_is_bought_at_an_unknown_open, test_a_stop_on_such_a_day_fills_at_the_worst_price, test_target_and_time_exits_do_not_need_the_open, test_an_exit_due_at_an_unknown_open_is_not_settled, test_such_a_day_is_neither_a_rise_nor_a_fall_from_the_open, test_the_page_gets_no_price_for_an_unknown_open]
     known_issues: [2020 年至 2026-12-23 共 57 行；真实开盘价没有免费的官方来源]

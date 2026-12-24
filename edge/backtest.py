@@ -90,7 +90,8 @@ def run_order(bar_at, cal, j, side, close, stop, cfg, horizon, *, fee_bps, slipp
         # opening print; an estimated half-day bar has none, so the trade stays unresolved instead of
         # assuming a price.
         blind=bool(bar.get('open_unknown',False))
-        if trail is not None and (blind or bool(bar.get('est_bar',False))) and (trend_exit or k>expiry): reason='UNKNOWN_TREND_EXIT_OPEN'; break
+        if (trend_exit or k>expiry) and (blind or trail is not None and bool(bar.get('est_bar',False))):
+            reason='UNKNOWN_EXIT_OPEN' if trail is None else 'UNKNOWN_TREND_EXIT_OPEN'; break
         o,h,l,c=(bar[x] for x in ('open','high','low','close'))
         if bool(bar.get('est_bar',False)): o=h=l=c
         # Unknown open (the close stands in for it): a stop touched that day may have been jumped at the opening,
@@ -123,7 +124,8 @@ def run_order(bar_at, cal, j, side, close, stop, cfg, horizon, *, fee_bps, slipp
 def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., annual_carry=0.05, max_gap_pct=MAX_GAP_PCT, start=None, session_index=None, exit_rule='fixed'):
     """T+1 scheduled session; audit every READY. Missing in-position bar blocks subsequent trades.
     Known zero volume is suspension: do not fill; expiry queues next tradable open.
-    A day whose opening price is unknown (open_unknown) is never an entry; a touched stop fills at that day's worst price.
+    A day whose opening price is unknown (open_unknown) is never an entry; a touched stop fills at that day's worst price;
+    an exit that is due at that open stays unresolved (UNKNOWN_EXIT_OPEN).
     Unresolved trades are not counted as completed, never silently discarded.
     attrs['open'] is the position still held on the last bar, or None. It has no result yet.
 

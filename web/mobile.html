@@ -175,7 +175,7 @@ const more=(v,up='强',down='弱')=>(v>=0?up:down)+' '+pct(Math.abs(v));
 const STATE={READY:'信号出现',WATCH:'还在等',NO_SETUP:'没有信号'};
 const SIDE={LONG:'买入',SHORT:'卖出'};
 const EXIT={STOP:'碰到止损价',STOP_GAP:'开盘直接跳过止损价',TARGET:'到了目标价',TIME:'拿满天数',DEFERRED_TIME:'拿满天数（停牌后）'};
-const AUDIT={OVERLAP:'已有持仓，跳过',STOP_DISTANCE:'按开盘价算，止损太近或太远（要在 1.5–6%）',ENTRY_GAP:'开盘价跳得太多（超过 3%）',SUSPENDED_ENTRY:'进场日停牌',ESTIMATED_ENTRY_BAR:'进场日是半日市，没有真实开盘价',UNKNOWN_ENTRY_OPEN:'数据源给的进场日开盘价不对，没法算成交价',MISSING_ENTRY_BAR:'进场日缺行情',MISSING_HELD_BAR:'持仓中缺行情，无法结算',INVALID_ENTRY_BAR:'进场日行情数据异常，无法确认成交',INVALID_HELD_BAR:'持仓中行情数据异常，无法可靠结算',END_OF_DATA:'还在持仓中（未平仓）',UNRESOLVED_POSITION:'前一笔未了结，暂停',AWAITING_NEXT_SESSION:'等下一个交易日开盘',BEFORE_START:'早于起始日',INVALID_SIGNAL:'信号无效',INVALID_PRICE:'价格无效',INVALID_TARGET:'目标无效',NO_NEXT_SESSION:'没有下一交易日'};
+const AUDIT={OVERLAP:'已有持仓，跳过',STOP_DISTANCE:'按开盘价算，止损太近或太远（要在 1.5–6%）',ENTRY_GAP:'开盘价跳得太多（超过 3%）',SUSPENDED_ENTRY:'进场日停牌',ESTIMATED_ENTRY_BAR:'进场日是半日市，没有真实开盘价',UNKNOWN_ENTRY_OPEN:'数据源给的进场日开盘价不对，没法算成交价',UNKNOWN_EXIT_OPEN:'该离场那天的开盘价不对，没法结算',MISSING_ENTRY_BAR:'进场日缺行情',MISSING_HELD_BAR:'持仓中缺行情，无法结算',INVALID_ENTRY_BAR:'进场日行情数据异常，无法确认成交',INVALID_HELD_BAR:'持仓中行情数据异常，无法可靠结算',END_OF_DATA:'还在持仓中（未平仓）',UNRESOLVED_POSITION:'前一笔未了结，暂停',AWAITING_NEXT_SESSION:'等下一个交易日开盘',BEFORE_START:'早于起始日',INVALID_SIGNAL:'信号无效',INVALID_PRICE:'价格无效',INVALID_TARGET:'目标无效',NO_NEXT_SESSION:'没有下一交易日'};
 const STATUS={SKIPPED:'跳过',UNRESOLVED:'未了结',PENDING:'待执行'};
 // The conditions of the rule: [met (buy), met (sell), missing (buy), missing (sell)]. Thresholds are in gates_zh.
 const CHECK={

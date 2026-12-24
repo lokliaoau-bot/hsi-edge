@@ -160,3 +160,17 @@ def test_an_empty_answer_is_still_a_data_problem_not_a_connection_problem(feed):
     feed.frame = pd.DataFrame(index=pd.DatetimeIndex([]))
     with pytest.raises(ValueError, match='Adj Close'):
         feed.get()
+
+
+def test_an_exit_due_at_an_unknown_open_is_not_settled():
+    """Codex on PR #23: suspended on the last day, back on a day without a known open. The close is not an opening price."""
+    idx = sessions('2026-06-01', '2026-06-05')
+    f = pd.DataFrame({'open': 100., 'high': 101., 'low': 99., 'close': 100., 'volume': 1e6, 'open_unknown': False}, index=idx)
+    f.loc[idx[2], 'volume'] = 0
+    f.loc[idx[3], ['open', 'high', 'close']] = [102., 103., 102.]
+    sig = pd.DataFrame([dict(date=idx[0], side='LONG', state='READY', score=90, close=100., stop=95.)])
+    known = simulate(f, sig, horizon=2, fee_bps=0., slippage_bps=0., annual_carry=0.)
+    assert (known.reason.item(), known.exit.item()) == ('DEFERRED_TIME', 102.)
+    f.loc[idx[3], 'open_unknown'] = True
+    t = simulate(f, sig, horizon=2, fee_bps=0., slippage_bps=0., annual_carry=0.)
+    assert t.empty and t.attrs['audit'][['status', 'reason']].values.tolist() == [['UNRESOLVED', 'UNKNOWN_EXIT_OPEN']]
