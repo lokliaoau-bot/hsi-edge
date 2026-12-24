@@ -354,7 +354,7 @@ function planView(r){const L=r.side==='LONG',did=L?'买':'做空',at=L?'买入':
   L?null:h('p',{class:'small'},'规则看跌。手里有这只股票：当作提醒，去复查要不要继续拿。手里没有：这是',term('做空',TIP.sell),'信号，普通股票账户做不了，新手可以跳过。'),
   ladder(r.stop,c,r.target),
   h('dl',{class:'do'},
-   row((planIsDated()?'什么时候':'原定何时')+did,`${zhDay(nextDay())}开盘。开盘价在 ${fmt(lo)} 到 ${fmt(hi)} 之间才${did}，超出就放弃。`,nextIsHalf()?h('div',{class:'muted small'},'那天只开半天，软件拿不到真实开盘价，战绩不算那天进场的。'):null),
+   row((planIsDated()?'什么时候':'原定何时')+did,`${zhDay(nextDay())}开盘。开盘价在 ${fmt(lo)} 到 ${fmt(hi)} 之间才${did}，超出就放弃。`,nextIsHalf()?h('div',{class:'muted small'},'那天只开半天，数据源过后不留真实开盘价，所以战绩不算那天进场的。'):null),
    row(L?'什么时候卖':'什么时候买回',h('ol',{},
     h('li',{},`${go} ${fmt(r.stop)}：`,term('止损',TIP.stop),`，约亏 ${pct(toStop(r))}`),
     h('li',{},`${win} ${fmt(r.target)}：到`,term('目标',TIP.target),`，约赚 ${pct(gain/c)}（按 ${fmt(c)} ${at}算）`),
