@@ -66,11 +66,19 @@ def adjust_dividends(raw):
     return out
 
 
+SCHEMA_VERSION = 1  # PRAGMA user_version; caches written before it existed read 0. Price basis has its own column.
+
+
 def _ensure_schema(conn):
+    """Create or upgrade the tables in one write transaction, so two first runs cannot both alter them."""
+    if conn.execute('PRAGMA user_version').fetchone()[0] >= SCHEMA_VERSION: return
+    conn.execute('BEGIN IMMEDIATE')
     conn.execute('CREATE TABLE IF NOT EXISTS bars (ticker TEXT, date TEXT, open REAL, high REAL, low REAL, close REAL, volume REAL, PRIMARY KEY(ticker,date))')
     conn.execute('CREATE TABLE IF NOT EXISTS cache_metadata (ticker TEXT PRIMARY KEY, fetched_at TEXT NOT NULL, source TEXT NOT NULL, basis TEXT NOT NULL)')
     cols={r[1] for r in conn.execute('PRAGMA table_info(bars)')}
     if 'adj_close' not in cols: conn.execute('ALTER TABLE bars ADD COLUMN adj_close REAL')  # v0.2 caches are refetched (basis mismatch)
+    conn.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
+    conn.commit()
 
 
 MAX_INDEX_GAPS = 5  # one trading week; a longer hole is not a late update and needs a person
