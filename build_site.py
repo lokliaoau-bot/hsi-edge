@@ -54,6 +54,7 @@ JOURNAL_DIR = ROOT / 'journal'                 # `journal` branch checkout (depl
 JOURNAL_INPUT = ROOT / 'build' / 'journal_input.json'
 RESULTS = ROOT / 'research' / 'results'       # pre-registered real-data runs, copied verbatim from research-ledger
 LEDGER_URL = 'https://github.com/lokliaoau-bot/hsi-edge/tree/research-ledger'
+SHARP = ('mean', 'mean_r', 'win_rate')         # shown times 1,000 or 100 without decimals: 4 decimals would round them twice
 GATES_ZH = {
     'retrace': '回调幅度不够（离突破后的高/低点不到 0.5 个 ATR）',
     'quiet': '回调时没有缩量（近 3 日均量超过突破日的 70%）',
@@ -168,7 +169,7 @@ def stock_payload(f: pd.DataFrame, sig: pd.DataFrame) -> dict:
             if (h, rr) == (PLAN_DAYS, PLAN_REWARD):
                 follow = follow_up(f, tr)
             bt[f'h{h}_r{int(rr)}'] = dict(
-                metrics={k: (num(v) if isinstance(v, float) else v) for k, v in metrics(tr).items()},
+                metrics={k: (num(v, 6) if isinstance(v, float) else v) for k, v in metrics(tr).items()},
                 # only what the phone UI shows; full detail: research/pooled_backtest.py or webapp.py
                 trades=[dict(entry_date=day(r.entry_date), exit_date=day(r.exit_date), side=r.side, reason=r.reason,
                              net_r=num(r.net_r, 3)) for r in tr.itertuples()],
@@ -177,17 +178,17 @@ def stock_payload(f: pd.DataFrame, sig: pd.DataFrame) -> dict:
     return dict(bars=bars, signals=signals, first_days=first_days(f, sig, t.index[0]), follow=follow, bt=bt)
 
 
-def clean_json(obj):
+def clean_json(obj, nd=4):
     if isinstance(obj, dict):
-        return {str(k): clean_json(v) for k, v in obj.items()}
+        return {str(k): clean_json(v, 6 if k in SHARP else 4) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
-        return [clean_json(v) for v in obj]
+        return [clean_json(v, nd) for v in obj]
     if isinstance(obj, float):
-        return num(obj)
+        return num(obj, nd)
     if isinstance(obj, (pd.Timestamp,)):
         return day(obj)
     if hasattr(obj, 'item'):
-        return clean_json(obj.item())
+        return clean_json(obj.item(), nd)
     return obj
 
 

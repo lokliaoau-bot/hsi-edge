@@ -69,3 +69,20 @@ def test_repeated_signal_says_whether_the_record_takes_it(live, phone, f, days, 
     assert '第 2 天（' in card and '战绩按第一次出现算' not in card and not_says not in card
     for text in says:
         assert text in card
+
+
+def test_means_are_rounded_once(demo, live, phone):
+    """-1.79046 was stored as -1.7905 and shown as 1,791, while the list of trades and the verdict said 1,790."""
+    case = {'mean': -1.7904635488196432, 't': 1.23456789, 'by_year': {'2025': {'mean': .223468}}}
+    assert build_site.clean_json(case) == {'mean': -1.790464, 't': 1.2346, 'by_year': {'2025': {'mean': .223468}}}
+    scan = real_scan('demo', tickers=['2688.HK', '0241.HK', '0006.HK'])
+    for t, f in scan.features.items():
+        payload = build_site.clean_json(build_site.stock_payload(f, scan.signals[t]))
+        tr = simulate(f, scan.signals[t], replace(Config(), reward_r=build_site.PLAN_REWARD), build_site.PLAN_DAYS, **COSTS)
+        live['stocks']['0700.HK']['bt'] = payload['bt']
+        shown = phone(live, "S.ticker='0700.HK';stockBtView();return withClass('stockBt','tile').map(x=>x.kids[0].textContent)")
+        mean = tr.net_r.mean()
+        assert shown == [str(len(tr)), f'{100 * (tr.net_r > 0).mean():.0f}%', f'{"−" if mean < 0 else "+"}{abs(mean) * 1000:.0f}']
+    stat = live['research']['h20_r3']['long']
+    stat.update(build_site.clean_json(dict(mean=-.223468)))
+    assert '平均每次亏 223 港元' in phone(live, "return record('LONG')")
