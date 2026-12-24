@@ -43,5 +43,5 @@ def test_the_audit_runs_and_reports_a_planted_difference(monkeypatch, tmp_path, 
     monkeypatch.setattr(sys, 'argv', ['data_audit.py', '--recent', '3'])
     assert audit.main() == 0
     out = capsys.readouterr().out
-    assert "{'改开盘价': 1}" in out and f'0700.HK {idx[-5].date()} 开盘' in out
+    assert "{'开盘价不可信': 1}" in out and f'0700.HK {idx[-5].date()} 开盘' in out
     assert '不一致 1 处' in out and f'{idx[-2].date()} 0005.HK close' in out

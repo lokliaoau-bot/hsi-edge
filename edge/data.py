@@ -84,27 +84,29 @@ def adjust_dividends(raw):
 OPEN_LIMIT = .05  # the largest one since 2020 was 3.5%; anything further out is not a slip in one field
 
 
-def repair_opens(raw):
-    """Move an opening price that lies outside the day's own high-low range to the nearest end of that range.
+def unknown_opens(raw):
+    """Days whose opening price lies outside the day's own high-low range while everything else fits together.
 
     Yahoo's daily open is sometimes the previous close or a quote from before the opening: 57 rows on the 95
     stocks from 2020 to 23 Dec 2026. Close, high, low and volume are right on those days (Yahoo's hourly bars
     give the same ones, and their first open is always inside the range). Refusing the whole row looked like a
-    missing day and kept the stock out of the scan for the next 61 sessions. The rows stored are Yahoo's own;
-    a row with anything else wrong is left alone and still refused."""
-    fields = ['open', 'high', 'low', 'close', 'volume']
-    if not set(fields) <= set(raw):
-        return raw
-    f = numeric_bars(raw[fields])
+    missing day and kept the stock out of the scan for the next 61 sessions."""
+    f = numeric_bars(raw[['open', 'high', 'low', 'close', 'volume']])
     sound = f.volume.gt(0) & f.low.gt(0) & f.low.le(f.close) & f.high.ge(f.close)
     inside = f.open.clip(f.low, f.high)
-    moved = sound & f.open.ne(inside) & (inside / f.open - 1).abs().le(OPEN_LIMIT)
-    return raw.assign(open=f.open.mask(moved, inside)) if moved.any() else raw
+    return sound & f.open.ne(inside) & (inside / f.open - 1).abs().le(OPEN_LIMIT)
 
 
 def _validated(raw):
-    """Adjusted, validated bars of one stock or the index, as the scan uses them."""
-    return clean(adjust_dividends(repair_opens(raw)))
+    """Adjusted, validated bars of one stock or the index, as the scan uses them.
+
+    An opening price that cannot be right is not replaced by a guess: open_unknown marks the day, and the close
+    stands in its place, so the day counts neither as a rise nor as a fall from the open and is never traded at it."""
+    unknown = unknown_opens(raw) if set(DAILY_FIELDS) <= set(raw) else None
+    if unknown is None or not unknown.any():
+        return clean(adjust_dividends(raw))       # an answer without prices gets its own error there
+    f = clean(adjust_dividends(raw.assign(open=raw.open.mask(unknown, raw.close))))
+    return f.assign(open_unknown=unknown.reindex(f.index).astype(bool))
 
 
 def _since_listing(f):

@@ -6,38 +6,32 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import build_site
 from edge import data
 from edge.calendar import sessions
-from edge.data import repair_opens
+from edge.data import unknown_opens
 from edge.scanner import exclusion_reason
-from edge.strategy import features_from_closes
+from edge.backtest import simulate
+from edge.strategy import features_from_closes, signals
 
 FIELDS = ['open', 'high', 'low', 'close', 'volume']
-# Real rows: Yahoo's daily bar, and the first open and range of Yahoo's hourly bars of that day.
-REAL = {('0762.HK', '2026-10-22'): ((5.37, 5.36, 5.245, 5.265, 24404701), 5.36),
-        ('1044.HK', '2026-09-28'): ((19.71, 20., 19.77, 19.84, 2901500), 19.77),
-        ('0316.HK', '2026-10-26'): ((149.1, 153.7, 150.6, 153.1, 476368), 150.6),
-        ('3692.HK', '2025-11-19'): ((38.02, 39.44, 38.52, 38.84, 6147224), 38.52)}
+# Real rows of Yahoo's daily bars. The first open of its hourly bars that day: 5.36, 19.79, 151.4 and 39.02.
+REAL = [(5.37, 5.36, 5.245, 5.265, 24404701), (19.71, 20., 19.77, 19.84, 2901500),
+        (149.1, 153.7, 150.6, 153.1, 476368), (38.02, 39.44, 38.52, 38.84, 6147224)]
 
 
 def row(*values):
     return pd.DataFrame([values], columns=FIELDS, index=[pd.Timestamp('2026-10-22')])
 
 
-@pytest.mark.parametrize('bar, opened', REAL.values())
-def test_only_the_open_changes_and_only_to_the_edge_of_the_range(bar, opened):
-    got = repair_opens(row(*bar)).iloc[0]
-    assert tuple(got) == (opened, *bar[1:])
-
-
-@pytest.mark.parametrize('bar', [
-    (10., 10.5, 9.8, 10.2, 1000),                  # nothing wrong
-    (12., 11., 10., 10.5, 1000),                   # 9% outside: not a slip in one field
-    (10.1, 10., 9.8, 9.7, 1000),                   # the close is outside too
-    (10.1, 10., 9.8, 9.9, 0),                      # no trade
-    (np.nan, 10., 9.8, 9.9, 1000)])
-def test_every_other_row_is_left_alone(bar):
-    pd.testing.assert_frame_equal(repair_opens(row(*bar)), row(*bar))
+@pytest.mark.parametrize('bar, unknown', [(bar, True) for bar in REAL] + [
+    ((10., 10.5, 9.8, 10.2, 1000), False),         # nothing wrong
+    ((12., 11., 10., 10.5, 1000), False),          # 9% outside: not a slip in one field, the row is refused
+    ((10.1, 10., 9.8, 9.7, 1000), False),          # the close is outside too
+    ((10.1, 10., 9.8, 9.9, 0), False),             # no trade
+    ((np.nan, 10., 9.8, 9.9, 1000), False)])
+def test_an_open_is_unknown_only_when_everything_else_fits(bar, unknown):
+    assert unknown_opens(row(*bar)).item() is unknown
 
 
 @pytest.fixture
@@ -47,7 +41,7 @@ def feed(monkeypatch, tmp_path):
     close = 5.3 + np.sin(np.arange(len(idx))) / 20
     frame = pd.DataFrame({'Open': close, 'High': close + .05, 'Low': close - .05, 'Close': close,
                           'Adj Close': close * .98, 'Volume': 2e7}, index=idx)
-    (o, h, l, c, v), _ = REAL['0762.HK', '2026-10-22']
+    o, h, l, c, v = REAL[0]
     frame.loc['2026-10-22'] = [o, h, l, c, c * .98, v]
     state = SimpleNamespace(frame=frame, db=tmp_path / 'prices.sqlite', calls=0)
 
@@ -64,7 +58,7 @@ def test_the_stock_is_scanned_again(feed):
     bench = pd.Series(20000. + np.arange(len(f)), index=f.index)
     assert len(f) == len(feed.frame) and exclusion_reason(features_from_closes(f, bench), f.index[-1], f.index) is None
     day = f.loc['2026-10-22']
-    assert day.open == day.high and day.close_raw == 5.265
+    assert day.open_unknown and day.open == day.close and day.close_raw == 5.265 and f.open_unknown.sum() == 1
 
 
 def test_the_cache_keeps_what_yahoo_said_and_reads_back_the_same(feed):
@@ -80,7 +74,7 @@ def test_the_cache_keeps_what_yahoo_said_and_reads_back_the_same(feed):
 def test_a_bad_open_on_the_latest_day_is_not_a_missing_day(feed):
     feed.frame.iloc[-1, 0] = feed.frame.High.iloc[-1] + .02
     f = feed.get()
-    assert f.index[-1] == pd.Timestamp('2026-12-23') and f.open.iloc[-1] == f.high.iloc[-1] and feed.calls == 1
+    assert f.index[-1] == pd.Timestamp('2026-12-23') and f.open_unknown.iloc[-1] and feed.calls == 1
 
 
 def test_a_recovered_latest_day_may_have_a_bad_open_nearby(feed):
@@ -105,3 +99,64 @@ def test_rows_before_the_listing_are_not_history(feed):
 def test_a_stock_without_any_trade_is_still_reported_as_suspended(feed):
     feed.frame = feed.frame.assign(Open=feed.frame.Close, Volume=0.)
     assert len(feed.get()) == len(feed.frame)
+
+
+@pytest.fixture
+def held():
+    """Bought at 100 on the second day with the stop at 95 and the target at 115; one day has no known open."""
+    idx = sessions('2026-06-01', '2026-06-30')
+    f = pd.DataFrame({'open': 100., 'high': 101., 'low': 99., 'close': 100., 'volume': 1e6, 'open_unknown': False}, index=idx)
+    sig = pd.DataFrame([dict(date=idx[0], side='LONG', state='READY', score=90, close=100., stop=95.)])
+
+    def run(day, side='LONG', **bar):
+        g = f.copy()
+        g.loc[idx[day], list(bar)] = list(bar.values())
+        g.loc[idx[day], 'open_unknown'] = True
+        order = sig if side == 'LONG' else sig.assign(side='SHORT', stop=105.)
+        return simulate(g, order, fee_bps=0., slippage_bps=0., annual_carry=0.)
+    return run
+
+
+def test_nothing_is_bought_at_an_unknown_open(held):
+    t = held(1)
+    assert t.empty and t.attrs['audit'].reason.tolist() == ['UNKNOWN_ENTRY_OPEN']
+
+
+@pytest.mark.parametrize('side, bar, exit', [
+    ('LONG', dict(open=96., high=97., low=94., close=96.), 94.),       # touched: it may have opened below the stop
+    ('LONG', dict(open=93., high=94., low=92., close=93.), 92.),       # the whole day below the stop
+    ('LONG', dict(open=116., high=117., low=94., close=116.), 94.),    # stop and target on one day: the stop counts
+    ('SHORT', dict(open=104., high=106., low=103., close=104.), 106.)])
+def test_a_stop_on_such_a_day_fills_at_the_worst_price(held, side, bar, exit):
+    t = held(5, side, **bar)
+    assert (t.reason.item(), t.exit.item()) == ('STOP', exit)
+
+
+def test_target_and_time_exits_do_not_need_the_open(held):
+    assert held(5, open=116., high=117., low=100., close=116.).exit.item() == 115.
+    assert held(20, open=102., high=103., low=100., close=102.).reason.item() == 'TIME'
+
+
+def test_such_a_day_is_neither_a_rise_nor_a_fall_from_the_open(feed):
+    """The rule asks for a close above the open. With an unknown open there is no answer, so there is no signal."""
+    f = feed.get()
+    g = features_from_closes(f.assign(volume=f.volume.where(f.index != '2026-10-22', 1e9)), pd.Series(2e4 + np.arange(len(f)), index=f.index))
+    day = g.loc['2026-10-22']
+    assert day.rvol > 1.5 and not day.long_break and not day.short_break
+    seen = signals(g)
+    assert seen[seen.date.eq('2026-10-22')].state.ne('READY').all()
+
+
+def test_the_page_gets_no_price_for_an_unknown_open(feed):
+    f = feed.get()
+    g = features_from_closes(f, pd.Series(2e4 + np.arange(len(f)), index=f.index))
+    bars = build_site.stock_payload(g, signals(g))['bars']
+    at = bars['d'].index('2026-10-22')
+    assert bars['o'][at] is None and bars['c'][at] == round(5.265 * .98, 3) and bars['o'].count(None) == 1
+
+
+def test_an_empty_answer_is_still_a_data_problem_not_a_connection_problem(feed):
+    """A KeyError would be retried like a dropped line; the scan must name the missing prices instead."""
+    feed.frame = pd.DataFrame(index=pd.DatetimeIndex([]))
+    with pytest.raises(ValueError, match='Adj Close'):
+        feed.get()

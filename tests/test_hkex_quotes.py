@@ -127,7 +127,7 @@ def feeds(monkeypatch):
 def test_every_stock_is_compared_with_the_official_report(feeds):
     s = feeds.scan()
     assert feeds.asked == [(pd.Timestamp('2026-12-11'), 95)]
-    assert s.official == dict(checked=3, differ={}, unread=None) and not s.errors
+    assert s.official == dict(checked=3, close_only=0, differ={}, unread=None) and not s.errors
 
 
 @pytest.mark.official_report
@@ -136,7 +136,16 @@ def test_a_close_that_contradicts_the_official_one_is_not_used(feeds):
     feeds.quotes[5]['volume'] *= .9
     s = feeds.scan()
     assert '0700.HK' not in s.features and s.stale == ['0700.HK'] and '官方日报不同' in s.errors['0700.HK']
-    assert s.official == dict(checked=2, differ={'0005.HK': ['volume']}, unread=None)
+    assert s.official == dict(checked=2, close_only=0, differ={'0005.HK': ['volume']}, unread=None)
+
+
+@pytest.mark.official_report
+def test_a_placeholder_is_only_confirmed_at_the_close(feeds):
+    """Codex on PR #23: one price and no volume was reported as "high, low and volume agree too"."""
+    f = feeds.bars['0005.HK']
+    f.loc[f.index[-1], ['open', 'high', 'low', 'volume']] = [f.close.iloc[-1]] * 3 + [0]
+    s = feeds.scan()
+    assert s.official == dict(checked=3, close_only=1, differ={}, unread=None)
 
 
 @pytest.mark.official_report
@@ -162,13 +171,16 @@ def test_a_wrong_index_close_stops_the_scan(feeds, monkeypatch):
 def test_the_scan_does_not_wait_for_a_report_that_is_not_out(feeds):
     feeds.quotes = ReportUnavailable('HTTPError')
     s = feeds.scan()
-    assert len(s.features) == 3 and s.official == dict(checked=0, differ={}, unread='HTTPError')
+    assert len(s.features) == 3 and s.official == dict(checked=0, close_only=0, differ={}, unread='HTTPError')
 
 
 @pytest.mark.parametrize('official, shown', [
-    (dict(checked=94, differ={}, unread=None), '恒指和 94 只股票的收盘价，和港交所官方日报一致，最高价、最低价和成交量也一致'),
-    (dict(checked=94, differ={'0005.HK': ['high', 'volume']}, unread=None), '1 只的其他数字有出入：0005.HK（最高价、成交量）'),
-    (dict(checked=0, differ={}, unread='HTTPError'), '港交所官方日报还没出或读不到，这次没核对')])
+    (dict(checked=94, close_only=0, differ={}, unread=None),
+     '恒指和 94 只股票的收盘价，和港交所官方日报一致。最高价、最低价和成交量核对了 94 只，也都一致。'),
+    (dict(checked=94, close_only=0, differ={'0005.HK': ['high', 'volume']}, unread=None), '1 只有出入：0005.HK（最高价、成交量）。'),
+    (dict(checked=94, close_only=94, differ={}, unread=None), '一致。另外 94 只当天数据源没有给成交量，最高、最低价和成交量没法核对。'),
+    (dict(checked=94, close_only=4, differ={}, unread=None), '核对了 90 只，也都一致。另外 4 只当天'),
+    (dict(checked=0, close_only=0, differ={}, unread='HTTPError'), '港交所官方日报还没出或读不到，这次没核对')])
 def test_the_page_says_whether_the_prices_were_checked(live, phone, official, shown):
     live['quality']['official'] = official
     assert shown in phone(live, "go('#about');return seen('v-about')")

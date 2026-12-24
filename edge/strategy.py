@@ -70,11 +70,14 @@ def numeric_bars(frame):
 def clean(frame):
     f = by_session(frame)
     cols = ['open','high','low','close','volume']
-    # close_raw: unadjusted close kept beside dividend-adjusted OHLC (live data); est_bar: repaired placeholder.
+    # close_raw: unadjusted close kept beside dividend-adjusted OHLC (live data); open_unknown: edge/data.py.
+    flag = f.open_unknown.astype(bool) if 'open_unknown' in f.columns else None
     extra = [c for c in ('close_raw',) if c in f.columns]
     f = numeric_bars(f[cols+extra]).dropna()
     if extra:
         f = f.loc[f.close_raw > 0]
+    if flag is not None:
+        f['open_unknown'] = flag.loc[f.index]
     return f.loc[(f[cols[:4]] > 0).all(axis=1) & (f.volume >= 0) & (f.high >= f[['open','close','low']].max(axis=1)) & (f.low <= f[['open','close','high']].min(axis=1))]
 
 

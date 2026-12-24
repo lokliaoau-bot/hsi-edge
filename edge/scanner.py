@@ -22,7 +22,7 @@ class Scan:
     failed:list=field(default_factory=list)  # unexpected processing errors
     index_repairs:dict=field(default_factory=dict)  # session -> source of an HSI close Yahoo left blank
     no_volume:list=field(default_factory=list)  # latest bar shows no trade (volume 0; on a half-day also an unchanged close)
-    official:dict=field(default_factory=dict)  # latest bars against HKEX's daily report: checked, differ, unread
+    official:dict=field(default_factory=dict)  # latest bars against HKEX's daily report: checked, close_only, differ, unread
     left_out:dict=field(default_factory=dict)  # features of stocks with a reason in errors: not scanned, but a position in them stays open
 
     @property
@@ -71,6 +71,7 @@ def check_official(ticker, bars, quotes, official):
     if 'close' in wrong: raise StaleDataError(f'{ticker}：{bars.index[-1].date()} 的收盘价和港交所官方日报不同（官方 {quotes[code]["close"]}，Yahoo {last.close*raw:.4g}），不采用')
     if quotes[code] is None or not quotes[code]['volume']: return     # suspended in both: nothing to confirm
     official['checked']+=1
+    if last.volume<=0: official['close_only']+=1    # a half-day placeholder has no high, low or volume to compare
     if wrong: official['differ'][ticker]=wrong
 
 
@@ -114,7 +115,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
         # To the cent, an index never closes where it closed the day before: this is yesterday's price, not today's.
         raise StaleDataError(f'^HSI：{date.date()} 的收盘和前一个交易日完全相同，像是占位数据，不当作最新行情')
     quotes,unread=official_quotes(date,bench.close,u) if default_loader and mode=='live' else ({},None)
-    official=dict(checked=0,differ={},unread=unread) if default_loader and mode=='live' else {}
+    official=dict(checked=0,close_only=0,differ={},unread=unread) if default_loader and mode=='live' else {}
     fs={}; ss={}; errors={}; stale=[]; failed=[]; rows=[]; no_volume=[]; left_out={}; full_day=date not in half_days()
     for i,t in enumerate(selected):
         try:

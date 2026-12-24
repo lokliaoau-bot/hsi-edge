@@ -165,7 +165,7 @@ def first_days(f: pd.DataFrame, sig: pd.DataFrame, since) -> list[dict]:
 def stock_payload(f: pd.DataFrame, sig: pd.DataFrame) -> dict:
     t = f.tail(BARS)
     p3 = lambda col: [num(x, 3) for x in col]
-    bars = dict(d=[day(x) for x in t.index], o=p3(t.open), h=p3(t.high), l=p3(t.low), c=p3(t.close),
+    bars = dict(d=[day(x) for x in t.index], o=p3(t.open.mask(t.open_unknown) if 'open_unknown' in t else t.open), h=p3(t.high), l=p3(t.low), c=p3(t.close),
                 v=[num(x / 1000, 0) for x in t.volume],  # thousand shares (chart only)
                 ma10=p3(t.ma10), ma20=p3(t.ma20), ma50=p3(t.ma50),
                 est=[int(bool(x)) for x in t.get('est_bar', pd.Series(False, index=t.index))],

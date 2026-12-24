@@ -24,4 +24,12 @@ jobs:
       - run: pip install -r requirements-lock.txt
       - run: python -W ignore qa/data_audit.py --recent 45
       - name: 用真实行情完整生成一次手机版（只检查，不上线，不写前瞻记录）
-        run: python -W ignore build_site.py --mode live --refresh --reps 2
+        run: |
+          python -W ignore build_site.py --mode live --refresh --reps 2
+          python - <<'PY'
+          import json, re
+          page = open('site/index.html', encoding='utf-8').read()
+          data = json.loads(re.search(r'<script[^>]*type="application/json"[^>]*>(.*?)</script>', page, re.S).group(1))
+          for side in ('all', 'long', 'short'):
+              print('页面上的基线战绩', side, {k: data['research']['h20_r3'][side].get(k) for k in ('n', 'mean', 't', 'win_rate')})
+          PY

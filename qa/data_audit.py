@@ -151,17 +151,17 @@ def compare(raw, days, codes):
 
 
 def dropped_rows(end):
-    """Rows Yahoo has but the scan changes (opening price outside the day's range) or refuses."""
+    """Rows whose opening price the scan calls unknown (outside the day's range), or that it refuses."""
     import yfinance as yf
-    head('C. 开盘价被改过、或整行没有采用的日线')
+    head('C. 开盘价不可信、或整行没有采用的日线')
     counts, lines = Counter(), []
     for ticker in data.universe().ticker:
         raw = strategy.by_session(yf.Ticker(ticker).history(start='2020-01-01', end=(end + pd.Timedelta(days=1)).date().isoformat(),
                               interval='1d', auto_adjust=False, actions=False, raise_errors=True, timeout=15))
-        used, opened = data._validated(raw).index, data.repair_opens(raw).open
-        for day in raw.index[(raw.open != opened) & raw.open.notna()]:
-            counts['改开盘价'] += 1
-            lines.append(f'{ticker} {day.date()} 开盘 {raw.open[day]:.4g} → {opened[day]:.4g}（最高 {raw.high[day]:.4g} 最低 {raw.low[day]:.4g}）')
+        used = data._validated(raw).index
+        for day in raw.index[data.unknown_opens(raw)]:
+            counts['开盘价不可信'] += 1
+            lines.append(f'{ticker} {day.date()} 开盘 {raw.open[day]:.4g}（最高 {raw.high[day]:.4g} 最低 {raw.low[day]:.4g}）')
         for day in raw.index.difference(used):
             counts['没有采用'] += 1
             lines.append(f'{ticker} {day.date()} 没有采用 ' + str({k: float(raw.loc[day, k]) for k in data.DAILY_FIELDS}))
