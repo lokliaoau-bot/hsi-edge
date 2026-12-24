@@ -1,4 +1,6 @@
 """Sentences on the phone page checked against what the rule really did, on synthetic prices."""
+import json
+import re
 from dataclasses import replace
 
 import pytest
@@ -6,7 +8,7 @@ import pytest
 import build_site
 from edge.backtest import simulate
 from edge.data import universe
-from edge.research import COSTS
+from edge.research import COSTS, verdict
 from edge.scanner import scan_market as real_scan
 from edge.strategy import Config
 from test_phone_page import candidate, demo, live, phone  # noqa: F401  (fixtures)
@@ -105,3 +107,18 @@ def test_last_day_of_a_position_is_announced_the_evening_before(live, phone):
         assert (when + '该离场：腾讯控股（到时拿满 20 个交易日）' in head) is (n == 20)
         assert all((f'都没碰到，{when}也要卖出，不管赚亏' in t) is (n == 20) for t in lists)
         assert rows[0]['status'] == ('HELD' if n <= 20 else 'CLOSED') and (n != 21 or (rows[0]['reason'], rows[0]['exit_date']) == ('TIME', today))
+
+
+def test_win_rate_and_money_are_the_same_whole_numbers_in_every_sentence(live, phone):
+    """90 wins in 400 trades were 22 of 100 in the verdict and 23 of 100 in the record below it."""
+    cases = [(n, k / n, mean) for n in (40, 200, 360, 400, 1000) for k in range(1, n)
+             for mean in (-.2225, .0625, -1.0005, -.22249996) if k * 200 % n == 0 and k * 100 % n]
+    assert len(cases) > 1000
+    shown = []
+    for n, win, mean in cases:
+        stat = dict(n=n, mean=mean, t=-3. if mean < 0 else 1., win_rate=win)
+        plain = verdict({'all': stat, 'signal_minus_random': dict(n=n, mean=-.07, t=-1.)})['plain']
+        shown.append([build_site.clean_json(stat), [int(x.replace(',', '')) for x in re.search(r'约有 (\d+) 次.*每次. ([\d,]+) 港元', plain).groups()]])
+    got = phone(live, f"""return {json.dumps([s for s, _ in shown])}.map(s=>{{D.research.h20_r3.all=s;pooledView();
+        return[record(null).match(/约 (\\d+) 次.*每次. ([\\d,]+) 港元/).slice(1).map(x=>+x.replace(',','')),withClass('pooled','tile').slice(1).map(x=>Math.abs(parseInt(x.kids[0].textContent.replace('−','-'))))]}})""")
+    assert got == [[whole, whole] for _, whole in shown]

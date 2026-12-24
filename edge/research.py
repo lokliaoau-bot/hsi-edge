@@ -310,8 +310,10 @@ def verdict(res: dict, *, mode='live') -> dict:
     if gt is not None and paired_n < 30:
         return say('none', '还不能判断', f'历史上平均每笔 {mean:+.2f} 倍风险；只有 {paired_n}/{n} 笔交易具有有效随机对照，配对样本太少，不下择时结论。')
     win = a.get('win_rate')
-    money = (f'照着做过 {n} 次' + ('' if win is None else f'，每 100 次约有 {100 * win:.0f} 次赚钱') +
-             f'。要是每次最多准备亏 1,000 港元，算上手续费平均每次{"亏" if mean < 0 else "赚"} {abs(mean) * 1000:,.0f} 港元')
+    # The page shows the same numbers with Math.round() of six decimals: 22.5 is 23 there, but 22 with round().
+    whole = lambda x, scale: int(np.floor(round(x, 6) * scale + .5))
+    money = (f'照着做过 {n} 次' + ('' if win is None else f'，每 100 次约有 {whole(win, 100)} 次赚钱') +
+             f'。要是每次最多准备亏 1,000 港元，算上手续费平均每次{"亏" if mean < 0 else "赚"} {whole(abs(mean), 1000):,} 港元')
     beats_random = gt is not None and gt >= 2
     profitable = t is not None and t >= 2 and mean > 0
     if beats_random and res.get('unresolved', 0):
