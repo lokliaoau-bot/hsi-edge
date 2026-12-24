@@ -81,3 +81,113 @@ def test_result_is_kept_when_the_ledger_cannot_be_reached(tmp_path, monkeypatch,
 def test_the_workflow_uploads_an_unregistered_result():
     text = (runner.ROOT / '.github' / 'workflows' / 'research.yml').read_text(encoding='utf-8')
     assert 'research/results/unregistered-*.json' in text
+
+
+@pytest.mark.parametrize('damage', ['delete', 'rewrite', 'restore'])
+def test_locked_reservation_survives_non_force_history_damage(tmp_path, damage):
+    """A regular append-only Git commit must not hide a previous reservation."""
+    from test_h07_runner import clone, sh
+
+    bare, work = make_remote(tmp_path)
+    led = Ledger(work)
+    led.reserve('H07', 'test', META)
+    other = clone(tmp_path, bare, 'tamper')
+    sh(other, 'checkout', '-q', 'research-ledger')
+    path = other / 'trials.csv'
+    original = path.read_bytes()
+    if damage == 'delete':
+        path.unlink()
+    else:
+        path.write_bytes(original.replace(b',H07,test,', b',H07,dev,'))
+    sh(other, 'add', '-A')
+    sh(other, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'damaged trials')
+    if damage == 'restore':
+        path.write_bytes(original)
+        sh(other, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'put it back')
+    sh(other, 'push', '-q', 'origin', 'research-ledger')
+    before = sh(other, 'rev-parse', 'HEAD').strip()
+    # The HEAD CSV alone is not a proof of append-only history, even after the original is restored.
+    with pytest.raises(LedgerError, match='历史'):
+        led.reserve('H07', 'test', META)
+    assert sh(work, 'ls-remote', 'origin', 'refs/heads/research-ledger').split()[0] == before
+
+
+def test_shallow_main_checkout_can_verify_full_ledger(tmp_path):
+    # The Actions checkout is depth 1 on main, not on the separate ledger history.
+    from test_h07_runner import sh
+
+    bare, work = make_remote(tmp_path)
+    led = Ledger(work)
+    rid = led.reserve('H07', 'dev', META)
+    led.complete(rid, {'x': 1}, 'done')
+    ci = tmp_path / 'ci'
+    sh(tmp_path, 'clone', '-q', '--depth', '1', '--branch', 'main', bare.as_uri(), str(ci))
+    assert Ledger(ci).result(rid)[1] == {'x': 1}
+    Ledger(ci).reserve('H07', 'test', META)
+
+
+def test_shallow_ledger_history_is_not_proof_of_a_unique_reservation(tmp_path):
+    from test_h07_runner import sh
+
+    bare, work = make_remote(tmp_path)
+    led = Ledger(work)
+    rid = led.reserve('H07', 'test', META)
+    led.fail(rid, 'failed')
+    shallow = tmp_path / 'shallow'
+    sh(tmp_path, 'clone', '-q', '--depth', '1', '--branch', 'research-ledger', bare.as_uri(), str(shallow))
+    with pytest.raises(LedgerError, match='历史不完整'):
+        Ledger(shallow).rows()
+
+
+def test_a_later_append_cannot_close_a_malformed_historical_quote(tmp_path):
+    """Both Git commits append bytes, but HEAD alone hides a test row in a multiline summary."""
+    from test_h07_runner import clone, sh
+
+    bare, work = make_remote(tmp_path)
+    led = Ledger(work)
+    led.reserve('H07', 'dev', META)
+    first = led.rows()[0]
+    other = clone(tmp_path, bare, 'tamper')
+    sh(other, 'checkout', '-q', 'research-ledger')
+    path = other / 'trials.csv'
+    failed = ledger.to_csv([dict(first, status='failed', summary='unfinished')]).splitlines(keepends=True)[1]
+    hidden = ledger.to_csv([dict(first, period='test', run_id='H07-test-hidden')]).splitlines(keepends=True)[1]
+    with path.open('ab') as fh:
+        fh.write(failed.replace('unfinished', '"unfinished').encode())
+        fh.write(hidden.encode())
+    sh(other, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'incomplete quoted record')
+    with path.open('ab') as fh:
+        fh.write(b'"\r\n')
+    sh(other, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'close quote')
+    sh(other, 'push', '-q', 'origin', 'research-ledger')
+    # Strict CSV parsing at HEAD accepts this, but the prior incomplete record is invalid.
+    with pytest.raises(LedgerError, match='历史'):
+        led.reserve('H07', 'test', META)
+
+
+def test_an_append_cannot_finish_a_run_without_a_matching_reservation(tmp_path):
+    from test_h07_runner import clone, sh
+
+    bare, work = make_remote(tmp_path)
+    led = Ledger(work)
+    led.reserve('H07', 'dev', META)
+    first = led.rows()[0]
+    other = clone(tmp_path, bare, 'tamper')
+    sh(other, 'checkout', '-q', 'research-ledger')
+    row = dict(first, run_id='H07-dev-unknown', status='failed', summary='no reservation exists')
+    with (other / 'trials.csv').open('ab') as fh:
+        fh.write(ledger.to_csv([row]).splitlines(keepends=True)[1].encode())
+    sh(other, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'orphan finish')
+    sh(other, 'push', '-q', 'origin', 'research-ledger')
+    with pytest.raises(LedgerError, match='历史'):
+        led.reserve('H07', 'test', META)
+
+
+def test_complete_multiline_reason_is_valid_in_each_historical_commit(tmp_path):
+    _, work = make_remote(tmp_path)
+    led = Ledger(work)
+    led.reserve('H07', 'dev', META)
+    reason = 'line one\nline two, "quoted"'
+    rid = led.reserve('H07', 'dev', META, reason)
+    led.fail(rid, 'stopped')
+    assert [r['reason'] for r in led.rows() if r['run_id'] == rid] == [reason, reason]

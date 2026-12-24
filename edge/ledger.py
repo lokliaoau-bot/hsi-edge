@@ -81,12 +81,88 @@ class Ledger:
             _git(self.repo, 'branch', '-D', self._orphan, check=False)
 
     @staticmethod
-    def _rows(work: Path) -> list[dict]:
+    def _validate_rows(rows: list[dict], where: str):
+        reserved, finished, attempted = {}, set(), set()
+        identity = ('hypothesis', 'period', 'code_sha', 'main_sha', 'prereg_sha256', 'code_hash', 'reason')
+        for row in rows:
+            rid, hypothesis, period, status = (row[k] for k in ('run_id', 'hypothesis', 'period', 'status'))
+            if (not hypothesis or hypothesis != hypothesis.strip() or period not in ('dev', 'test')
+                    or not rid.startswith(f'{hypothesis}-{period}-') or '/' in rid or chr(92) in rid
+                    or status not in ('reserved', 'completed', 'failed')):
+                raise LedgerError(f'{where} 的运行身份或状态无效')
+            if status == 'reserved':
+                key = (hypothesis, period)
+                if rid in reserved or (key in attempted and (period == 'test' or not row['reason'].strip())):
+                    raise LedgerError(f'{where} 包含重复预约或没有理由的开发期重跑')
+                reserved[rid] = row
+                attempted.add(key)
+            else:
+                if (rid not in reserved or rid in finished
+                        or any(row[k] != reserved[rid][k] for k in identity)):
+                    raise LedgerError(f'{where} 的结束记录没有匹配的唯一预约')
+                finished.add(rid)
+            if status == 'completed':
+                digest = row['result_sha256']
+                if (row['result_file'] != f'results/{rid}.json' or len(digest) != 64
+                        or any(ch not in '0123456789abcdef' for ch in digest)):
+                    raise LedgerError(f'{where} 的结果路径或哈希无效')
+            elif row['result_file'] or row['result_sha256']:
+                raise LedgerError(f'{where} 的未完成记录不应含结果')
+
+    @classmethod
+    def _parse_rows(cls, data: bytes, where: str) -> list[dict]:
+        if not data.endswith(b'\n'):
+            raise LedgerError(f'{where} 缺少完整的末行，无法核对是否已经预约')
+        try:
+            # Parse each historical snapshot, not just the newest one: otherwise a later
+            # append could close an unfinished quoted field around a hidden reservation.
+            fh = io.StringIO(data.decode('utf-8'), newline='')
+            reader = csv.DictReader(fh, strict=True)
+            if reader.fieldnames != FIELDS:
+                raise LedgerError(f'{where} 表头损坏，无法核对是否已经预约')
+            rows = list(reader)
+            if any(None in row or None in row.values() for row in rows):
+                raise LedgerError(f'{where} 字段损坏，无法核对是否已经预约')
+            cls._validate_rows(rows, where)
+            return rows
+        except (UnicodeError, csv.Error) as e:
+            raise LedgerError(f'{where} 格式损坏，无法核对是否已经预约') from e
+
+    def _rows(self, work: Path) -> list[dict]:
+        # A non-force Git commit can still remove/edit earlier rows. Checking HEAD alone
+        # would then allow a second locked test. Require a complete visible, linear
+        # history in which every CSV blob is a byte-for-byte extension of its predecessor.
+        # This cannot detect remote history wholesale replacement: protect the branch
+        # against deletion/force-push on GitHub too.
         p = work / 'trials.csv'
-        if not p.exists():
+        head = _git(work, 'rev-parse', '--verify', 'HEAD', check=False)
+        if head.returncode:
+            if not getattr(self, '_orphan', None) or p.exists() or p.is_symlink():
+                raise LedgerError('研究记录历史无法核对')  # only a new, empty orphan is allowed
             return []
-        with p.open(encoding='utf-8', newline='') as fh:
-            return list(csv.DictReader(fh))
+        history = [line.split() for line in _git(work, 'rev-list', '--reverse', '--parents',
+                                                '--topo-order', 'HEAD').stdout.splitlines()]
+        if not history or any(len(row) > 2 for row in history):
+            raise LedgerError('研究记录历史不是完整的线性提交记录')
+        shallow = Path(_git(work, 'rev-parse', '--git-path', 'shallow').stdout.strip())
+        if not shallow.is_absolute():
+            shallow = work / shallow
+        if shallow.is_file() and set(shallow.read_text().split()) & {row[0] for row in history}:
+            raise LedgerError('研究记录历史不完整，无法核对是否已经预约')
+        before, rows = b'', []
+        for commit, *_ in history:
+            # subprocess as bytes: text-mode Git output would normalize CRLF in the CSV.
+            blob = subprocess.run(['git', 'show', f'{commit}:trials.csv'], cwd=work, capture_output=True)
+            where = f'研究记录历史 {commit[:7]}'
+            if blob.returncode or not blob.stdout.startswith(before):
+                raise LedgerError(f'{where} 改动或删除了旧记录')
+            parsed = self._parse_rows(blob.stdout, where)
+            if parsed[:len(rows)] != rows:
+                raise LedgerError(f'{where} 改动了旧记录的解析结果')
+            before, rows = blob.stdout, parsed
+        if not p.is_file() or p.is_symlink() or p.read_bytes() != before:
+            raise LedgerError('研究记录历史和当前 trials.csv 不一致')
+        return rows
 
     def rows(self) -> list[dict]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -106,7 +182,9 @@ class Ledger:
                 try:
                     if sent and _git(work, 'merge-base', '--is-ancestor', sent, 'HEAD', check=False).returncode == 0:
                         return new_rows                 # the last push did land; nothing could be read right after it
-                    new_rows, files = build(work, self._rows(work))
+                    rows = self._rows(work)
+                    new_rows, files = build(work, rows)
+                    self._validate_rows(rows + new_rows, '拟追加的研究记录')
                     p = work / 'trials.csv'
                     write_header = not p.exists()
                     with p.open('a', encoding='utf-8', newline='') as fh:
