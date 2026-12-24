@@ -24,7 +24,8 @@ class ReportMismatch(ValueError):
     """The report was read and contradicts the previous close or its own arithmetic."""
 
 
-def _parse_close(text, day, previous):
+def _parse_close(text, day, previous=None):
+    """Close printed for `day`, checked against the report's own arithmetic and, when given, the `previous` close."""
     dates = re.findall(r'\bDATE:\s+(\d{1,2}) ([A-Z]{3}) (\d{4})\b', text)
     rows = _HEADER.findall(text.replace('\r', ''))
     if (len(dates) != 1 or len(rows) != 1 or
@@ -37,7 +38,7 @@ def _parse_close(text, day, previous):
     if afternoon == '-' and day not in half_days():
         raise ReportUnavailable('不是半日市，但日报没有午后收市')
     close, prev, delta, pct = map(Decimal, [morning if afternoon == '-' else afternoon, *rest])
-    if (min(close, prev) <= 0 or abs(Decimal(str(previous)) - prev) >= Decimal('0.005')
+    if (min(close, prev) <= 0 or previous is not None and abs(Decimal(str(previous)) - prev) >= Decimal('0.005')
             or close - prev != delta or abs(100 * delta / prev - pct) > Decimal('0.0005')):
         raise ReportMismatch('日报前收、涨跌点数或涨跌幅不一致')
     return float(close)
@@ -62,7 +63,7 @@ def _read(day, enough):
     return body.decode('latin-1')
 
 
-def hsi_close(day, previous):
+def hsi_close(day, previous=None):
     """Verified close of one session. The report's first 16 KiB contain the required header."""
     return _parse_close(_read(day, lambda body: len(body) >= 16384)[:16384], day, previous)
 
@@ -128,4 +129,4 @@ def disagreement(bar, quote):
         return ['traded'] if bar['volume'] > 0 else []
     fields = ('close', 'high', 'low', 'volume') if bar['volume'] > 0 else ('close',)
     # Yahoo's prices are 32-bit and rounded to 0.0001; the smallest price step is 0.04% of the price.
-    return [k for k in fields if quote[k] is None or abs(bar[k] / quote[k] - 1) > 1e-4]
+    return [k for k in fields if not quote[k] or abs(bar[k] / quote[k] - 1) > 1e-4]

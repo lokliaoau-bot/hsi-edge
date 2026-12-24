@@ -174,3 +174,35 @@ def test_an_exit_due_at_an_unknown_open_is_not_settled():
     f.loc[idx[3], 'open_unknown'] = True
     t = simulate(f, sig, horizon=2, fee_bps=0., slippage_bps=0., annual_carry=0.)
     assert t.empty and t.attrs['audit'][['status', 'reason']].values.tolist() == [['UNRESOLVED', 'UNKNOWN_EXIT_OPEN']]
+
+
+def test_a_trend_exit_due_at_an_unknown_open_is_not_settled(held):
+    idx = sessions('2026-06-01', '2026-06-30')
+    f = pd.DataFrame({'open': 100., 'high': 101., 'low': 99., 'close': 100., 'volume': 1e6, 'open_unknown': False, 'ma10': 99.5}, index=idx)
+    f.loc[idx[3], 'close'] = 99.2                              # below the average: sell at the next open
+    f.loc[idx[4], 'open_unknown'] = True
+    sig = pd.DataFrame([dict(date=idx[0], side='LONG', state='READY', score=90, close=100., stop=95.)])
+    t = simulate(f, sig, exit_rule='ma10')
+    assert t.attrs['audit'].reason.tolist() == ['UNKNOWN_TREND_EXIT_OPEN']
+
+
+def test_the_largest_accepted_distance_is_five_percent():
+    assert unknown_opens(row(10.49, 10., 9.8, 9.9, 1000)).item() and not unknown_opens(row(10.54, 10., 9.8, 9.9, 1000)).item()
+
+
+def test_a_window_with_an_unknown_open_is_not_complete():
+    from edge.accuracy import _complete
+    idx = sessions('2026-06-01', '2026-06-30')
+    f = pd.DataFrame({'open': 100., 'high': 101., 'low': 99., 'close': 100., 'volume': 1e6, 'open_unknown': False}, index=idx)
+    assert _complete(f, idx)
+    f.loc[idx[3], 'open_unknown'] = True
+    assert not _complete(f, idx)
+
+
+def test_the_research_reader_does_not_depend_on_the_cache(feed):
+    """get_history() has not adopted DATA04: after a scan it must return the same rows as a fresh download."""
+    feed.frame.iloc[:3] = [2.49, 2.49, 2.49, 2.49, 2.23, 0]
+    feed.frame.loc['2026-10-22', 'Open'] = 5.3                 # only the rows before the listing are in question
+    fresh = data.get_history('0762.HK', '2026-12-23', db_path=feed.db)
+    feed.get()
+    assert len(data.get_history('0762.HK', '2026-12-23', db_path=feed.db)) == len(fresh) == len(feed.frame)

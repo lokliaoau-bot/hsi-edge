@@ -134,11 +134,13 @@ def follow_up(f: pd.DataFrame, tr: pd.DataFrame) -> list[dict]:
     return rows
 
 
-def left_out_follow(features: dict) -> dict:
-    """follow_up() for stocks that today's scan leaves out: a position does not end because its stock did not trade."""
+def left_out_follow(features: dict, date) -> dict:
+    """follow_up() for stocks that today's scan leaves out: a position does not end because its stock did not trade.
+    `until`: the last confirmed day, when today's price of the stock could not be confirmed."""
     cfg = replace(Config(), reward_r=PLAN_REWARD)
     rows = {t: follow_up(f, simulate(f, signals(f), cfg, PLAN_DAYS, **COSTS)) for t, f in features.items()}
-    return {t: r for t, r in rows.items() if r}
+    late = {t: dict(until=day(f.index[-1])) for t, f in features.items() if f.index[-1] < date}
+    return {t: [dict(x, **late.get(t, {})) for x in r] for t, r in rows.items() if r}
 
 
 def dropped(f: pd.DataFrame, sig: pd.DataFrame) -> dict | None:
@@ -316,7 +318,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
         rank=rows,
         sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
         stocks={t: stock_payload(f, scan.signals[t]) for t, f in scan.features.items()},
-        left_out=left_out_follow(scan.left_out),
+        left_out=left_out_follow(scan.left_out, scan.date),
         research=research, prereg=dict(h07=h07_runs()), caveats=CAVEATS, gates_zh=GATES_ZH)
     return clean_json(payload)
 

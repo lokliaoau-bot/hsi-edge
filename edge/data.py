@@ -351,6 +351,7 @@ def _live_prices(ticker, refresh, expected, db):
                 if (len(f)==len(cached) and f.index[-1]==expected
                         and f.index.isin(sessions(f.index[0],expected)).all()
                         and (ticker != BENCHMARK or f.index.equals(sessions(cached.index[0], expected)))):
+                    if ticker != BENCHMARK: f = _since_listing(f)
                     f.attrs.update(fetched_at=meta[0],source=meta[1],basis=meta[2]); return f
         import yfinance as yf
         end=(expected+pd.Timedelta(days=1)).date().isoformat()
@@ -375,7 +376,6 @@ def _live_prices(ticker, refresh, expected, db):
                 if no_answer(exc): raise  # scan_market retries it
                 raise StaleDataError(f'{reason}；短区间重取未通过：{str(exc) or type(exc).__name__}') from exc
         if not f.index.isin(sessions(f.index[0],expected)).all(): raise ValueError('Unexpected non-session bar')
-        if ticker != BENCHMARK: f = _since_listing(f)
         store=raw.loc[f.index]  # unadjusted values of exactly the validated rows
         fetched=pd.Timestamp.now(tz='UTC').isoformat()
         # Re-check under the write lock: another scan may have saved a newer session
@@ -386,6 +386,7 @@ def _live_prices(ticker, refresh, expected, db):
         conn.execute('DELETE FROM bars WHERE ticker=?',(ticker,))
         conn.executemany('INSERT INTO bars (ticker,date,open,high,low,close,volume,adj_close) VALUES (?,?,?,?,?,?,?,?)', rows)
         conn.execute('INSERT OR REPLACE INTO cache_metadata VALUES (?,?,?,?)',(ticker,fetched,'yfinance',BASIS))
+        if ticker != BENCHMARK: f = _since_listing(f)  # after storing: the research reader gets every row
         f.attrs.update(fetched_at=fetched,source='yfinance',basis=BASIS)
         if daily_retry:
             f.attrs['daily_retry'] = daily_retry

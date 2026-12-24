@@ -50,29 +50,32 @@ def exclusion_reason(f, date, bench_index):
     if len(zero): return f'近 61 个交易日有 {len(zero)} 天零成交（疑似停牌）：'+'、'.join(d.date().isoformat() for d in zero[:5])
     return '近 61 个交易日行情不完整'
 
-def official_quotes(date, bench, u):
+def official_quotes(date, close, u):
     """HKEX's own numbers for the session, after checking the index close against them.
     {} and the reason when the report cannot be read: it appears in the evening, and the scan does not wait for it."""
     try:
-        close=hsi_close(date,bench.iloc[-2])
-        if abs(close-bench.iloc[-1])>=.01: raise ReportMismatch(f'官方 {close}，行情 {bench.iloc[-1]:.2f}')
+        official=hsi_close(date)
+        if round(abs(official-close),2)>.01: raise ReportMismatch(f'官方 {official}，行情 {close:.2f}')
         return stock_quotes(date,[int(c) for c in u.code]),None
     except ReportMismatch as e: raise StaleDataError(f'^HSI：{date.date()} 的收盘和港交所官方日报不同，不采用：{e}') from e
     except ReportUnavailable as e: return {},str(e)
 
 
 def check_official(ticker, bars, quotes, official):
-    """Compare the latest bar with the official report. A wrong close stops this stock; other fields are only counted."""
+    """Why the official report rules out the latest bar; None when it does not. Only a wrong close, or a trade that
+    never happened, stops the stock: other differences are counted."""
     code=int(ticker[:-3])
-    if code not in quotes: return
-    last=bars.iloc[-1]; raw=last.close_raw/last.close if 'close_raw' in bars else 1.
-    wrong=disagreement(dict(close=last.close*raw,high=last.high*raw,low=last.low*raw,volume=last.volume),quotes[code])
-    if 'traded' in wrong: raise StaleDataError(f'{ticker}：港交所官方日报 {bars.index[-1].date()} 没有成交，Yahoo 却有，不采用')
-    if 'close' in wrong: raise StaleDataError(f'{ticker}：{bars.index[-1].date()} 的收盘价和港交所官方日报不同（官方 {quotes[code]["close"]}，Yahoo {last.close*raw:.4g}），不采用')
-    if quotes[code] is None or not quotes[code]['volume']: return     # suspended in both: nothing to confirm
+    if code not in quotes: return None
+    quote,last,day=quotes[code],bars.iloc[-1],bars.index[-1].date()
+    raw=last.close_raw/last.close if 'close_raw' in bars else 1.
+    wrong=disagreement(dict(close=last.close*raw,high=last.high*raw,low=last.low*raw,volume=last.volume),quote)
+    if 'traded' in wrong: return f'港交所官方日报 {day} 没有成交，Yahoo 却有，当天的价格不采用'
+    if 'close' in wrong: return f'{day} 的收盘价和港交所官方日报不同（官方 {quote["close"]:g}，Yahoo {last.close*raw:.4g}），当天的价格不采用'
+    if quote is None or not quote['volume']: return None     # no trade in both: nothing to confirm
     official['checked']+=1
     if last.volume<=0: official['close_only']+=1    # a half-day placeholder has no high, low or volume to compare
     if wrong: official['differ'][ticker]=wrong
+    return None
 
 
 RETRIES=5     # for the whole scan: rides out a network blip, still fails fast in an outage
@@ -114,7 +117,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
     if mode=='live' and str(date.date()) not in repairs and bench.close.iloc[-1]==bench.close.iloc[-2]:
         # To the cent, an index never closes where it closed the day before: this is yesterday's price, not today's.
         raise StaleDataError(f'^HSI：{date.date()} 的收盘和前一个交易日完全相同，像是占位数据，不当作最新行情')
-    quotes,unread=official_quotes(date,bench.close,u) if default_loader and mode=='live' else ({},None)
+    quotes,unread=official_quotes(date,float(bench.close.iloc[-1]),u) if default_loader and mode=='live' else ({},None)
     official=dict(checked=0,close_only=0,differ={},unread=unread) if default_loader and mode=='live' else {}
     fs={}; ss={}; errors={}; stale=[]; failed=[]; rows=[]; no_volume=[]; left_out={}; full_day=date not in half_days()
     for i,t in enumerate(selected):
@@ -133,10 +136,14 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
                 continue
             if not bars.index.isin(sessions(bars.index[0],date)).all():
                 raise ValueError('股票行情含非交易日记录')
-            check_official(t,bars,quotes,official)
             quote=bars.close_raw if 'close_raw' in bars else bars.close
             if bars.volume.iloc[-1]<=0 and (full_day or quote.iloc[-1]==quote.shift().iloc[-1]):
                 no_volume.append(t)           # before the repair estimates one; a half-day never has volume
+            problem=check_official(t,bars,quotes,official)
+            if problem:                       # a position is still open: follow it up to the last confirmed day
+                errors[t]=problem; left_out[t]=features_from_closes(bars.iloc[:-1],benchmark_closes,cfg)
+                if bars.volume.iloc[-1]>0: stale.append(t)     # without volume it is a placeholder, counted in no_volume
+                continue
             f=features_from_closes(bars,benchmark_closes,cfg)
             if f.empty:
                 raise StaleDataError(f'{t}：清洗后无可用行情')

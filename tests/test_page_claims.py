@@ -195,3 +195,44 @@ def test_many_unchecked_stocks_are_said_before_no_signal_is_normal(live, phone, 
     text = phone(live, "return seen('headline')")
     assert (f'今天只检查了 {95 - missing} 只，另外 {missing} 只没法检查' in text) == warned
     assert ('没有信号很正常' in text) != warned
+
+
+@pytest.mark.official_report
+@pytest.mark.parametrize('sessions_held', [18, 19])
+def test_an_unconfirmed_price_does_not_hide_an_open_position(phone, monkeypatch, sessions_held):
+    """Yahoo's close of the day contradicts the official report: the stock is left out, but the position is still there."""
+    ticker, before, day = '9901.HK', *(('2026-01-08', '2026-01-09') if sessions_held == 18 else ('2026-01-09', '2026-01-12'))
+    before, day = pd.Timestamp(before), pd.Timestamp(day)
+
+    def bars_until(t, mode, refresh, *, now):
+        return get_prices(t).loc[:day]
+
+    def official(date, codes):
+        quotes = {int(t[:4]): get_prices(t).loc[day] for t in (ticker, '0700.HK')}
+        return {c: dict(previous=1., turnover=1., close=q.close * (1.01 if c == 9901 else 1), high=q.high, low=q.low, volume=float(q.volume))
+                for c, q in quotes.items()}
+    monkeypatch.setattr(scanner, 'get_prices', bars_until)
+    monkeypatch.setattr(scanner, 'stock_quotes', official)
+    monkeypatch.setattr(scanner, 'hsi_close', lambda date: get_prices('^HSI').close[day])
+    monkeypatch.setattr(build_site, 'scan_market', lambda mode, refresh=False: real_scan(mode, [ticker, '0700.HK']))
+    payload = build_site.build('live', False, 0)
+    assert ticker not in payload['stocks'] and payload['quality']['stale'] == [ticker]
+    row, = payload['left_out'][ticker]
+    assert (row['status'], row['sessions'], row['until']) == ('HELD', sessions_held, str(before.date()))
+    fill = row['entry'] * (1 + COSTS['slippage_bps'] / 10000)
+    assert abs(row['target'] - fill - build_site.PLAN_REWARD * (fill - row['stop'])) < .01
+    headline, first_page, stock_page = phone(payload, "go('#stock-9901');return[seen('headline'),seen('follow'),seen('setup')]", now='2026-01-12T12:00:00Z')
+    assert '旧信号还拿着，但今天的价格没法确认：' in headline and '收盘前该离场：' not in headline
+    for text in (first_page, stock_page):
+        assert f'收盘时还拿着（第 {sessions_held} 天）' in text and '请自己看一眼行情' in text and '不是买卖建议' in text
+        assert ('这天收盘前也该' in text) == (sessions_held == 19)
+
+
+def test_an_unknown_open_is_named_as_the_reason(live, phone):
+    row = next(r for r in live['rank'] if r['ticker'] == '0700.HK')
+    row.update(state='WATCH', gates=['trigger'])
+    stock = live['stocks']['0700.HK']
+    stock['bars']['o'][-1] = None
+    stock['follow'] = [dict(status='SKIPPED', side='LONG', signal_date='2026-12-21', entry_date='2026-12-22', reason='UNKNOWN_ENTRY_OPEN')]
+    text = phone(live, "go('#stock-0700');return seen('v-stock')")
+    assert '数据源给的开盘价不对，没法判断' in text and '数据源给的进场日开盘价不对，没法算成交价' in text and '开 不明 高' in text

@@ -291,7 +291,7 @@ const toStop=r=>Math.abs(r.stop-r.close)/r.close;
 // left_out: stocks that could not be scanned today. A position in one of them is still open.
 const followOf=t=>((D.stocks[t]||{}).follow||(D.left_out||{})[t]||[]).map(x=>({ticker:t,...x}));
 // Earlier signals of every stock: exits on the data date first, then missed entries, open positions, older exits.
-function earlier(){const rank=x=>x.exit_date===D.meta.data_date||overdue(x)?0:x.status==='SKIPPED'?1:x.status==='HELD'?2:3;
+function earlier(){const rank=x=>x.exit_date===D.meta.data_date||overdue(x)||unsure(x)?0:x.status==='SKIPPED'?1:x.status==='HELD'?2:3;
  return [...Object.keys(D.stocks),...Object.keys(D.left_out||{})].flatMap(followOf).sort((a,b)=>rank(a)-rank(b)||(b.entry_date||'').localeCompare(a.entry_date||''))}
 // Old results still say "holding": what happened after the data date is not known here.
 const seenUntil=()=>planIsDated()?null:h('p',{class:'small warn'},`只算到 ${zhDay(D.meta.data_date)}收盘。之后有没有该离场的，这里还看不到。`);
@@ -305,7 +305,7 @@ function headline(){const rk=D.rank,ready=rk.filter(r=>r.state==='READY'),q=D.qu
  const readySet=new Set(ready.map(r=>r.ticker)),watchN=new Set(rk.filter(r=>r.state==='WATCH'&&!readySet.has(r.ticker)).map(r=>r.ticker)).size;
  const buy=ready.filter(r=>r.side==='LONG').length,sell=ready.length-buy;
  const v=(D.research[planKey()]||{}).verdict||{level:'none',title:'还没有成绩',plain:'暂无回测结论。'},bad=Object.keys(q.errors);
- const old=earlier(),exits=old.filter(x=>x.exit_date===D.meta.data_date),ending=old.filter(lastDay),late=old.filter(overdue);
+ const old=earlier(),exits=old.filter(x=>x.exit_date===D.meta.data_date),ending=old.filter(lastDay),late=old.filter(overdue),blind=old.filter(unsure);
  const tile=(n,label,c)=>h('div',{class:'tile'},h('b',{class:n?c:'muted'},n),h('span',{},label));
  put($('headline'),
   D.meta.mode!=='live'?h('p',{class:'warn'},'⚠ 现在显示的是合成的假数据，不是真实行情，不能用来判断买卖。'):null,
@@ -314,6 +314,7 @@ function headline(){const rk=D.rank,ready=rk.filter(r=>r.state==='READY'),q=D.qu
   bad.length>=10?h('p',{},h('b',{class:'warn'},`今天只检查了 ${q.covered} 只，另外 ${bad.length} 只没法检查。`),'它们有没有信号，这里看不出来。原因在说明页。'):null,
   h('div',{class:'tiles'},tile(buy,'▲ 买入信号','up'),tile(sell,'▼ 卖出信号','down'),tile(watchN,'还在等','')),
   exits.length?h('p',{},h('b',{class:'warn'},'旧信号该离场了：'),exits.map(x=>`${nameAt(x.ticker)}（${EXIT[x.reason]||x.reason}）`).join('、')+'，看下面。'):null,
+  blind.length?h('p',{},h('b',{class:'warn'},'旧信号还拿着，但今天的价格没法确认：'),blind.map(x=>nameAt(x.ticker)).join('、')+'。该不该离场要自己看行情，看下面。'):null,
   late.length?h('p',{},h('b',{class:'warn'},'下次有成交时，一开盘就该离场：'),late.map(x=>nameAt(x.ticker)).join('、')+`（已经拿满 ${D.meta.plan.days} 个交易日），看下面。`):null,
   ending.length?h('p',{},h('b',{class:'warn'},`${zhDay(nextDay())}${nextIsHalf()?'（只开半天）':''}收盘前该离场：`),ending.map(x=>nameAt(x.ticker)).join('、')+`（到时拿满 ${D.meta.plan.days} 个交易日），看下面。`):null,
   h('div',{class:'trust lvl-'+(v.level||'none')},h('b',{},'这套规则靠得住吗？'+v.title+'。'),h('p',{},v.plain),
@@ -322,9 +323,11 @@ function headline(){const rk=D.rank,ready=rk.filter(r=>r.state==='READY'),q=D.qu
   D.meta.universe_due?h('p',{class:'small warn'},`股票名单可能旧了：恒生指数 ${zhDay(D.meta.universe_due)}有过季检，成分股可能换了，这里用的还是 ${D.meta.universe_asof} 的名单。请让 Claude 或 Codex 核对。`):null)}
 
 // The rule sells at the close of the last allowed day, and this page is only renewed after that close: say it the evening before.
-const lastDay=x=>x.status==='HELD'&&x.sessions===D.meta.plan.days-1;
+const lastDay=x=>x.status==='HELD'&&!x.until&&x.sessions===D.meta.plan.days-1;
 // Still open after the last allowed day: that day showed no trade, so the rule sells at the next real open.
-const overdue=x=>x.status==='HELD'&&x.sessions>=D.meta.plan.days;
+// Its price of the data date could not be confirmed: known only up to `until`.
+const unsure=x=>x.status==='HELD'&&!!x.until;
+const overdue=x=>x.status==='HELD'&&!x.until&&x.sessions>=D.meta.plan.days;
 
 // Loss on the left and profit on the right for both directions.
 function ladder(stop,now,target){const at=Math.min(1,Math.max(0,(now-stop)/(target-stop)))*100,end=(name,v)=>h('div',{},name,h('br'),h('b',{},fmt(v)),' '+change((v-now)/now));
@@ -364,7 +367,8 @@ function signalCard(r){const k=streak(r),L=r.side==='LONG';
 // Earlier signals, as if every one had been followed by the rule (same simulation as the track record).
 function followRow(x,named){const L=x.side==='LONG',P=D.meta.plan,did=L?'买入':'做空',undo=L?'卖出':'买回',isNew=x.exit_date===D.meta.data_date;
  const title=x.status==='HELD'?'还拿着':x.status==='SKIPPED'?`没${did}`:isNew?`该${undo}了`:`${zhDay(x.exit_date)}已${undo}`;
- const text=x.status==='HELD'?`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}，已经第 ${x.sessions} 天（最多 ${P.days} 天）。`+(overdue(x)?`${zhDay(D.meta.data_date)}看不出有没有成交（停牌，或者只开半天），所以改成下次有成交时一开盘就${undo}，不管赚亏。`:`${L?'跌到':'涨到'} ${fmt(x.stop)} 或${L?'涨到':'跌到'} ${fmt(x.target)} 就${undo}。`)+(lastDay(x)?`都没碰到，${zhDay(nextDay())}${nextIsHalf()?'（只开半天）':''}收盘前也要${undo}，不管赚亏。`:'')
+ const text=unsure(x)?`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}，${zhDay(x.until)}收盘时还拿着（第 ${x.sessions} 天）。${zhDay(D.meta.data_date)}的价格没法确认，有没有${L?'跌到':'涨到'} ${fmt(x.stop)} 或${L?'涨到':'跌到'} ${fmt(x.target)} 还不知道，请自己看一眼行情。`+(x.sessions>=P.days-1?`照规则，这天收盘前也该${undo}。`:'')
+  :x.status==='HELD'?`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}，已经第 ${x.sessions} 天（最多 ${P.days} 天）。`+(overdue(x)?`${zhDay(D.meta.data_date)}看不出有没有成交（停牌，或者只开半天），所以改成下次有成交时一开盘就${undo}，不管赚亏。`:`${L?'跌到':'涨到'} ${fmt(x.stop)} 或${L?'涨到':'跌到'} ${fmt(x.target)} 就${undo}。`)+(lastDay(x)?`都没碰到，${zhDay(nextDay())}${nextIsHalf()?'（只开半天）':''}收盘前也要${undo}，不管赚亏。`:'')
   :x.status==='SKIPPED'?`${zhDay(x.signal_date)}的${SIDE[x.side]}信号，${zhDay(x.entry_date)}没${did}：${AUDIT[x.reason]||x.reason}。`
   :`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}，${zhDay(x.exit_date)}${EXIT[x.reason]||x.reason}，按 ${fmt(x.exit)} ${undo}。`;
  return h('div',{class:'past'},h('div',{class:'line'},h('div',{},h('span',{class:L?'up':'down'},L?'▲ ':'▼ '),named?h('a',{href:link(x.ticker),style:'color:inherit'},h('b',{},nameAt(x.ticker)),h('span',{class:'cd'},x.ticker.replace('.HK',''))):h('b',{},SIDE[x.side]+'信号')),

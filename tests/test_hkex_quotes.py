@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from edge import data, scanner
-from edge.hkex import ReportMismatch, ReportUnavailable, _parse_quotes, disagreement, stock_quotes
+from edge.hkex import ReportUnavailable, _parse_quotes, disagreement, stock_quotes
 from test_phone_page import demo, live, phone  # noqa: F401  (fixtures)
 
 DAY = pd.Timestamp('2026-12-23')
@@ -32,6 +32,7 @@ REPORT = """<html><pre>
 *    5 HSBC HOLDINGS    HKD  120.90   123.10   124.60           21,077,484
                              123.00   123.00   121.40        2,606,945,745
     33 INTL GENIUS      HKD TRADING SUSPENDED
+    35 FE CONSORT INTL  HKD TRADING HALTED
     34 KOWLOON DEV      HKD    3.675    3.60     -                      -
                                3.675    3.55     -                      -
 </font></pre><pre><font size='1'>*  700 TENCENT          HKD  344.60   360.60   368.00           39,753,549
@@ -45,10 +46,10 @@ REPORT = """<html><pre>
 
 
 def test_reads_the_two_line_rows_of_the_real_layout():
-    got = _parse_quotes(REPORT, DAY, [1, 3, 5, 33, 34, 700, 9999])
+    got = _parse_quotes(REPORT, DAY, [1, 3, 5, 33, 34, 35, 700, 9999])
     assert got[700] == dict(previous=344.6, close=360.6, high=368., low=350.2, volume=39753549., turnover=14334497268.)
     assert (got[3]['close'], got[5]['low'], got[1]['volume']) == (7.215, 121.4, 5137200.)
-    assert got[33] is None                                     # suspended
+    assert got[33] is None and got[35] is None                 # suspended, halted
     assert got[34]['volume'] is None and got[34]['close'] == 3.675
     assert 9999 not in got                                     # not in the report: nothing is claimed about it
 
@@ -83,6 +84,8 @@ def test_the_download_stops_after_the_last_stock_wanted(monkeypatch):
     monkeypatch.setattr(requests, 'get', lambda *a, **kw: Response())
     assert set(stock_quotes(DAY, [700, 9999])) == {700, 9999}
     assert len(sent) * 4096 < len(body) * .4
+    for last in range(9000, 9040):                             # wherever a 4 KB piece happens to end
+        assert last in stock_quotes(DAY, [700, last])
 
 
 @pytest.mark.parametrize('change, wrong', [
@@ -92,6 +95,7 @@ def test_the_download_stops_after_the_last_stock_wanted(monkeypatch):
 def test_disagreement_names_the_wrong_fields(change, wrong):
     quote = dict(close=100., high=101., low=99., volume=1000.)
     assert disagreement({**quote, **change}, quote) == wrong
+    assert 'close' in disagreement({**quote, **change}, {**quote, 'close': 0.})      # a printed zero is no price
 
 
 def test_a_stock_that_did_not_trade_cannot_have_a_bar():
@@ -118,7 +122,7 @@ def feeds(monkeypatch):
         return state.quotes
     monkeypatch.setattr(scanner, 'get_prices', lambda t, m, r, now: bars[t])
     monkeypatch.setattr(scanner, 'stock_quotes', quotes)
-    monkeypatch.setattr(scanner, 'hsi_close', lambda day, previous: state.index)
+    monkeypatch.setattr(scanner, 'hsi_close', lambda day: state.index)
     state.scan = lambda: scanner.scan_market('live', tickers=[t for t in bars if t != data.BENCHMARK])
     return state
 
@@ -155,16 +159,58 @@ def test_a_bar_for_a_suspended_stock_is_not_used(feeds):
 
 
 @pytest.mark.official_report
-def test_a_wrong_index_close_stops_the_scan(feeds, monkeypatch):
-    feeds.index += .05
+def test_a_stock_suspended_in_both_sources_is_not_counted_as_confirmed(feeds):
+    f = feeds.bars['9988.HK']
+    f.loc[f.index[-1], ['open', 'high', 'low', 'close', 'close_raw', 'volume']] = [f.close_raw.iloc[-2]] * 5 + [0]
+    feeds.quotes[9988] = None
+    s = feeds.scan()
+    assert not s.stale and '疑似停牌' in s.errors['9988.HK'] and s.official['checked'] == 2
+
+
+@pytest.mark.official_report
+def test_yesterdays_price_repeated_without_volume_excludes_only_that_stock(feeds):
+    """Three such placeholders used to stop the page for all 95 stocks, although no price was wrong, only missing."""
+    f = feeds.bars['9988.HK']
+    f.loc[f.index[-1], ['open', 'high', 'low', 'close', 'close_raw', 'volume']] = [f.close_raw.iloc[-2]] * 5 + [0]
+    s = feeds.scan()
+    assert not s.stale and s.no_volume == ['9988.HK'] and '官方日报不同' in s.errors['9988.HK'] and len(s.features) == 2
+
+
+@pytest.mark.official_report
+def test_a_wrong_index_close_stops_the_scan(feeds):
+    feeds.index += .01                                         # a cent of rounding is not a wrong price
+    assert feeds.scan().features
+    feeds.index += .01
     with pytest.raises(data.StaleDataError, match='官方日报不同'):
         feeds.scan()
 
-    def contradicts(day, previous):                            # yesterday's close in the history is wrong
-        raise ReportMismatch('日报前收、涨跌点数或涨跌幅不一致')
-    monkeypatch.setattr(scanner, 'hsi_close', contradicts)
-    with pytest.raises(data.StaleDataError, match='前收'):
-        feeds.scan()
+
+INDEX = """ Morning  Afternoon  Prev  Change  %change
+ Closing  Closing
+HANG SENG INDEX {close:.2f} {close:.2f} {previous:.2f} {change:+.2f} {percent:+.3f}
+"""
+
+
+@pytest.mark.official_report
+@pytest.mark.parametrize('off, stops', [(0, False), (.01, False), (.5, True)])
+def test_the_whole_report_is_read_and_compared(monkeypatch, feeds, off, stops):
+    """From the printed page to the scan. Yesterday's index close may differ by a cent: only today's is in question."""
+    from edge import hkex
+    index = feeds.bars[data.BENCHMARK].close
+    close, previous = round(float(index.iloc[-1]) + off, 2), round(float(index.iloc[-2]) + .01, 2)
+    text = 'DATE: 11 DEC 2026\n' + INDEX.format(close=close, previous=previous, change=close - previous, percent=100 * (close - previous) / previous)
+    text += REPORT[REPORT.index(' CODE  NAME OF STOCK    CUR PRV'):REPORT.index('     1 CKH')]
+    for code, q in sorted(feeds.quotes.items()):
+        text += (f'{code:>6} STOCK            HKD {1:8.2f} {q["close"]:8.2f} {q["high"]:8.2f} {q["volume"]:20,.0f}\n'
+                 f'                            {q["close"]:8.2f} {q["close"]:8.2f} {q["low"]:8.2f} {1e6:20,.0f}\n')
+    monkeypatch.setattr(hkex, '_read', lambda day, enough: text)
+    monkeypatch.setattr(scanner, 'hsi_close', hkex.hsi_close)
+    monkeypatch.setattr(scanner, 'stock_quotes', hkex.stock_quotes)
+    if stops:
+        with pytest.raises(data.StaleDataError, match='官方日报不同'):
+            feeds.scan()
+    else:
+        assert feeds.scan().official == dict(checked=3, close_only=0, differ={}, unread=None)
 
 
 @pytest.mark.official_report

@@ -172,7 +172,9 @@ def test_control_stop_pct_survives_gap_and_slippage(side, gap):
     f = pd.DataFrame({'open': 100., 'high': 103., 'low': 97., 'close': 100., 'volume': 1e6}, index=idx)
     f.loc[idx[1], 'open'] = 100 * gap                                                 # Codex: close 100, next open 102
     s = 1 if side == 'LONG' else -1
+    f.loc[idx[1], 'close'] = 101.
     close, stop = control_signal(session_bars(f, idx), 1, s, .03)
+    assert close == 100                                                               # known before the fill, not after it
     out = simulate(f, pd.DataFrame([dict(date=idx[0], side=side, score=0, state='READY', close=close, stop=stop)]), horizon=5, **research.COSTS)
     realized = s * (out.entry.iloc[0] - out.stop.iloc[0]) / out.entry.iloc[0]
     assert realized == pytest.approx(.03, abs=1e-12)                                  # v0.3: 4.997% for the long +2% gap
