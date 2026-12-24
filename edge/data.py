@@ -263,17 +263,19 @@ def _set_aside(db, opened, exc):
     """Rename a damaged cache so that a new one can be built. It only holds rows Yahoo serves again.
 
     `opened` identifies the file that was read: another scan may have replaced it since, and that one is good.
+    The check and the rename happen under one lock shared by all processes, or a good new file could be moved
+    in between. SQLite itself is the lock, on a file of its own: the system releases it even after a crash.
     """
     db = Path(db)
     kept = db.with_name(f'{db.stem}.damaged.sqlite')
-    if _file_id(db) != opened:
-        return
     try:
-        Path(f'{db}-journal').unlink(missing_ok=True)  # must never be replayed into the new file
-        os.replace(db, kept)
-    except FileNotFoundError:
-        return  # another scan has just moved it
-    except OSError as problem:
+        with closing(sqlite3.connect(db.with_name(f'{db.stem}.lock.sqlite'), timeout=15)) as lock:
+            lock.execute('BEGIN EXCLUSIVE')
+            if _file_id(db) != opened:
+                return                                     # already set aside, perhaps rebuilt, by another scan
+            Path(f'{db}-journal').unlink(missing_ok=True)  # must never be replayed into the new file
+            os.replace(db, kept)
+    except (OSError, sqlite3.Error) as problem:
         raise ValueError(f'行情缓存文件已损坏，又无法改名（{problem}）。请关闭其他正在运行的扫描，删除 {db} 后再试') from exc
     logging.getLogger(__name__).warning('行情缓存文件已损坏（%s），已改名为 %s，重新下载行情', exc, kept.name)
 

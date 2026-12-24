@@ -194,6 +194,27 @@ def test_a_cache_already_replaced_by_another_scan_is_kept(feed):
     assert len(execute(feed.db, 'SELECT date FROM bars')) == len(feed.frame)
 
 
+def test_two_scans_that_find_the_same_damage_never_move_the_rebuilt_cache(feed, monkeypatch):
+    """Codex on PR #22: B has checked that the file is still the damaged one and pauses; A sets it aside and builds
+    a new cache; B goes on. B must not move A's good file."""
+    prices(feed)
+    not_a_database(feed.db)
+    unlink, others = data.Path.unlink, []
+
+    def pause(self, missing_ok=False):
+        if not others and threading.current_thread() is threading.main_thread():
+            others.append(threading.Thread(target=prices, args=(feed,)))
+            others[0].start()
+            others[0].join(2)                               # without a lock, A is finished by now
+        unlink(self, missing_ok=missing_ok)
+    monkeypatch.setattr(data.Path, 'unlink', pause)
+    data._set_aside(feed.db, data._file_id(feed.db), sqlite3.DatabaseError('file is not a database'))
+    others[0].join(20)
+    assert not others[0].is_alive()
+    assert len(execute(feed.db, 'SELECT date FROM bars')) == len(feed.frame)
+    assert (feed.db.parent / 'prices.damaged.sqlite').read_bytes().startswith(b'not a database')
+
+
 def test_a_crash_in_the_middle_of_a_write_keeps_the_previous_snapshot(feed):
     """The process dies after the old rows were deleted and half of the new ones written to disk."""
     prices(feed)
