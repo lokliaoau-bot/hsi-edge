@@ -386,7 +386,7 @@ function followRow(x,named){const L=x.side==='LONG',P=D.meta.plan,did=L?'买入'
   h('div',{class:'small muted',style:'margin-top:3px'},text))}
 const pastCard=rows=>rows.length?h('div',{class:'card'},h('h2',{},'之前的信号，现在怎么样了？'),seenUntil(),rows.map(x=>followRow(x,false)),caution(null,'这是规则的记录，不是买卖建议。')):null;
 function follow(){const all=earlier();$('follow').style.display=all.length?'':'none';
- put($('follow'),h('h2',{},'之前的信号，现在怎么样了？'),h('p',{class:'small muted'},'假设每次都照规则做：信号出现后，下个交易日开盘进场。已离场的扣了手续费，只留最近 5 个交易日的。'),seenUntil(),all.map(x=>followRow(x,true)),caution(null,'这是规则的记录，不是买卖建议。'))}
+ put($('follow'),h('h2',{},'之前的信号，现在怎么样了？'),h('p',{class:'small muted'},'假设每次都照规则做：信号出现后，下个交易日开盘进场。已离场的扣了手续费，只留最近几天的。'),seenUntil(),all.map(x=>followRow(x,true)),caution(null,'这是规则的记录，不是买卖建议。'))}
 
 function need(r){const L=r.side==='LONG';if(waiting(r))return `${zhDay(r.break_date)}刚${L?'突破':'跌破'}，先等 3 天，看${L?'回落':'反弹'}后站不站得住`;
  return `还差 ${r.gates.length} 项：`+r.gates.map(g=>CHECK[g]?CHECK[g][L?2:3]:D.gates_zh[g]||g).join('、')}

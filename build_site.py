@@ -117,20 +117,23 @@ def exit_reason(f: pd.DataFrame, r) -> str:
     return 'STOP_CLOSE' if r.reason == 'STOP_GAP' and 'est_bar' in f and f.est_bar[r.exit_date] else r.reason
 
 
-def follow_up(f: pd.DataFrame, tr: pd.DataFrame) -> list[dict]:
+def follow_up(f: pd.DataFrame, tr: pd.DataFrame, told=None) -> list[dict]:
     """What the rule did with earlier signals: still held, finished within RECENT sessions, or not filled today.
 
     Read from the same simulate() result as the track record, so "when to sell" on the phone cannot differ
     from the statistics. Prices are quotes (slippage removed); a finished trade's result includes costs.
     close_only: days of an open position of which only the close is known. Yahoo drops the range of a half-day
-    overnight, so a stop that was touched, and that the page announced that evening, is no longer seen."""
+    overnight, so a stop that was touched, and that the page announced that evening, is no longer seen.
+    told: the last session before today that had a page. What ended or was skipped after it has not been said yet."""
     slip, last = COSTS['slippage_bps'] / 10000, f.index[-1]
+    unsaid = f.index[f.index > pd.Timestamp(told)][-PLAN_DAYS:] if told else f.index[-1:]
+    recent = min([f.index[-RECENT:][0], *unsaid[:1]])
     quote = lambda price, side: num(price / (1 + side * slip), 3)
     sign = lambda side: 1 if side == 'LONG' else -1
     rows = [dict(status='CLOSED', side=r.side, signal_date=day(r.signal_date), entry_date=day(r.entry_date),
                  entry=quote(r.entry, sign(r.side)), exit_date=day(r.exit_date), exit=quote(r.exit, -sign(r.side)),
                  reason=exit_reason(f, r), ret=num(r.net_return))
-            for r in tr.itertuples() if r.exit_date >= f.index[-RECENT:][0]]
+            for r in tr.itertuples() if r.exit_date >= recent]
     held = tr.attrs['open']
     if held:
         side, entry = sign(held['side']), quote(held['entry'], sign(held['side']))
@@ -141,20 +144,21 @@ def follow_up(f: pd.DataFrame, tr: pd.DataFrame) -> list[dict]:
     lost = tr.attrs['unsettled']
     if lost:                                    # its end is unknown: say so, as long as the rule could still have held it
         ended = lost['reason'] == 'UNKNOWN_EXIT_OPEN'
-        if lost['date'] >= f.index[-RECENT:][0] if ended else len(sessions(lost['entry_date'], last)) <= PLAN_DAYS + RECENT:
+        if lost['date'] >= recent if ended else len(sessions(lost['entry_date'], last)) <= PLAN_DAYS + RECENT:
             rows.append(dict(status='UNSETTLED', side=lost['side'], signal_date=day(lost['signal_date']), entry_date=day(lost['entry_date']),
                              entry=quote(lost['entry'], sign(lost['side'])), stop=num(lost['stop'], 3), target=num(lost['target'], 3),
                              reason=lost['reason'], **{'exit_date' if ended else 'gap': day(lost['date'])}))
     rows += [dict(status='SKIPPED', side=r.side, signal_date=day(r.signal_date), entry_date=day(r.entry_date), reason=r.reason)
-             for r in tr.attrs['audit'].itertuples() if r.status == 'SKIPPED' and r.entry_date == last and r.reason != 'OVERLAP']
+             for r in tr.attrs['audit'].itertuples() if r.status == 'SKIPPED' and r.reason != 'OVERLAP'
+             and (r.entry_date == last or r.entry_date in unsaid and r.reason not in NO_ENTRY)]     # lost_signals names those
     return rows
 
 
-def left_out_follow(features: dict, date) -> dict:
+def left_out_follow(features: dict, date, told=None) -> dict:
     """follow_up() for stocks that today's scan leaves out: a position does not end because its stock did not trade.
     `until`: the last confirmed day, when today's price of the stock could not be confirmed."""
     cfg = replace(Config(), reward_r=PLAN_REWARD)
-    rows = {t: follow_up(f, simulate(f, signals(f), cfg, PLAN_DAYS, **COSTS)) for t, f in features.items()}
+    rows = {t: follow_up(f, simulate(f, signals(f), cfg, PLAN_DAYS, **COSTS), told) for t, f in features.items()}
     late = {t: dict(until=day(f.index[-1])) for t, f in features.items() if f.index[-1] < date}
     return {t: [dict(x, **late.get(t, {})) for x in r] for t, r in rows.items() if r}
 
@@ -191,7 +195,7 @@ def lost_signals(scan, announced: list[dict]) -> dict:
                 elif own.reason.iloc[0] in NO_ENTRY and own.entry_date.iloc[0] < last:
                     status, more = 'NO_ENTRY', dict(entry_date=day(own.entry_date.iloc[0]))
                 elif own.status.iloc[0] != 'PENDING' or last == scan.date:      # pending: today's price could not be confirmed
-                    continue                        # followed, or told on the entry day why not (follow_up)
+                    continue                        # followed, or told on the first page after the entry day why not (follow_up)
             rows.setdefault(t, []).append(dict(status=status, side=side, signal_date=r['data_date'],
                                                stop=num(r['stop'], 3), target=num(r['target'], 3), **more))
     return rows
@@ -218,7 +222,7 @@ def first_days(f: pd.DataFrame, sig: pd.DataFrame, since) -> list[dict]:
     return rows
 
 
-def stock_payload(f: pd.DataFrame, sig: pd.DataFrame) -> dict:
+def stock_payload(f: pd.DataFrame, sig: pd.DataFrame, told=None) -> dict:
     t = f.tail(BARS)
     p3 = lambda col: [num(x, 3) for x in col]
     bars = dict(d=[day(x) for x in t.index], o=p3(t.open.mask(t.open_unknown) if 'open_unknown' in t else t.open), h=p3(t.high), l=p3(t.low), c=p3(t.close),
@@ -235,7 +239,7 @@ def stock_payload(f: pd.DataFrame, sig: pd.DataFrame) -> dict:
             tr = simulate(f, sig, replace(Config(), reward_r=rr), h, **COSTS)
             audit = tr.attrs['audit']
             if (h, rr) == (PLAN_DAYS, PLAN_REWARD):
-                follow = follow_up(f, tr)
+                follow = follow_up(f, tr, told)
             bt[f'h{h}_r{int(rr)}'] = dict(
                 metrics={k: (num(v, 6) if isinstance(v, float) else v) for k, v in metrics(tr).items()},
                 # only what the phone UI shows; full detail: research/pooled_backtest.py or webapp.py
@@ -352,6 +356,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
             res = pooled(scan, h, rr, reps)
             res['verdict'] = verdict(res, mode=mode)
             research[f'h{h}_r{int(rr)}'] = res
+    told = journal.last_built(JOURNAL_DIR, day(scan.date)) if mode == 'live' else None
     now = pd.Timestamp.now(tz='UTC')
     upcoming = [day(d) for d in half_days() if scan.date < d <= scan.date + pd.Timedelta(120, 'D')]
     payload = dict(
@@ -372,8 +377,8 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                      cancelled=[day(d) for d in sorted(cancelled)]),
         rank=rows,
         sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
-        stocks={t: stock_payload(f, scan.signals[t]) for t, f in scan.features.items()},
-        left_out=left_out_follow(scan.left_out, scan.date),
+        stocks={t: stock_payload(f, scan.signals[t], told) for t, f in scan.features.items()},
+        left_out=left_out_follow(scan.left_out, scan.date, told),
         research=research, prereg=dict(h07=h07_runs()), caveats=CAVEATS, gates_zh=GATES_ZH)
     since = day(sessions(scan.date - pd.Timedelta(60, 'D'), scan.date)[-(PLAN_DAYS + 1)])            # a signal is held for PLAN_DAYS at most
     if mode == 'live' and (announced := journal.announced(JOURNAL_DIR, since)):

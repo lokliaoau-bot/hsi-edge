@@ -236,3 +236,25 @@ def test_a_stop_seen_only_at_the_close_is_not_called_a_gap_at_the_opening(live, 
     f.est_bar = False                                          # with a real opening it stays a gap
     trades = build_site.simulate(f.assign(open=f.close), sig, build_site.Config(), 20, **build_site.COSTS)
     assert [build_site.exit_reason(f, r) for r in trades.itertuples()] == ['STOP_GAP']
+
+
+def test_what_happened_while_the_page_was_not_updated_is_told_afterwards(page, monkeypatch):
+    """12 runs in a row failed from 16 to 22 December. A position that ended on the first of six such evenings was
+    on the last page as "still held" and never mentioned again; so was a signal that was not filled."""
+    days = [str(d.date()) for d in sessions('2026-11-02', TODAY)]
+    f = get_prices('1929.HK').loc[:TODAY]
+    trades = [dict(signal_date=days[-12], entry_date=days[-11], exit_date=days[-7], side='LONG', entry=100., exit=95., reason='STOP', net_return=-.05)]
+    skipped = [dict(signal_date=days[-8], entry_date=days[-7], side='LONG', status='SKIPPED', reason='ENTRY_GAP')]
+    tr = pd.DataFrame([{k: pd.Timestamp(v) if k.endswith('date') else v for k, v in t.items()} for t in trades])
+    tr.attrs.update(open=None, unsettled=None, audit=pd.DataFrame(skipped).assign(entry_date=pd.Timestamp(days[-7]), signal_date=pd.Timestamp(days[-8])))
+    told = lambda last: [r['status'] for r in build_site.follow_up(f, tr, last)]
+    assert told(days[-8]) == ['CLOSED', 'SKIPPED']             # no page since the day before: both are news
+    assert told(days[-7]) == told(days[-2]) == told(None) == []            # already said that evening
+    tr.attrs['audit']['reason'] = 'ESTIMATED_ENTRY_BAR'
+    assert told(days[-8]) == ['CLOSED']                        # lost_signals() says that one
+    seen = []
+    monkeypatch.setattr(build_site, 'follow_up', lambda f, tr, last=None: seen.append(last) or [])
+    page((REAL[0], days[-8], 'LONG'), (REAL[0], days[-1], 'LONG'))         # built for days[-8], and earlier today
+    assert set(seen) == {days[-8]}
+    page((REAL[0], days[-8], 'LONG'), damage=True)
+    assert seen[-1] is None
