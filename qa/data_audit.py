@@ -203,6 +203,11 @@ def rule_versions(scan):
             trades, unresolved, skipped = all_trades(copy, 20, strategy.Config())
             print(name, kind, len(part), 'READY', sum(int(s.state.eq('READY').sum()) for s in ss.values()), '完成交易', len(trades), '未了结', unresolved, '跳过', sum(skipped.values()))
             now[name, kind] = ss
+            if (name, kind) in (('r5', '当天可扫描'), ('r6', '当天可扫描')):
+                from edge.research import pooled
+                res = pooled(copy, 20, 3., 5)
+                for k in ('all', 'long', 'short', 'random_control', 'signal_minus_random'):
+                    print('   ', name, k, {x: res[k].get(x) for x in ('n', 'mean', 'se', 't', 'win_rate')})
     a, b = ({(t, r.date, r.side) for t, s in now[k, '全部 95 只'].items() for r in s[s.state.eq('READY')].itertuples()} for k in ('r5', 'r6'))
     print('r6 多出', len(b - a), '少了', len(a - b), [f'{t} {d.date()} {x}' for t, d, x in sorted(a - b)])
     return {t: f for t, f in fs.items() if t in keep}, ss
