@@ -1,0 +1,41 @@
+"""Rules for real phones that a desktop browser does not show: the notch, fingers, dark text fields."""
+import re
+
+from test_mobile_freshness import ROOT
+from test_phone_page import demo, live, phone  # noqa: F401  (fixtures)
+
+CSS = (ROOT / 'web' / 'mobile.html').read_text(encoding='utf-8').split('<style>')[1].split('</style>')[0]
+
+
+def rule(selector):
+    """All declarations of the rules for exactly this selector."""
+    return ';'.join(body for names, body in re.findall(r'([^{}]+)\{([^{}]*)\}', CSS) if selector in [n.strip() for n in names.split(',')])
+
+
+def test_nothing_hides_under_the_notch_in_landscape():
+    """The page asks for the whole screen (viewport-fit=cover), so header, text and tabs must leave the notch free on both sides."""
+    assert 'viewport-fit=cover' in (ROOT / 'web' / 'mobile.html').read_text(encoding='utf-8')
+    for part in ('header', 'main', 'nav.tabs'):
+        assert 'env(safe-area-inset-left)' in rule(part) and 'env(safe-area-inset-right)' in rule(part), part
+
+
+def test_small_words_to_tap_have_room_for_a_finger():
+    """The explanation of "t" was 5 px wide."""
+    for word in ('.term', 'p a', '.past a'):
+        assert 'position:relative' in rule(word) and re.search(r'position:absolute;inset:-9px -8px', rule(word + ':after')), word
+
+
+def test_hint_in_an_empty_field_is_readable():
+    """The browser's own grey has a contrast of 3.9 on this background; 4.5 is the usual minimum."""
+    def light(hex_):
+        rgb = [int(hex_[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        return sum(w * (v / 12.92 if v <= .03928 else ((v + .055) / 1.055) ** 2.4) for w, v in zip((.2126, .7152, .0722), rgb))
+    color = dict(re.findall(r'--(\w+):(#\w{6})', CSS))
+    assert 'color:var(--muted)' in rule('input::placeholder')
+    assert (light(color['muted']) + .05) / (light(color['bg']) + .05) > 4.5
+
+
+def test_stocks_left_out_are_not_all_called_missing_prices(live, phone):
+    live['quality'].update(errors={'3750.HK': '历史不足（44 根日线，至少需要 65 根）', '0762.HK': '2026-12-23 成交量为 0（疑似停牌）'},
+                           error_names={'3750.HK': '宁德时代', '0762.HK': '中国联通'})
+    assert '2 只股票这次没法检查（缺行情、停牌或上市太短）：宁德时代、中国联通。' in phone(live, "return seen('headline')")
