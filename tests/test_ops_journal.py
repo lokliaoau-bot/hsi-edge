@@ -147,3 +147,35 @@ def test_overdue_tells_the_owner_once_a_session_is_really_missing(tmp_path, monk
         add(tmp_path, date)
     assert journal.main(['overdue', str(tmp_path)]) == 0
     assert capsys.readouterr().out == f'overdue={str(expected).lower()}\n'
+
+
+@pytest.mark.parametrize('filename, change, message', [
+    ('signals.csv', lambda b: b.replace(b',B3,', b',OTHER,', 1), '策略版本'),
+    ('signals.csv', lambda b: b + b.splitlines(keepends=True)[1].replace(
+        b',0001.HK,00001,LONG,READY,', b',9999.HK,09999,LONG,NO_SETUP,'), '信号状态'),
+    ('signals.csv', lambda b: b.replace(b',LONG,', b',UNKNOWN,', 1), '方向'),
+    ('runs.csv', lambda b: b.replace(b',live,', b',demo,', 1), '真实行情'),
+    ('runs.csv', lambda b: b + b.splitlines(keepends=True)[1].replace(
+        b',recorded\n', b',unknown\n'), '运行状态'),
+])
+def test_semantically_invalid_records_are_rejected(tmp_path, filename, change, message):
+    add(tmp_path)
+    path = tmp_path / filename
+    original = path.read_bytes()
+    path.write_bytes(change(original))
+    assert path.read_bytes() != original
+    before = [(tmp_path / f).read_bytes() for f in ('signals.csv', 'runs.csv')]
+    assert any(message in p for p in journal.problems(tmp_path))
+    with pytest.raises(ValueError, match=message):
+        add(tmp_path, '2026-12-16')
+    assert [(tmp_path / f).read_bytes() for f in ('signals.csv', 'runs.csv')] == before
+
+
+def test_corrupt_journal_cannot_report_valid_counts_or_suppress_alert(tmp_path, capsys):
+    add(tmp_path)
+    path = tmp_path / 'signals.csv'
+    path.write_bytes(path.read_bytes().replace(b',B3,', b',OTHER,', 1))
+    assert journal.summary(tmp_path) is None
+    assert '策略版本' in capsys.readouterr().err
+    with pytest.raises(ValueError, match='策略版本'):
+        journal.overdue(tmp_path, now=pd.Timestamp('2026-12-15T22:00:00Z'))
