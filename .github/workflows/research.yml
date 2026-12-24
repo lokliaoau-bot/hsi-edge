@@ -54,5 +54,6 @@ jobs:
           name: h07-${{ inputs.period }}
           path: |
             research/results/H07-*.json
+            research/results/unregistered-*.json
             research/TRIALS.csv
           if-no-files-found: ignore
