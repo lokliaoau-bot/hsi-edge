@@ -194,7 +194,7 @@ def test_a_placeholder_is_only_confirmed_at_the_close(feeds, monkeypatch, half_d
     flat(f, f.close.iloc[-1])
     monkeypatch.setattr(scanner, 'half_days', lambda: pd.DatetimeIndex([f.index[-1]] if half_day else []))
     s = feeds.scan()
-    assert not s.stale and ('0005.HK' in s.features) is half_day
+    assert s.stale == ([] if half_day else ['0005.HK']) and ('0005.HK' in s.features) is half_day
     assert s.official == dict(checked=3 if half_day else 2, close_only=int(half_day), unread=None)
 
 
@@ -214,12 +214,30 @@ def test_a_stock_suspended_in_both_sources_is_not_counted_as_confirmed(feeds):
 
 
 @pytest.mark.official_report
-def test_yesterdays_price_repeated_without_volume_excludes_only_that_stock(feeds):
-    """Three such placeholders used to stop the page for all 95 stocks, although no price was wrong, only missing."""
-    f = feeds.bars['9988.HK']
-    flat(f, f.close_raw.iloc[-2])
+@pytest.mark.parametrize('half_day, moved, stale', [(True, False, 0), (True, True, 3), (False, False, 3), (False, True, 3)])
+def test_contradicted_placeholders_count_against_the_release(feeds, monkeypatch, half_day, moved, stale):
+    """Codex on PR #23: on a half-day three wrong closes without volume were neither stale nor "no volume", and the page
+    went out. Only yesterday's price repeated on a half-day is ordinary: it has a gate of its own."""
+    day = feeds.bars['0005.HK'].index[-1]
+    monkeypatch.setattr(scanner, 'half_days', lambda: pd.DatetimeIndex([day] if half_day else []))
+    for t in ('0005.HK', '0700.HK', '9988.HK'):
+        flat(feeds.bars[t], feeds.bars[t].close_raw.iloc[-2] * (1.2 if moved else 1))
     s = feeds.scan()
-    assert not s.stale and s.no_volume == ['9988.HK'] and '官方日报不同' in s.errors['9988.HK'] and len(s.features) == 2
+    assert len(s.errors) == 3 and len(s.stale) == stale and not s.features
+    assert len(s.no_volume) == (0 if half_day and moved else 3)
+
+
+@pytest.mark.official_report
+@pytest.mark.parametrize('rows', [1, 2, 70])
+def test_a_contradicted_stock_with_a_short_history_does_not_break_the_page(feeds, monkeypatch, rows):
+    """Codex on PR #23: with nothing confirmed there is no position to follow, and the build ended in an IndexError."""
+    feeds.bars['9988.HK'] = feeds.bars['9988.HK'].iloc[-rows:]
+    feeds.quotes[9988]['close'] *= 1.01
+    scan = feeds.scan()
+    assert scan.stale == ['9988.HK'] and ('9988.HK' in scan.left_out) is (rows > 1)
+    monkeypatch.setattr(build_site, 'scan_market', lambda mode, refresh=False: scan)
+    payload = build_site.build('live', False, 0)
+    assert set(payload['stocks']) == {'0005.HK', '0700.HK'} and build_site.release_problem(payload) is None
 
 
 @pytest.mark.official_report

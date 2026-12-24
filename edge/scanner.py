@@ -144,8 +144,10 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
                 no_volume.append(t)           # before the repair estimates one; a half-day never has volume
             problem=check_official(t,bars,quotes,official)
             if problem:                       # a position is still open: follow it up to the last confirmed day
-                errors[t]=problem; left_out[t]=features_from_closes(bars.iloc[:-1],benchmark_closes,cfg)
-                if bars.volume.iloc[-1]>0: stale.append(t)     # without volume it is a placeholder, counted in no_volume
+                errors[t]=problem; confirmed=features_from_closes(bars.iloc[:-1],benchmark_closes,cfg)
+                if len(confirmed): left_out[t]=confirmed
+                # Only a half-day placeholder that repeats the previous close has its own gate (no_volume).
+                if full_day or t not in no_volume: stale.append(t)
                 continue
             f=features_from_closes(bars,benchmark_closes,cfg)
             if f.empty:

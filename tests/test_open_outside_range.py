@@ -131,7 +131,7 @@ def test_no_price_is_assumed_for_a_stop_on_such_a_day(held, side, bar):
     """Codex on PR #23: "the worst price of the day" was a new execution rule, not a repair of the data."""
     t = held(5, side, **bar)
     assert t.empty and t.attrs['audit'][['status', 'reason']].values.tolist() == [['UNRESOLVED', 'UNKNOWN_EXIT_OPEN']]
-    assert t.attrs['open'] is None and t.attrs['unsettled']['sessions'] == 5
+    assert t.attrs['open'] is None and t.attrs['unsettled']['sessions'] == 5 and t.attrs['unsettled']['reason'] == 'UNKNOWN_EXIT_OPEN'
     f = pd.DataFrame(dict(close=100.), index=sessions('2026-06-01', '2026-06-08'))
     row, = build_site.follow_up(f, t)
     assert (row['status'], row['reason'], row['exit_date']) == ('UNSETTLED', 'UNKNOWN_EXIT_OPEN', '2026-06-08')

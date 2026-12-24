@@ -245,3 +245,26 @@ def test_a_trade_that_ended_at_an_unknown_price_is_still_announced(live, phone):
     headline, first_page = phone(live, "return[seen('headline'),seen('follow')]")
     assert '旧信号该离场了：' in headline and '该离场了，但价格没法确认' in headline
     assert '该卖出了' in first_page and '没法确认是什么价，所以这一次不算进战绩' in first_page and 'undefined' not in first_page
+
+
+def test_a_position_with_a_missing_day_is_not_forgotten(live, phone):
+    """Codex on PR #23: one day without prices ended the tracking, and the page simply dropped the position."""
+    idx = sessions('2026-11-02', '2026-12-23')
+    f = pd.DataFrame({'open': 100., 'high': 101., 'low': 99., 'close': 100., 'volume': 1e6}, index=idx)
+    sig = ready(f, (20, 'LONG', 100., 97.))
+    gone, entry = idx[24], idx[21]
+
+    def rows(end):
+        g = f.drop(gone).loc[:end]
+        return build_site.follow_up(g, simulate(g, sig, replace(Config(), reward_r=build_site.PLAN_REWARD), build_site.PLAN_DAYS, **COSTS))
+    row, = rows(idx[-1])
+    assert (row['status'], row['reason'], row['gap'], row['entry_date']) == ('UNSETTLED', 'MISSING_HELD_BAR', str(gone.date()), str(entry.date()))
+    assert 'exit_date' not in row                              # nobody knows whether it ended
+    live['stocks']['1088.HK']['follow'] = [row]
+    headline, first_page = phone(live, "return[seen('headline'),seen('follow')]")
+    assert '旧信号该离场了' not in headline and '说不准' in first_page
+    assert '缺行情，不知道那天有没有跌到 97.00（止损）' in first_page and '请自己看一眼行情' in first_page and 'undefined' not in first_page
+    later = sessions('2026-11-02', '2027-02-26')
+    f = pd.DataFrame({'open': 100., 'high': 101., 'low': 99., 'close': 100., 'volume': 1e6}, index=later)
+    last = build_site.PLAN_DAYS + build_site.RECENT
+    assert rows(later[21 + last - 1]) and not rows(later[21 + last])      # the rule could not have held it any longer

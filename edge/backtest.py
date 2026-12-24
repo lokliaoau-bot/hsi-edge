@@ -54,8 +54,8 @@ EXIT_RULES=('fixed','ma10','ma20')
 def run_order(bar_at, cal, j, side, close, stop, cfg, horizon, *, fee_bps, slippage_bps, annual_carry, max_gap_pct=MAX_GAP_PCT, trail=None):
     """One order for session cal[j], from the fill to the exit: (status, reason, trade). side: 1 long, -1 short.
 
-    trade: the finished trade (CLOSED), the position still held on the last bar (END_OF_DATA) or due to end on a day
-    without a known price for it (UNKNOWN_EXIT_OPEN), otherwise None.
+    trade: the finished trade (CLOSED), or the position that was still held on the last bar (END_OF_DATA) or on `date`,
+    the day that made its end unknown (UNRESOLVED). None when nothing was filled (SKIPPED).
     The rules are in the docstring of simulate(). No tables here, so that thousands of random entries stay cheap."""
     bar=bar_at(j)
     if bar is None: return 'SKIPPED','MISSING_ENTRY_BAR',None
@@ -112,7 +112,6 @@ def run_order(bar_at, cal, j, side, close, stop, cfg, horizon, *, fee_bps, slipp
             if not np.isfinite(ma) or ma<=0: reason='INVALID_TREND_MA'; break
             if side*(c-ma)<0: trend_exit=True
     if exit_raw is None:
-        if reason not in ('END_OF_DATA','UNKNOWN_EXIT_OPEN'): return 'UNRESOLVED',reason,None
         at=len(cal)-1 if reason=='END_OF_DATA' else k
         return 'UNRESOLVED',reason,dict(entry=entry,stop=stop,target=target,sessions=at-j+1,date=cal[at])
     exit_price=exit_raw*(1-side*slip); entry_date=cal[j]; exit_date=cal[k]
@@ -129,7 +128,7 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
     due at its open, the price is not guessed: the trade stays unresolved (UNKNOWN_EXIT_OPEN).
     Unresolved trades are not counted as completed, never silently discarded.
     attrs['open'] is the position still held on the last bar, or None. It has no result yet.
-    attrs['unsettled'] is the position that ended at an unknown price (UNKNOWN_EXIT_OPEN), or None.
+    attrs['unsettled'] is the position whose end is unknown (any other UNRESOLVED reason), or None.
 
     exit_rule (H07, research/PREREGISTRATION.md): 'fixed' = stop, target cfg.reward_r, time (B3 default).
     'ma10'/'ma20' = no target; after any close beyond the moving average against the trade
@@ -170,10 +169,9 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
         if status=='CLOSED': rows.append(dict(trade,signal_date=d,side=label,score=score)); free_at=trade['exit_date']
         elif status=='UNRESOLVED':
             blocked=True
-            if trade:
-                position=dict(signal_date=d,entry_date=entry_date,side=label,**trade)
-                if reason=='END_OF_DATA': held=position
-                else: unsettled=position
+            position=dict(signal_date=d,entry_date=entry_date,side=label,**trade)
+            if reason=='END_OF_DATA': held=position
+            else: unsettled=dict(position,reason=reason)
     out=pd.DataFrame(rows,columns=COLS); out.attrs.update(audit=pd.DataFrame(audit,columns=AUDIT),open=held,unsettled=unsettled); return out
 
 def metrics(trades):

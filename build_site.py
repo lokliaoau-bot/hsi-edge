@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 from edge.backtest import entry_range, metrics, simulate
-from edge.calendar import calendar, half_days, journal_window, snapshot_window
+from edge.calendar import calendar, half_days, journal_window, sessions, snapshot_window
 from edge.data import BASIS, ROOT, StaleDataError, next_review, universe, universe_warning
 from edge.research import CAVEATS, COSTS, pooled, verdict
 from edge import h07, journal
@@ -130,9 +130,12 @@ def follow_up(f: pd.DataFrame, tr: pd.DataFrame) -> list[dict]:
                          entry=entry, stop=num(held['stop'], 3), target=num(held['target'], 3), sessions=held['sessions'],
                          ret=num(side * (f.close.iloc[-1] / entry - 1))))
     lost = tr.attrs['unsettled']
-    if lost and lost['date'] >= f.index[-RECENT:][0]:
-        rows.append(dict(status='UNSETTLED', side=lost['side'], signal_date=day(lost['signal_date']), entry_date=day(lost['entry_date']),
-                         entry=quote(lost['entry'], sign(lost['side'])), stop=num(lost['stop'], 3), exit_date=day(lost['date']), reason='UNKNOWN_EXIT_OPEN'))
+    if lost:                                    # its end is unknown: say so, as long as the rule could still have held it
+        ended = lost['reason'] == 'UNKNOWN_EXIT_OPEN'
+        if lost['date'] >= f.index[-RECENT:][0] if ended else len(sessions(lost['entry_date'], last)) <= PLAN_DAYS + RECENT:
+            rows.append(dict(status='UNSETTLED', side=lost['side'], signal_date=day(lost['signal_date']), entry_date=day(lost['entry_date']),
+                             entry=quote(lost['entry'], sign(lost['side'])), stop=num(lost['stop'], 3), target=num(lost['target'], 3),
+                             reason=lost['reason'], **{'exit_date' if ended else 'gap': day(lost['date'])}))
     rows += [dict(status='SKIPPED', side=r.side, signal_date=day(r.signal_date), entry_date=day(r.entry_date), reason=r.reason)
              for r in tr.attrs['audit'].itertuples() if r.status == 'SKIPPED' and r.entry_date == last and r.reason != 'OVERLAP']
     return rows
