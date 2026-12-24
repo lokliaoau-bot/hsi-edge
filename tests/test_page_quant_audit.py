@@ -1,0 +1,41 @@
+"""Numbers on the phone page that were right but said the wrong thing (quantitative audit, 25 Dec 2026)."""
+from dataclasses import replace
+
+import numpy as np
+
+import build_site
+from edge.backtest import simulate
+from edge.data import adjust_dividends
+from edge.research import COSTS
+from edge.strategy import Config
+from test_phone_page import demo, live, phone  # noqa: F401  (fixtures)
+from test_signal_plan import DAYS, bars, ready
+
+
+def followed(n, dividend=6., ex=5):
+    """Bought at 100 with the stop at 95; the quoted price falls by the dividend on day `ex` and nothing else happens."""
+    quoted = np.where(np.arange(n) < ex, 100., 100. - dividend)
+    raw = bars(quoted).assign(**{'adj close': np.where(np.arange(n) < ex, quoted * (1 - dividend / 100 if n > ex else 1), quoted)})
+    f = adjust_dividends(raw).assign(est_bar=False, est_uncertain=False)
+    tr = simulate(f, ready(f, (0, 'LONG', f.close.iloc[0], f.close.iloc[0] * .95)), replace(Config(), reward_r=3.), 20, session_index=f.index, **COSTS)
+    return build_site.follow_up(f, tr)
+
+
+def test_an_open_position_says_that_a_dividend_moved_its_prices(live, phone):  # noqa: F811
+    before, after = followed(5), followed(7)
+    # The rule still holds it: its own stop went down with the dividend. A stop order left at 95 would have been hit at 94.
+    assert [r['status'] for r in before + after] == ['HELD', 'HELD']
+    assert (before[0]['entry'], before[0]['stop']) == (100, 95) and (after[0]['entry'], after[0]['stop']) == (94, 89.3)
+    said = []
+    for rows in (before, after):
+        live['stocks']['0700.HK']['follow'] = rows
+        said.append(phone(live, "return seen('follow')"))
+    assert '除过息' not in said[0] and '跌到 95.00' in said[0]
+    assert '跌到 89.30' in said[1] and '除过息（约 6.0%）' in said[1] and '止损价和目标价' in said[1]
+
+
+def test_no_dividend_no_sentence():
+    assert 'paid' not in followed(7, dividend=0.)[0]                      # nothing went ex
+    f = bars([100] * 7)                                                    # synthetic prices have no quoted close
+    tr = simulate(f, ready(f, (0, 'LONG', 100., 95.)), replace(Config(), reward_r=3.), 20, session_index=DAYS[:7], **COSTS)
+    assert 'paid' not in build_site.follow_up(f, tr)[0]
