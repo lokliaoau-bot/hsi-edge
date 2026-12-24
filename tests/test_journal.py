@@ -143,3 +143,9 @@ def test_invalid_candidate_fails_before_any_record(tmp_path):
         append_at_build(inp, tmp_path)
     assert not (tmp_path / 'signals.csv').exists()
     assert not (tmp_path / 'runs.csv').exists()
+
+
+def test_no_test_reads_the_real_journal():
+    """In the deploy job ./journal holds the real record while the tests run."""
+    import build_site
+    assert build_site.JOURNAL_DIR != build_site.ROOT / 'journal' and not build_site.JOURNAL_DIR.exists()

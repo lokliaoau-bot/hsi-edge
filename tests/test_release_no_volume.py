@@ -107,5 +107,5 @@ def test_the_reminder_starts_when_the_next_review_takes_effect(monkeypatch, day,
     scanned = scanner.scan_market('demo', tickers=['0700.HK'])
     scanned.mode, scanned.date = 'live', pd.Timestamp(day)
     monkeypatch.setattr(build_site, 'scan_market', lambda *a, **k: scanned)
-    monkeypatch.setattr(build_site, 'stock_payload', lambda f, s: {})
+    monkeypatch.setattr(build_site, 'stock_payload', lambda *a: {})
     assert build_site.build('live', False, 0)['meta']['universe_due'] == due

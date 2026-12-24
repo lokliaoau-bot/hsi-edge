@@ -14,3 +14,11 @@ def no_official_report(request, monkeypatch):
         raise ReportUnavailable('测试不联网')
     monkeypatch.setattr(scanner, 'stock_quotes', closed)
     monkeypatch.setattr(scanner, 'hsi_close', closed)
+
+
+@pytest.fixture(autouse=True)
+def no_real_journal(monkeypatch, tmp_path):
+    """The deploy job runs the tests beside a checkout of the real journal, which grows every day. A real signal of a
+    stock that a test also uses changed the page of that test, and one failing test stops every later update."""
+    import build_site
+    monkeypatch.setattr(build_site, 'JOURNAL_DIR', tmp_path / 'no-journal')

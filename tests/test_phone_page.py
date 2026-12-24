@@ -117,7 +117,7 @@ def test_a_signal_never_appears_without_its_losing_record(live, phone):
 def test_card_says_when_to_buy_and_when_to_sell(live, phone):
     buy, sell = phone(live, "return $('ready').kids.map(c=>c.seen)")
     lo, hi = live['rank'][0]['open_range']
-    assert f'什么时候买\n12 月 24 日开盘。开盘价在 {lo:.2f} 到 {hi:.2f} 之间才买，超出就放弃。' in buy and '那天只开半天' in buy
+    assert f'什么时候买\n12 月 24 日开盘。开盘价在 {lo:.2f} 到 {hi:.2f} 之间才买，超出就放弃。' in buy and '那天只开半天，数据源过后不留真实开盘价' in buy
     assert re.search(r'什么时候卖\n+跌到 95\.00：止损，约亏 5\.0%\n涨到 115\.00：到目标，约赚 15\.0%（按 100\.00 买入算）\n拿满 20 个交易日', buy)
     assert f'{lo:.2f} 买入，目标是 {lo + 3 * (lo - 95):.2f}；{hi:.2f} 买入，目标是 {hi + 3 * (hi - 95):.2f}。' in buy
     assert '500 股约 50,000 港元。止损约亏 2,500 港元，到目标约赚 7,500 港元' in buy
