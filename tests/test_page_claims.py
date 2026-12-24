@@ -86,3 +86,22 @@ def test_means_are_rounded_once(demo, live, phone):
     stat = live['research']['h20_r3']['long']
     stat.update(build_site.clean_json(dict(mean=-.223468)))
     assert '平均每次亏 223 港元' in phone(live, "return record('LONG')")
+
+
+def test_last_day_of_a_position_is_announced_the_evening_before(live, phone):
+    """The rule sells at the close of the 20th session. The page is renewed after that close: too late to sell with the rule."""
+    cal = bars([100.] * 23).index
+    f = bars([100.] * 23)
+    sig = ready(f, (0, 'LONG', 100., 97.))
+    look = "go('#stock-0700');return[seen('headline'),seen('follow'),seen('setup')]"
+    for n in range(17, 22):
+        g = f.iloc[:n]
+        rows = build_site.follow_up(g, simulate(g, sig, replace(Config(), reward_r=build_site.PLAN_REWARD), build_site.PLAN_DAYS, session_index=g.index, **COSTS))
+        today, tomorrow = (str(cal[i].date()) for i in (n - 1, n))
+        live['meta'].update(data_date=today, built_utc=today + 'T10:00:00+00:00', snapshot=build_site.snapshot_window(today), closes=build_site.next_closes(today))
+        live['stocks']['0700.HK']['follow'] = rows
+        head, *lists = phone(live, look, now=today + 'T12:00:00Z')
+        when = f'{int(tomorrow[5:7])} 月 {int(tomorrow[8:])} 日收盘前'
+        assert (when + '该离场：腾讯控股（到时拿满 20 个交易日）' in head) is (n == 20)
+        assert all((f'都没碰到，{when}也要卖出，不管赚亏' in t) is (n == 20) for t in lists)
+        assert rows[0]['status'] == ('HELD' if n <= 20 else 'CLOSED') and (n != 21 or (rows[0]['reason'], rows[0]['exit_date']) == ('TIME', today))
