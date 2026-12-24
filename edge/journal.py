@@ -238,11 +238,10 @@ def append(inp: dict, journal_dir, *, now=None) -> str:
 
 
 def summary(journal_dir) -> dict | None:
-    """Counts for the phone app; None when absent or inconsistent (warn on stderr)."""
+    """Counts for the phone app; None when nothing has been recorded yet; `problem` when the files are inconsistent."""
     found = problems(journal_dir)
     if found:
-        print('前瞻记录无法核对，暂不显示统计：' + '；'.join(found), file=sys.stderr)
-        return None
+        return dict(problem='；'.join(found))
     d = Path(journal_dir)
     days = sorted(r['data_date'] for r in _read(d / 'runs.csv') if r.get('status') == 'recorded')
     if not days:

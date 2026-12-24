@@ -578,6 +578,7 @@ function stockBtView(){const t=S.ticker,r=D.rank.find(x=>x.ticker===t),st=D.stoc
  put(box,...kids)}
 
 function journalText(j){const link=h('a',{href:'https://github.com/lokliaoau-bot/hsi-edge/tree/journal',target:'_blank',rel:'noopener'},'查看记录');
+ if(j&&j.problem)return h('span',{class:'warn'},`旧记录核对不通过，次数暂时不显示：${j.problem}。 `,link);
  if(!j||!j.days)return h('span',{},'从上线后第一个交易日起，每天把候选自动记进只能追加的日志，将来用来检验（历史回测难免事后诸葛亮）。 ',link);
  return h('span',{},`已记录 ${j.days} 个交易日（${j.first} 至 ${j.last}），其中信号出现 ${j.ready} 次、还在等 ${j.watch} 次。按流程只追加；延迟记录不计入，远端提交时间仍须核验。 `,link)}
 

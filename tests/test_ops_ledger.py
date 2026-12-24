@@ -191,3 +191,78 @@ def test_complete_multiline_reason_is_valid_in_each_historical_commit(tmp_path):
     rid = led.reserve('H07', 'dev', META, reason)
     led.fail(rid, 'stopped')
     assert [r['reason'] for r in led.rows() if r['run_id'] == rid] == [reason, reason]
+
+
+def push_history(tmp_path, bare, change, name='tamper'):
+    """One more ordinary (not forced) commit on the ledger branch."""
+    from test_h07_runner import clone, sh
+    other = clone(tmp_path, bare, name)
+    sh(other, 'checkout', '-q', 'research-ledger')
+    change(other)
+    sh(other, 'add', '-A')
+    sh(other, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'changed')
+    sh(other, 'push', '-q', 'origin', 'research-ledger')
+
+
+def test_a_second_locked_reservation_in_the_file_is_noticed(tmp_path):
+    bare, work = make_remote(tmp_path)
+    led = Ledger(work)
+    led.reserve('H07', 'test', META)
+    first = led.rows()[0]
+
+    def twice(other):
+        row = dict(first, run_id='H07-test-again', reason='written by hand')
+        with (other / 'trials.csv').open('ab') as fh:
+            fh.write(ledger.to_csv([row]).splitlines(keepends=True)[1].encode())
+    push_history(tmp_path, bare, twice)
+    with pytest.raises(LedgerError, match='重复预约'):
+        led.rows()
+
+
+def test_an_unfinished_last_line_is_not_extended(tmp_path):
+    bare, work = make_remote(tmp_path)
+    led = Ledger(work)
+    led.reserve('H07', 'dev', META)
+    first = led.rows()[0]
+
+    def cut(other):
+        row = ledger.to_csv([dict(first, status='failed', summary='x')]).splitlines(keepends=True)[1].rstrip()
+        with (other / 'trials.csv').open('ab') as fh:
+            fh.write(row.encode())
+    push_history(tmp_path, bare, cut)
+    with pytest.raises(LedgerError, match='末行'):
+        led.reserve('H07', 'dev', META, 'again')
+
+
+def test_a_merge_commit_cannot_bring_in_another_history(tmp_path):
+    from test_h07_runner import clone, sh
+    bare, work = make_remote(tmp_path)
+    led = Ledger(work)
+    led.reserve('H07', 'dev', META)
+    other = clone(tmp_path, bare, 'merge')
+    sh(other, 'checkout', '-q', 'research-ledger')
+    ident = ('-c', 'user.name=t', '-c', 'user.email=t@t')
+    sh(other, 'checkout', '-qb', 'side')
+    sh(other, *ident, 'commit', '-q', '--allow-empty', '-m', 'side')
+    sh(other, 'checkout', '-q', 'research-ledger')
+    sh(other, *ident, 'commit', '-q', '--allow-empty', '-m', 'main line')
+    sh(other, *ident, 'merge', '-q', '--no-edit', 'side')
+    sh(other, 'push', '-q', 'origin', 'research-ledger')
+    with pytest.raises(LedgerError, match='线性'):
+        led.rows()
+
+
+@pytest.mark.parametrize('field, value', [('result_file', 'results/other.json'), ('result_sha256', 'abc')])
+def test_a_finished_run_must_point_at_its_own_result(tmp_path, field, value):
+    bare, work = make_remote(tmp_path)
+    led = Ledger(work)
+    rid = led.reserve('H07', 'dev', META)
+    first = led.rows()[0]
+
+    def finish(other):
+        row = dict(first, status='completed', result_file=f'results/{rid}.json', result_sha256='0' * 64)
+        with (other / 'trials.csv').open('ab') as fh:
+            fh.write(ledger.to_csv([dict(row, **{field: value})]).splitlines(keepends=True)[1].encode())
+    push_history(tmp_path, bare, finish)
+    with pytest.raises(LedgerError, match='结果路径或哈希'):
+        led.rows()

@@ -108,3 +108,25 @@ def test_slow_old_response_cannot_replace_the_newer_offline_page():
 def test_network_cannot_downgrade_a_newer_offline_page():
     worker("""stored.set(scope+'index.html',page('new',24));network=async()=>page('old',23);
       assert.equal((await open()).name,'new');assert.equal(stored.get(scope+'index.html').name,'new');""")
+
+
+def test_two_downloads_finishing_together_keep_the_newer_page():
+    """The older page is still being written when the newer one has been compared: it must not land on top of it."""
+    worker("""stored.set(scope+'index.html',page('first',22));let written;const wait=new Promise(r=>written=r);
+      caches.open=async()=>({put:async(k,v)=>{if(v.name==='old')await wait;stored.set(k,v)},match:async k=>stored.get(k)});
+      network=async()=>page('old',23);const a=open();await tick();await tick();
+      network=async()=>page('new',24);const b=open();await tick();await tick();
+      written();await Promise.all([a,b]);await Promise.all(kept);assert.equal(stored.get(scope+'index.html').name,'new');""")
+
+
+def test_a_page_without_a_build_stamp_is_never_saved():
+    """The sign-in page of a hotel or train network answers under our address, with status 200."""
+    worker("""const strange=()=>Object.assign(page('wifi'),{text:async()=>'<html>Sign in to Wi-Fi</html>'});
+      network=async()=>strange();assert.equal((await open()).name,'wifi');assert.equal(stored.size,0);
+      stored.set(scope+'index.html',page('new',24));assert.equal((await open()).name,'new');
+      assert.equal(stored.get(scope+'index.html').name,'new');""")
+
+
+def test_the_first_copy_does_not_come_from_the_browser_cache():
+    worker("""let asked;network=async(u,o)=>{asked=o;return page('new')};let done;on.install({waitUntil:p=>done=p});await done;
+      assert.equal(asked&&asked.cache,'no-store');""")
