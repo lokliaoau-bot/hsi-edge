@@ -66,7 +66,7 @@ def test_example_3_half_day_moves_the_ranking_day_but_not_the_exit():
     assert len(found) == 159 and days[found[0][0]] == pd.Timestamp('2011-01-05')
     assert [exit for _, exit in found] == list(range(x01.FIRST + 20, len(days), 20))
     moved = [(str(days[exit - 20].date()), str(days[t].date())) for t, exit in found if exit - t != 20]
-    assert moved == [('2014-12-30', '2015-01-02')]
+    assert moved == [('2011-02-02', '2011-02-07'), ('2014-12-30', '2015-01-02')]
     assert not any(days[t] in half or days[t + 1] in half for t, _ in found)
     assert max(exit for _, exit in found) < len(days) and all(b[0] >= a[1] for a, b in zip(found, found[1:]))    # no overlap
 
@@ -74,7 +74,7 @@ def test_example_3_half_day_moves_the_ranking_day_but_not_the_exit():
 def test_locked_period_starts_again_from_its_own_first_day():
     days = sessions(x01.START, '2026-12-23')
     p = x01.make_panel({'S': bars(10., days)}, days)
-    found = x01.ranking_days(days, half_days(), x01.first_day(p, 'test'))
+    found = x01.calendar_of(x01.X01, p, half_days(), 'test')
     assert len(found) == 36 and days[found[0][0]] == pd.Timestamp('2024-01-02') and days[found[-1][1]] <= days[-1]
 
 
@@ -90,8 +90,8 @@ def test_example_4_nothing_after_the_ranking_day_changes_the_queue(future):
         later = suspend(p, slice(t + 1, None), slice(None))
     (ok, sigma), (ok2, sigma2) = x01.eligible(p, t), x01.eligible(later, t)
     assert ok.sum() == 40 and (ok == ok2).all() and np.array_equal(sigma, sigma2)
-    before, after = x01.scores(p, t, ok), x01.scores(later, t, ok2)
-    for name in x01.VARIANTS:
+    before, after = x01.price_queues(p, t, ok), x01.price_queues(later, t, ok2)
+    for name in x01.X01.variants:
         assert all(np.array_equal(a, b) for a, b in zip(before[name], after[name]))
 
 
@@ -123,14 +123,14 @@ def test_example_6_a_stock_that_never_trades_again_is_a_valuation_not_a_sale():
 @pytest.mark.parametrize('place,counted_as', [('front', -1.), ('back', 0.)])
 def test_example_6_cautious_calculation(monkeypatch, place, counted_as):
     p = panel()
-    t, exit = x01.ranking_days(p.days, half_days(), x01.FIRST)[1]
-    who, pct = x01.scores(p, t, x01.eligible(p, t)[0])['V1']
+    t, exit = x01.ranking_days(p.days, half_days(), x01.FIRST)[2]
+    who, pct = x01.price_queues(p, t, x01.eligible(p, t)[0])['V1']
     stock = who[np.argmax(pct) if place == 'front' else np.argmin(pct)]
     seen, measure = [], x01.measure
     monkeypatch.setattr(x01, 'measure', lambda pct, r, sigma, bought: seen.append(r) or measure(pct, r, sigma, bought))
-    rows, _ = x01.periods(suspend(p, slice(t + 11, None), stock), half_days(), 'dev')
-    assert rows['V1'][1]['stuck'] == 1 and rows['V1'][1]['b'] != rows['V1'][1]['b_cautious']
-    plain, cautious = seen[6], seen[7]                                 # 3 variants x (plain, cautious) in the first period
+    rows, _ = x01.periods(x01.X01, suspend(p, slice(t + 11, None), stock), half_days(), 'dev')
+    assert rows['V1'][2]['stuck'] == 1 and rows['V1'][2]['b'] != rows['V1'][2]['b_cautious']
+    plain, cautious = seen[12], seen[13]                               # 3 variants x (plain, cautious) in each earlier period
     assert np.flatnonzero(plain != cautious).tolist() == [list(who).index(stock)]
     assert cautious[list(who).index(stock)] == counted_as
 
@@ -182,17 +182,17 @@ def test_scores_are_what_the_registration_says():
     fall = -(close.iloc[t] / close.iloc[t - 5] - 1)
     pct = lambda s: (s.rank() - 1) / 39
     want = dict(V1=pct(near.iloc[t]), V2=pct(busy), V3=pct(((pct(near.iloc[t - 5]) + pct(fall)) / 2).round(9)))        # equal means share a place
-    got = x01.scores(p, t, np.ones(40, bool))
-    for name in x01.VARIANTS:
+    got = x01.price_queues(p, t, np.ones(40, bool))
+    for name in x01.X01.variants:
         assert got[name][0].tolist() == list(range(40)) and np.allclose(got[name][1], want[name])
 
 
 def test_a_stock_leaves_only_the_queue_whose_number_is_missing():
     p, t = panel(), 300
     q = suspend(suspend(p, t - 5, 7), [t - 2, t - 3], 8)
-    got = x01.scores(q, t, np.ones(40, bool))
-    assert [7 in got[v][0] for v in x01.VARIANTS] == [True, True, False]
-    assert [8 in got[v][0] for v in x01.VARIANTS] == [True, False, True]
+    got = x01.price_queues(q, t, np.ones(40, bool))
+    assert [7 in got[v][0] for v in x01.X01.variants] == [True, True, False]
+    assert [8 in got[v][0] for v in x01.X01.variants] == [True, False, True]
     assert got['V3'][1].max() == 1 and len(got['V3'][1]) == 39                    # percentiles within its own 39 stocks
 
 
@@ -249,7 +249,7 @@ def records(b, x=.02, period='dev', **more):
 
 
 def judged(period='dev', **variants):
-    return x01.judge(variants, dict.fromkeys(variants, 0), period)
+    return x01.judge(x01.X01, variants, dict.fromkeys(variants, 0), period)
 
 
 GOOD = .05 + .1 * np.tile([1., -1], 75)                                # 150 periods, t about 6
@@ -305,14 +305,14 @@ def runner():
 
 
 def test_finds_a_planted_edge_and_no_edge_where_there_is_none(runner):
-    planted = x01.evaluate(runner.demo_panel('dev', edge=.02), half_days(), 'dev')
+    planted = x01.evaluate(x01.X01, runner.demo_panel('dev', edge=.02), half_days(), 'dev')
     v = planted['variants']['V1']
     assert planted['selected'] == 'V1' and v['informative'] and v['plain']['x']['mean'] == pytest.approx(.02, abs=.006)
-    nothing = x01.evaluate(runner.demo_panel('dev', seed=2), half_days(), 'dev')       # of seeds 1-120 without any edge, one passes: 1
+    nothing = x01.evaluate(x01.X01, runner.demo_panel('dev', seed=2), half_days(), 'dev')       # of seeds 1-120 without any edge, one passes: 1
     assert nothing['selected'] is None and all(abs(v['plain']['x']['mean']) < .005 for v in nothing['variants'].values())
-    words = x01.plain_summary(nothing)
+    words = x01.plain_summary(x01.X01, nothing)
     assert '没有足够证据' in words and '没有优势' not in words and '买入' not in words
-    again = x01.judge({k: v['periods'] for k, v in planted['variants'].items()}, {k: v['skipped'] for k, v in planted['variants'].items()}, 'dev')
+    again = x01.judge(x01.X01, {k: v['periods'] for k, v in planted['variants'].items()}, {k: v['skipped'] for k, v in planted['variants'].items()}, 'dev')
     assert again['selected'] == 'V1' and again['variants'] == planted['variants']
 
 
@@ -321,5 +321,35 @@ def test_too_few_periods_stop_before_any_return(monkeypatch):
     late = days[days >= '2014-01-01']
     p = x01.make_panel({f'S{j}': bars(50 * np.exp(.02 * np.random.default_rng(j).standard_normal(len(late)).cumsum()), late) for j in range(35)}, days)
     monkeypatch.setattr(x01, 'outcomes', lambda *a: pytest.fail('a return was computed'))
-    with pytest.raises(x01.TooFewPeriods, match='不计算收益'):
-        x01.evaluate(p, half_days(), 'dev')
+    with pytest.raises(ValueError, match='不计算收益'):
+        x01.evaluate(x01.X01, p, half_days(), 'dev')
+
+
+@pytest.mark.parametrize('usable,early,ok', [(140, 67, True), (139, 67, False), (140, 59, False), (140, 81, False)])
+def test_coverage_limits(usable, early, ok):
+    assert x01.enough(x01.X01, dict(usable=usable, before_2018=early), 'dev') == ok
+    assert [x01.enough(x01.X01, dict(usable=n, before_2018=0), 'test') for n in (30, 29)] == [True, False]
+
+
+# ---- the sentence for the owner -------------------------------------------------------------------
+
+def told(period='dev', final=None, **variants):
+    res = dict(judged(period, **variants), coverage=dict(usable=150, fewest=50, most=60))
+    return x01.plain_summary(x01.X01, res, final)
+
+
+def test_one_period_is_never_called_a_result():
+    words = told(V1=records(GOOD))
+    assert '只过一期还不是结论' in words and '先问用户' in words
+    assert not any(claim in words for claim in ('够付成本', '成立', '有信息', '买入'))
+
+
+def test_a_failed_locked_test_is_missing_evidence_not_a_disproof():
+    words = told('test', dict(informative=False, pays=False), V1=records(-GOOD[:30], period='test'))
+    assert '没有足够证据' in words and '不成立' not in words and '没有优势' not in words
+    assert '不够付成本，不能当买入提示' in told('test', dict(informative=True, pays=False), V1=records(GOOD[:30], period='test'))
+
+
+def test_too_few_periods_are_called_untestable():
+    words = told(V1=records(GOOD[:100]))
+    assert '没法检验' in words and '20 天里' not in words

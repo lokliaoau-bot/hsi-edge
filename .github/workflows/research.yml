@@ -7,10 +7,10 @@ on:
   workflow_dispatch:
     inputs:
       study:
-        description: "X01 = 全部股票排队比较；H07 = 趋势离场（已结束，没有变体通过）"
+        description: "X01 = 全部股票排队比较；X02 = 空头仓位；H07 = 趋势离场（已结束，没有变体通过）"
         required: true
         type: choice
-        options: [X01, H07]
+        options: [X01, X02, H07]
       period:
         description: "coverage = 只数股票，不算收益（X01 先跑这个）；dev = 开发期；test = 锁定检验期（每个假设只能跑一次，要先问用户）"
         required: true
@@ -54,7 +54,7 @@ jobs:
           DEV_RUN_ID: ${{ inputs.dev_run_id }}
         run: |
           case "$STUDY" in
-            X01) python research/x01_rank.py --period "$PERIOD" --reason "$REASON" --dev-run-id "$DEV_RUN_ID" ;;
+            X01|X02) python research/x01_rank.py --study "$STUDY" --period "$PERIOD" --reason "$REASON" --dev-run-id "$DEV_RUN_ID" ;;
             H07) python research/h07_exits.py --period "$PERIOD" --refresh --reason "$REASON" --dev-run-id "$DEV_RUN_ID" ;;
             *) echo "没有这个实验：$STUDY"; exit 2 ;;
           esac
@@ -64,7 +64,7 @@ jobs:
           name: ${{ inputs.study }}-${{ inputs.period }}
           path: |
             research/results/H07-*.json
-            research/results/X01-*.json
+            research/results/X0*.json
             research/results/unregistered-*.json
             research/TRIALS.csv
           if-no-files-found: ignore
