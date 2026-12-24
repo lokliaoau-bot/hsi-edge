@@ -8,7 +8,7 @@ import os
 import numpy as np
 import pandas as pd
 from .hkex import hsi_close, ReportMismatch, ReportUnavailable
-from .strategy import clean, numeric_bars, validate_session_keys
+from .strategy import by_session, clean, numeric_bars
 from .calendar import sessions,last_completed,half_days
 ROOT=Path(__file__).resolve().parents[1]
 BENCHMARK='^HSI'
@@ -60,18 +60,6 @@ BASIS='dividend_adjusted_v1'  # OHLC x (Adj Close / Close); close_raw kept unadj
 PRICE_DECIMALS=4  # yfinance returns float32 noise (24.450001); HK ticks are >= 0.001
 
 
-def _normalize(raw, *, cutoff=None):
-    """Lower-case columns; Hong Kong calendar dates as a naive, sorted, unique index."""
-    f=raw.copy(); f.columns=[str(c).lower() for c in f.columns]
-    f.index=pd.to_datetime(f.index,errors='raise')
-    if f.index.tz is not None: f.index=f.index.tz_convert('Asia/Hong_Kong').tz_localize(None)
-    f.index=f.index.normalize().rename(None)
-    if cutoff is not None:
-        f = f.loc[f.index.isna() | (f.index <= cutoff)]
-    validate_session_keys(f)
-    return f.sort_index()
-
-
 def adjust_dividends(raw):
     """Back-adjust OHLC for cash dividends with Yahoo's Adj Close / Close ratio.
 
@@ -80,7 +68,7 @@ def adjust_dividends(raw):
     an ex-date (the latest bar keeps factor 1), so price ratios inside any window that does
     not cross an ex-date are unchanged. Turnover keeps using close_raw.
     """
-    f=_normalize(raw)
+    f=by_session(raw)
     if 'adj close' not in f: raise ValueError('行情缺少 Adj Close，无法做分红复权')
     f=numeric_bars(f[['open','high','low','close','volume','adj close']])
     close, adj = f.close, f['adj close']
@@ -210,7 +198,7 @@ def _retry_stock_daily(history, raw, validated, expected):
     overlap_required = planned[planned <= previous][-DAILY_RETRY_OVERLAP:]
     if len(overlap_required) != DAILY_RETRY_OVERLAP or not overlap_required.isin(validated.index).all():
         raise ValueError('原日线近邻不足，无法核对复权口径')
-    recent = _normalize(history(start=start.date().isoformat(),
+    recent = by_session(history(start=start.date().isoformat(),
                                 end=(expected + pd.Timedelta(days=1)).date().isoformat(),
                                 interval='1d', auto_adjust=False, actions=False,
                                 raise_errors=True, timeout=15))
@@ -332,7 +320,7 @@ def _live_prices(ticker, refresh, expected, db):
         import yfinance as yf
         end=(expected+pd.Timedelta(days=1)).date().isoformat()
         history = yf.Ticker(ticker).history
-        raw=_normalize(history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15))
+        raw=by_session(history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15))
         if len(raw) and raw.index[-1]>expected:
             raise ValueError(f'{ticker}：数据源返回晚于 {expected.date()} 的行情，拒绝混用不同时点快照')
         f=clean(adjust_dividends(raw))
@@ -422,7 +410,7 @@ def get_history(ticker, cutoff, mode='live', refresh=False, *, db_path=None):
     import yfinance as yf
     end=(cutoff+pd.Timedelta(days=1)).date().isoformat()
     raw=yf.Ticker(ticker).history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15)
-    raw=_normalize(raw, cutoff=cutoff)                  # cut first: later rows never reach any check
+    raw=by_session(raw, cutoff=cutoff)                  # cut first: later rows never reach any check
     if raw.empty: raise StaleDataError(f'{ticker}：{cutoff.date()} 以前没有行情')
     f=clean(adjust_dividends(raw))
     if f.empty: raise StaleDataError(f'{ticker}：{cutoff.date()} 以前没有可用行情')

@@ -40,10 +40,22 @@ def inside_band(value, low, high):
     return bool(np.isfinite(value) and low - eps <= value <= high + eps)
 
 
-def validate_session_keys(f):
-    """Reject ambiguous daily records. Only the source can resolve conflicting revisions."""
+def by_session(frame, cutoff=None):
+    """Lower-case columns; Hong Kong calendar dates as a naive, sorted, unique index.
+
+    Ambiguous daily records are refused: only the source can resolve conflicting revisions.
+    Rows after `cutoff` are dropped first, so that they can never fail a check."""
+    f = frame.copy()
+    f.columns = [str(c).lower() for c in f.columns]
+    f.index = pd.to_datetime(f.index, errors="raise")
+    if f.index.tz is not None:
+        f.index = f.index.tz_convert("Asia/Hong_Kong").tz_localize(None)
+    f.index = f.index.normalize().rename(None)
+    if cutoff is not None:
+        f = f.loc[f.index.isna() | (f.index <= cutoff)]
     if f.index.hasnans or not f.index.is_unique or not f.columns.is_unique:
         raise ValueError('missing or duplicate trading date / duplicate price column')
+    return f.sort_index()
 
 
 def numeric_bars(frame):
@@ -56,14 +68,7 @@ def numeric_bars(frame):
 
 
 def clean(frame):
-    f = frame.copy()
-    f.columns = [str(c).lower() for c in f.columns]
-    f.index = pd.to_datetime(f.index, errors="raise")
-    if f.index.tz is not None:
-        f.index = f.index.tz_convert("Asia/Hong_Kong").tz_localize(None)
-    f.index = f.index.normalize()
-    validate_session_keys(f)
-    f = f.sort_index()
+    f = by_session(frame)
     cols = ['open','high','low','close','volume']
     # close_raw: unadjusted close kept beside dividend-adjusted OHLC (live data); est_bar: repaired placeholder.
     extra = [c for c in ('close_raw',) if c in f.columns]
