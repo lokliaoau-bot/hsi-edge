@@ -249,7 +249,7 @@ function header(){const m=D.meta;$('modeBadge').textContent=m.mode==='live'?'真
  return state;
 }
 function updateFreshness(){const before=snapshotState;snapshotState=header();
- if(before!==null&&before!==snapshotState){today();if($('v-stock').classList.contains('on'))stock()}}
+ if(before!==null&&before!==snapshotState){today();if($('v-stock').classList.contains('on'))stock(true)}}
 // A page opened from the home screen can stay in memory for days. Ask the site for its version; when the reader comes back
 // to the page, load the new one at once (one try per version, and not over something being typed). Otherwise only say so.
 async function checkVersion(back){if(!location.protocol.startsWith('http')||navigator.onLine===false)return;
@@ -441,7 +441,7 @@ function story(r){const L=r.side==='LONG',w=waiting(r),miss=ks=>ks.filter(g=>r.g
   li(!w&&!rest.length,'大方向和风险',w?'等上面几步完成再检查。':rest.length?lack(rest):`20 日均线往${L?'上':'下'}走，近 20 天比恒指${more(r.rs20)}，止损距离 ${pct(r.stop_pct)}，合适。`))}
 function checks(r){const L=r.side==='LONG';return h('details',{class:'small'},h('summary',{},`逐条看 ${TOTAL} 项条件`),h('ul',{class:'checks'},Object.entries(CHECK).map(([g,t])=>r.gates.includes(g)?h('li',{class:'no'},t[L?2:3],h('span',{class:'muted'},'：'+(D.gates_zh[g]||g))):h('li',{},t[L?0:1]))),h('p',{class:'muted'},term('分数',TIP.score),` ${r.score}/100。新闻、财报和券商能不能做空，都没有检查。`))}
 
-function stock(){const t=S.ticker||(D.rank.find(r=>r.state==='READY')||D.rank.find(r=>r.state==='WATCH')||D.rank[0]||{}).ticker;S.ticker=t;
+function stock(keep){const t=S.ticker||(D.rank.find(r=>r.state==='READY')||D.rank.find(r=>r.state==='WATCH')||D.rank[0]||{}).ticker;S.ticker=t;
  const rank={READY:0,WATCH:1,NO_SETUP:2},rows=D.rank.filter(x=>x.ticker===t).sort((a,b)=>rank[a.state]-rank[b.state]||b.score-a.score);
  const r=rows[0],st=D.stocks[t],show=on=>['chartCard','sizer','history','sigCard'].forEach(id=>$(id).style.display=on?'':'none');
  $('stockSearch').value='';put($('stockMiss'));
@@ -459,7 +459,7 @@ function stock(){const t=S.ticker||(D.rank.find(r=>r.state==='READY')||D.rank.fi
   held.length?h('div',{class:'card'},h('h2',{},'之前的信号，现在怎么样了？'),seenUntil(),held.map(x=>followRow(x,false)),caution(null,'这是规则的记录，不是买卖建议。')):null);
  const mark=r.side==='LONG'?'突破价':'跌破价';
  spanChips();drawChart(st,r.state==='READY'?[['参考目标',r.target],[mark,r.anchor],['止损',r.stop]]:open?[['目标',open.target],['进场价',open.entry],['止损',open.stop]]:r.state==='WATCH'?[[mark,r.anchor]]:[]);
- priceTable(b);sizer(r,st);pastTrades(st);rawRecords(st)}
+ priceTable(b);if(!(keep&&typed))sizer(r,st);pastTrades(st);rawRecords(st)}
 
 function priceTable(b){const days=b.d.map((d,k)=>k).slice(-20).reverse();put($('priceTable'),h('table',{},h('thead',{},h('tr',{},['日期','收盘','涨跌','开盘','最高','最低','成交(万股)'].map(c=>h('th',{},c)))),h('tbody',{},days.map(k=>h('tr',{},h('td',{},b.d[k].slice(5)),h('td',{},fmt(b.c[k])),h('td',{class:b.c[k]>=b.c[k-1]?'up':'down'},k?change(b.c[k]/b.c[k-1]-1):'—'),b.est[k]?h('td',{colspan:4,class:'muted'},'半日市，只有收盘价是真的'):[b.o,b.h,b.l].map(v=>h('td',{},fmt(v[k]))),b.est[k]?null:h('td',{},Math.round((b.v[k]||0)/10).toLocaleString()))))),h('p',{class:'muted'},'价格已扣除分红的影响，除息日以前的价格会比当时的报价低一点。'))}
 function rawRecords(st){const sig=[...st.signals].reverse();
@@ -483,7 +483,7 @@ function positionEstimate(E,R,P,X,L,feeBps,slipBps){
  if(units*per>riskBudget||units*notionalPer>E)units-=L;
  return {units:Math.max(0,units),per,entryFill,side};
 }
-let typed=false;   // the reader has put own numbers into the calculator
+let typed=false;   // the reader has put own prices into the calculator: the market opening must not wipe them (it is when they are typed)
 function sizer(r,st){typed=false;const box=$('sizer');const entry0=planIsDated()?st.bars.raw[st.bars.raw.length-1]:null;const stop0=planIsDated()&&r.state==='READY'&&r.stop&&r.close&&entry0>0? r.stop*entry0/r.close:null;
  const eq=h('input',{type:'number',inputmode:'decimal',value:S.equity||100000,min:1}),rk=h('input',{type:'number',inputmode:'decimal',value:S.risk||0.3,step:0.05,min:0.01,max:5}),en=h('input',{type:'number',inputmode:'decimal',value:entry0??'',step:'any'}),sp=h('input',{type:'number',inputmode:'decimal',value:stop0==null?'':+stop0.toFixed(3),step:'any',placeholder:'先定一个止损价'}),lot=h('input',{type:'number',inputmode:'numeric',value:r.board_lot??'',min:1,step:1}),out=h('div',{class:'plain',style:'margin-top:10px'});
  const calc=()=>{const E=+eq.value,R=+rk.value/100,P=+en.value,X=+sp.value,L=+lot.value;
@@ -495,7 +495,7 @@ function sizer(r,st){typed=false;const box=$('sizer');const entry0=planIsDated()
   put(out,units>0?h('span',{},side===1?'最多买 ':'最多做空 ',h('b',{},`${units/L} 手（${units.toLocaleString()} 股）`),`，约 ${money(units*entryFill)}。打到止损约亏 ${money(units*per)}（含手续费），不超过你定的 ${money(cap)}。`)
    :h('span',{class:'warn'},one>cap?`一手打到止损就约亏 ${money(one)}，超过你定的 ${money(cap)}。买不了就放过，不要为了买而多冒险。`:`本金不够买一手（一手约 ${money(entryFill*L)}）。`),
    goal>0?h('div',{class:'small muted',style:'margin-top:6px'},`照规则，${fmt(P)} ${side===1?'买入':'做空'}的目标价是 ${fmt(goal)}。把实际成交价填进“进场价”，目标会跟着变。`):null)};
- [eq,rk,en,sp,lot].forEach(i=>i.addEventListener('input',()=>{typed=true;calc()}));
+ [eq,rk,en,sp,lot].forEach(i=>i.addEventListener('input',()=>{typed=typed||i!==eq&&i!==rk;calc()}));
  put(box,h('h2',{},stop0&&r.side==='SHORT'?'最多能做空多少？':'最多能买多少？'),h('p',{class:'small muted'},'先想好这笔最多亏多少，再倒推能买几手。不会下单。'),
   h('div',{class:'plan'},h('label',{},h('span',{},'你的本金（港元）'),eq),h('label',{},h('span',{},'这笔最多亏本金的 %'),rk),h('label',{},h('span',{},'进场价'),en),h('label',{},h('span',{},'止损价'),sp),h('label',{},h('span',{},'一手几股（请核实）'),lot)),out,
   h('details',{class:'small muted'},h('summary',{},'怎么算的，有什么没算'),'按止损在进场价的哪一边判断买入还是做空。算了单边手续费和不利滑点，没算融资、借券、汇率；做空只估成交金额，不代表够保证金。股价跳空时会亏得比这里多，这不是亏损上限。'));calc()}

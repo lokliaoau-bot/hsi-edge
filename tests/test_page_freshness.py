@@ -4,7 +4,7 @@ import pytest
 
 import build_site
 from edge.calendar import half_days
-from test_phone_page import CLOSED, EVENING, demo, live, phone  # noqa: F401  (fixtures)
+from test_phone_page import CLOSED, EVENING, OPEN, demo, live, phone  # noqa: F401  (fixtures)
 
 LOOK = """go('#stock-0700');const f=$('freshness');
 return{note:f.seen.trim(),alarm:f.className==='alarm',link:f.all(e=>e.tag==='a').length,head:$('headline').all(e=>e.classList.contains('answer'))[0].seen.trim(),follow:seen('follow'),setup:seen('setup')}"""
@@ -68,3 +68,14 @@ def test_age_beyond_the_calendar_in_the_page_is_still_an_alarm(aged, phone):
 def test_open_page_notices_the_second_missed_close_by_itself(aged, phone):
     first, second = phone(aged, "const a=seen('freshness');at('2026-12-28T12:00:00Z');return[a,seen('freshness')]", now='2026-12-28T02:00:00Z')
     assert '停更了' not in first and '停更了' in second
+
+
+def test_market_opening_does_not_wipe_own_prices_from_the_calculator(aged, phone):
+    """At the open the page turns to history and drew the calculator anew, just when the reader types the price really paid."""
+    box = "const box=()=>$('sizer').all(e=>e.tag==='input').map(e=>e.value);go('#stock-0700');const type=(i,v)=>{const e=$('sizer').all(e=>e.tag==='input')[i];e.value=v;e.fire('input')};"
+    kept, text, setup = phone(aged, box + f"type(2,'101.5');type(3,'96');at('{OPEN}');return[box(),seen('sizer'),seen('setup')]")
+    assert kept[2:4] == ['101.5', '96'] and '照规则，101.50 买入的目标价是 118.00' in text and '历史参考计划' in setup
+    # Prices the page had filled in are old now and still go, also when only the capital was changed.
+    assert phone(aged, box + f"type(0,'50000');at('{OPEN}');return box()")[2:4] == ['', '']
+    # Another stock starts with its own prices.
+    assert phone(aged, box + "type(2,'101.5');go('#stock-9988');return box()")[2] != '101.5'
