@@ -283,6 +283,14 @@ def _official_bars(raw, ticker, official):
     return filled, 'BAR_WITHOUT_OPEN' if one_price else 'BAR', None
 
 
+def _was_not_final(cached, ticker, official):
+    """Whether HKEX's report, published since the snapshot was stored, has other numbers for its newest day."""
+    if official is None or ticker == BENCHMARK:
+        return False
+    quote = official(cached.index[-1]).get(int(ticker[:-3]))
+    return bool(quote and quote['volume'] and disagreement(cached.iloc[-1], quote))
+
+
 # Yahoo sometimes drops the most recent finished daily row from long-range requests.
 # A fresh, differently ranged DAILY request can recover it without fabricating OHLCV or
 # changing the adjustment basis. Keep this out of the research reader.
@@ -433,7 +441,7 @@ def _live_prices(ticker, refresh, expected, db, official=None):
                 except (ValueError, KeyError, TypeError):
                     f=pd.DataFrame()  # invalid cached snapshot: try a fresh download, never fall back
                 # Only validated rows are ever stored, so a row that no longer validates is damage: refetch.
-                if (len(f)==len(cached) and f.index[-1]==expected
+                if (len(f)==len(cached) and f.index[-1]==expected and not _was_not_final(cached, ticker, official)
                         and f.index.isin(sessions(f.index[0],expected)).all()
                         and (ticker != BENCHMARK or f.index.equals(sessions(cached.index[0], expected)))):
                     if ticker != BENCHMARK: f = _since_listing(f)
