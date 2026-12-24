@@ -174,7 +174,7 @@ const money=v=>v==null||!isFinite(v)?'—':Math.round(v).toLocaleString('zh-CN')
 const more=(v,up='强',down='弱')=>(v>=0?up:down)+' '+pct(Math.abs(v));
 const STATE={READY:'信号出现',WATCH:'还在等',NO_SETUP:'没有信号'};
 const SIDE={LONG:'买入',SHORT:'卖出'};
-const EXIT={STOP:'碰到止损价',STOP_GAP:'开盘直接跳过止损价',TARGET:'到了目标价',TIME:'拿满天数',DEFERRED_TIME:'拿满天数（停牌后）'};
+const EXIT={UNKNOWN_EXIT_OPEN:'该离场了，但价格没法确认',STOP:'碰到止损价',STOP_GAP:'开盘直接跳过止损价',TARGET:'到了目标价',TIME:'拿满天数',DEFERRED_TIME:'拿满天数（停牌后）'};
 const AUDIT={OVERLAP:'已有持仓，跳过',STOP_DISTANCE:'按开盘价算，止损太近或太远（要在 1.5–6%）',ENTRY_GAP:'开盘价跳得太多（超过 3%）',SUSPENDED_ENTRY:'进场日停牌',ESTIMATED_ENTRY_BAR:'进场日是半日市，没有真实开盘价',UNKNOWN_ENTRY_OPEN:'数据源给的进场日开盘价不对，没法算成交价',UNKNOWN_EXIT_OPEN:'该离场那天的开盘价不对，没法结算',MISSING_ENTRY_BAR:'进场日缺行情',MISSING_HELD_BAR:'持仓中缺行情，无法结算',INVALID_ENTRY_BAR:'进场日行情数据异常，无法确认成交',INVALID_HELD_BAR:'持仓中行情数据异常，无法可靠结算',END_OF_DATA:'还在持仓中（未平仓）',UNRESOLVED_POSITION:'前一笔未了结，暂停',AWAITING_NEXT_SESSION:'等下一个交易日开盘',BEFORE_START:'早于起始日',INVALID_SIGNAL:'信号无效',INVALID_PRICE:'价格无效',INVALID_TARGET:'目标无效',NO_NEXT_SESSION:'没有下一交易日'};
 const STATUS={SKIPPED:'跳过',UNRESOLVED:'未了结',PENDING:'待执行'};
 // The conditions of the rule: [met (buy), met (sell), missing (buy), missing (sell)]. Thresholds are in gates_zh.
@@ -366,9 +366,10 @@ function signalCard(r){const k=streak(r),L=r.side==='LONG';
 
 // Earlier signals, as if every one had been followed by the rule (same simulation as the track record).
 function followRow(x,named){const L=x.side==='LONG',P=D.meta.plan,did=L?'买入':'做空',undo=L?'卖出':'买回',isNew=x.exit_date===D.meta.data_date;
- const title=x.status==='HELD'?'还拿着':x.status==='SKIPPED'?`没${did}`:isNew?`该${undo}了`:`${zhDay(x.exit_date)}已${undo}`;
+ const title=x.status==='HELD'?'还拿着':x.status==='SKIPPED'?`没${did}`:isNew||x.status==='UNSETTLED'?`该${undo}了`:`${zhDay(x.exit_date)}已${undo}`;
  const text=unsure(x)?`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}，${zhDay(x.until)}收盘时还拿着（第 ${x.sessions} 天）。${zhDay(D.meta.data_date)}的价格没法确认，有没有${L?'跌到':'涨到'} ${fmt(x.stop)} 或${L?'涨到':'跌到'} ${fmt(x.target)} 还不知道，请自己看一眼行情。`+(x.sessions>=P.days-1?`照规则，这天收盘前也该${undo}。`:'')
   :x.status==='HELD'?`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}，已经第 ${x.sessions} 天（最多 ${P.days} 天）。`+(overdue(x)?`${zhDay(D.meta.data_date)}看不出有没有成交（停牌，或者只开半天），所以改成下次有成交时一开盘就${undo}，不管赚亏。`:`${L?'跌到':'涨到'} ${fmt(x.stop)} 或${L?'涨到':'跌到'} ${fmt(x.target)} 就${undo}。`)+(lastDay(x)?`都没碰到，${zhDay(nextDay())}${nextIsHalf()?'（只开半天）':''}收盘前也要${undo}，不管赚亏。`:'')
+  :x.status==='UNSETTLED'?`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}。${zhDay(x.exit_date)}照规则该${undo}了（止损价 ${fmt(x.stop)}），但数据源给的开盘价不对，没法确认是什么价，所以这一次不算进战绩。`
   :x.status==='SKIPPED'?`${zhDay(x.signal_date)}的${SIDE[x.side]}信号，${zhDay(x.entry_date)}没${did}：${AUDIT[x.reason]||x.reason}。`
   :`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}，${zhDay(x.exit_date)}${EXIT[x.reason]||x.reason}，按 ${fmt(x.exit)} ${undo}。`;
  return h('div',{class:'past'},h('div',{class:'line'},h('div',{},h('span',{class:L?'up':'down'},L?'▲ ':'▼ '),named?h('a',{href:link(x.ticker),style:'color:inherit'},h('b',{},nameAt(x.ticker)),h('span',{class:'cd'},x.ticker.replace('.HK',''))):h('b',{},SIDE[x.side]+'信号')),
@@ -608,8 +609,8 @@ function about(){const m=D.meta,v=(D.research[planKey()]||{}).verdict||{title:'�
 /** The latest bars against HKEX's own daily report; null when nothing was compared (demo, older data). */
 function officialText(o){if(!o||o.checked===undefined)return null;
  if(!o.checked)return '港交所官方日报还没出或读不到，这次没核对';
- const names={high:'最高价',low:'最低价',volume:'成交量'},odd=Object.entries(o.differ||{}),full=o.checked-(o.close_only||0);
- return `恒指和 ${o.checked} 只股票的收盘价，和港交所官方日报一致。`+(full?`最高价、最低价和成交量核对了 ${full} 只，`+(odd.length?`${odd.length} 只有出入：`+odd.map(([t,f])=>`${t}（${f.map(k=>names[k]||k).join('、')}）`).join('、')+'。':'也都一致。'):'')+(o.close_only?`另外 ${o.close_only} 只当天数据源没有给成交量，最高、最低价和成交量没法核对。`:'')}
+ const full=o.checked-(o.close_only||0);
+ return (full?`恒指收盘，和 ${full} 只股票的收盘价、最高价、最低价、成交量，都和港交所官方日报一致。`:'')+(o.close_only?`${o.close_only} 只当天只有收盘价，收盘价和官方一致，最高价、最低价和成交量没法核对。`:'')}
 
 function route(){const hs=location.hash.slice(1)||'radar';let [v,arg]=hs.startsWith('stock-')?['stock',hs.slice(6)+'.HK']:hs.split('/');  // #stock-0700 (old #stock/0700.HK still works)
  if(!['radar','sector','stock','research','about'].includes(v))v='radar';

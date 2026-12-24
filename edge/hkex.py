@@ -4,7 +4,7 @@ The index close can fill a session Yahoo left blank (edge/data.py). Stock quotes
 rows, never written into the price history."""
 import html
 import re
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 from .calendar import half_days
 
@@ -78,10 +78,9 @@ def _value(text):
     """A printed number; None for "-" and "N/A"."""
     if text in ('-', 'N/A'):
         return None
-    try:
-        return float(Decimal(text.replace(',', '')))
-    except InvalidOperation as exc:
-        raise ReportUnavailable(f'日报报价栏有无法识别的数字：{text}') from exc
+    if not re.fullmatch(r'\d[\d,]*(\.\d+)?', text):
+        raise ReportUnavailable(f'日报报价栏有无法识别的数字：{text}')
+    return float(text.replace(',', ''))
 
 
 def _parse_quotes(text, day, codes):
@@ -106,7 +105,9 @@ def _parse_quotes(text, day, codes):
             raise ReportUnavailable(f'日报里 {code} 出现两次')
         found[int(code)] = {k: _value(v) for k, v in dict(previous=previous, close=close, high=high, low=low,
                                                          volume=volume, turnover=turnover).items()}
-    return found
+    # A row that says "traded" without a usable price confirms nothing. The official close can lie outside the range.
+    return {c: q for c, q in found.items()
+            if q is None or not q['volume'] or (all(q[k] for k in ('close', 'high', 'low')) and q['low'] <= q['high'])}
 
 
 def stock_quotes(day, codes):
@@ -120,13 +121,17 @@ def stock_quotes(day, codes):
     return _parse_quotes(_read(day, enough), day, codes)
 
 
-def disagreement(bar, quote):
+# Yahoo's prices are 32-bit and rounded to 0.0001; the smallest price step is 0.04% of the price.
+# A late trade report may move the volume a little; 1% cannot turn a quiet day into a busy one.
+TOLERANCE = dict(close=1e-4, high=1e-4, low=1e-4, volume=.01)
+
+
+def disagreement(bar, quote, half_day=False):
     """What Yahoo's unadjusted bar of the day has wrong against the official quote: a list of field names.
 
-    `bar`: close, high, low, volume. High, low and volume are compared only when Yahoo has a volume: a half-day
-    placeholder repeats the close in every field."""
+    `bar`: close, high, low, volume. On a half-day Yahoo may print one price without a volume: then only the
+    close can be compared."""
     if quote is None or not quote['volume']:
         return ['traded'] if bar['volume'] > 0 else []
-    fields = ('close', 'high', 'low', 'volume') if bar['volume'] > 0 else ('close',)
-    # Yahoo's prices are 32-bit and rounded to 0.0001; the smallest price step is 0.04% of the price.
-    return [k for k in fields if not quote[k] or abs(bar[k] / quote[k] - 1) > 1e-4]
+    fields = ('close',) if half_day and bar['volume'] <= 0 else TOLERANCE
+    return [k for k in fields if abs(bar[k] / quote[k] - 1) > TOLERANCE[k]]

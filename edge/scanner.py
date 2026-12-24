@@ -22,7 +22,7 @@ class Scan:
     failed:list=field(default_factory=list)  # unexpected processing errors
     index_repairs:dict=field(default_factory=dict)  # session -> source of an HSI close Yahoo left blank
     no_volume:list=field(default_factory=list)  # latest bar shows no trade (volume 0; on a half-day also an unchanged close)
-    official:dict=field(default_factory=dict)  # latest bars against HKEX's daily report: checked, close_only, differ, unread
+    official:dict=field(default_factory=dict)  # latest bars against HKEX's daily report: checked, close_only, unread
     left_out:dict=field(default_factory=dict)  # features of stocks with a reason in errors: not scanned, but a position in them stays open
 
     @property
@@ -61,20 +61,23 @@ def official_quotes(date, close, u):
     except ReportUnavailable as e: return {},str(e)
 
 
+FIELDS_ZH=dict(close='收盘价',high='最高价',low='最低价',volume='成交量')
+
+
 def check_official(ticker, bars, quotes, official):
-    """Why the official report rules out the latest bar; None when it does not. Only a wrong close, or a trade that
-    never happened, stops the stock: other differences are counted."""
+    """Why the official report rules out the latest bar; None when it does not. Nothing it contradicts goes into a signal."""
     code=int(ticker[:-3])
     if code not in quotes: return None
-    quote,last,day=quotes[code],bars.iloc[-1],bars.index[-1].date()
+    quote,last,date=quotes[code],bars.iloc[-1],bars.index[-1]; half=date in half_days()
     raw=last.close_raw/last.close if 'close_raw' in bars else 1.
-    wrong=disagreement(dict(close=last.close*raw,high=last.high*raw,low=last.low*raw,volume=last.volume),quote)
-    if 'traded' in wrong: return f'港交所官方日报 {day} 没有成交，Yahoo 却有，当天的价格不采用'
-    if 'close' in wrong: return f'{day} 的收盘价和港交所官方日报不同（官方 {quote["close"]:g}，Yahoo {last.close*raw:.4g}），当天的价格不采用'
+    bar=dict(close=last.close*raw,high=last.high*raw,low=last.low*raw,volume=last.volume)
+    wrong=disagreement(bar,quote,half)
+    if 'traded' in wrong: return f'港交所官方日报 {date.date()} 没有成交，Yahoo 却有，当天的行情不采用'
+    if wrong: return (f'{date.date()} 的行情和港交所官方日报不同，不采用：'
+                      +'、'.join(f'{FIELDS_ZH[k]}官方 {quote[k]:,.10g}、Yahoo {bar[k]:,.6g}' for k in wrong))
     if quote is None or not quote['volume']: return None     # no trade in both: nothing to confirm
     official['checked']+=1
-    if last.volume<=0: official['close_only']+=1    # a half-day placeholder has no high, low or volume to compare
-    if wrong: official['differ'][ticker]=wrong
+    if last.volume<=0: official['close_only']+=1
     return None
 
 
@@ -118,7 +121,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
         # To the cent, an index never closes where it closed the day before: this is yesterday's price, not today's.
         raise StaleDataError(f'^HSI：{date.date()} 的收盘和前一个交易日完全相同，像是占位数据，不当作最新行情')
     quotes,unread=official_quotes(date,float(bench.close.iloc[-1]),u) if default_loader and mode=='live' else ({},None)
-    official=dict(checked=0,close_only=0,differ={},unread=unread) if default_loader and mode=='live' else {}
+    official=dict(checked=0,close_only=0,unread=unread) if default_loader and mode=='live' else {}
     fs={}; ss={}; errors={}; stale=[]; failed=[]; rows=[]; no_volume=[]; left_out={}; full_day=date not in half_days()
     for i,t in enumerate(selected):
         try:

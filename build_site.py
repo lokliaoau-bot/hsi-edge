@@ -129,6 +129,10 @@ def follow_up(f: pd.DataFrame, tr: pd.DataFrame) -> list[dict]:
         rows.append(dict(status='HELD', side=held['side'], signal_date=day(held['signal_date']), entry_date=day(held['entry_date']),
                          entry=entry, stop=num(held['stop'], 3), target=num(held['target'], 3), sessions=held['sessions'],
                          ret=num(side * (f.close.iloc[-1] / entry - 1))))
+    lost = tr.attrs['unsettled']
+    if lost and lost['date'] >= f.index[-RECENT:][0]:
+        rows.append(dict(status='UNSETTLED', side=lost['side'], signal_date=day(lost['signal_date']), entry_date=day(lost['entry_date']),
+                         entry=quote(lost['entry'], sign(lost['side'])), stop=num(lost['stop'], 3), exit_date=day(lost['date']), reason='UNKNOWN_EXIT_OPEN'))
     rows += [dict(status='SKIPPED', side=r.side, signal_date=day(r.signal_date), entry_date=day(r.entry_date), reason=r.reason)
              for r in tr.attrs['audit'].itertuples() if r.status == 'SKIPPED' and r.entry_date == last and r.reason != 'OVERLAP']
     return rows

@@ -122,14 +122,21 @@ def test_nothing_is_bought_at_an_unknown_open(held):
     assert t.empty and t.attrs['audit'].reason.tolist() == ['UNKNOWN_ENTRY_OPEN']
 
 
-@pytest.mark.parametrize('side, bar, exit', [
-    ('LONG', dict(open=96., high=97., low=94., close=96.), 94.),       # touched: it may have opened below the stop
-    ('LONG', dict(open=93., high=94., low=92., close=93.), 92.),       # the whole day below the stop
-    ('LONG', dict(open=116., high=117., low=94., close=116.), 94.),    # stop and target on one day: the stop counts
-    ('SHORT', dict(open=104., high=106., low=103., close=104.), 106.)])
-def test_a_stop_on_such_a_day_fills_at_the_worst_price(held, side, bar, exit):
+@pytest.mark.parametrize('side, bar', [
+    ('LONG', dict(open=96., high=97., low=94., close=96.)),            # touched: it may have opened below the stop
+    ('LONG', dict(open=93., high=94., low=92., close=93.)),            # the whole day below the stop
+    ('LONG', dict(open=116., high=117., low=94., close=116.)),         # stop and target on one day
+    ('SHORT', dict(open=104., high=106., low=103., close=104.))])
+def test_no_price_is_assumed_for_a_stop_on_such_a_day(held, side, bar):
+    """Codex on PR #23: "the worst price of the day" was a new execution rule, not a repair of the data."""
     t = held(5, side, **bar)
-    assert (t.reason.item(), t.exit.item()) == ('STOP', exit)
+    assert t.empty and t.attrs['audit'][['status', 'reason']].values.tolist() == [['UNRESOLVED', 'UNKNOWN_EXIT_OPEN']]
+    assert t.attrs['open'] is None and t.attrs['unsettled']['sessions'] == 5
+    f = pd.DataFrame(dict(close=100.), index=sessions('2026-06-01', '2026-06-08'))
+    row, = build_site.follow_up(f, t)
+    assert (row['status'], row['reason'], row['exit_date']) == ('UNSETTLED', 'UNKNOWN_EXIT_OPEN', '2026-06-08')
+    late = pd.DataFrame(dict(close=100.), index=sessions('2026-06-01', '2026-06-30'))
+    assert build_site.follow_up(late, t) == []                 # listed as long as a finished trade, then only in the audit
 
 
 def test_target_and_time_exits_do_not_need_the_open(held):

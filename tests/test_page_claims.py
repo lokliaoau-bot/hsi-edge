@@ -236,3 +236,12 @@ def test_an_unknown_open_is_named_as_the_reason(live, phone):
     stock['follow'] = [dict(status='SKIPPED', side='LONG', signal_date='2026-12-21', entry_date='2026-12-22', reason='UNKNOWN_ENTRY_OPEN')]
     text = phone(live, "go('#stock-0700');return seen('v-stock')")
     assert '数据源给的开盘价不对，没法判断' in text and '数据源给的进场日开盘价不对，没法算成交价' in text and '开 不明 高' in text
+
+
+def test_a_trade_that_ended_at_an_unknown_price_is_still_announced(live, phone):
+    """Codex on PR #23: the position vanished from the page, now and for good."""
+    live['stocks']['1088.HK']['follow'] = [dict(status='UNSETTLED', side='LONG', signal_date='2026-12-21', entry_date='2026-12-22', entry=99,
+                                               stop=94.5, exit_date=live['meta']['data_date'], reason='UNKNOWN_EXIT_OPEN')]
+    headline, first_page = phone(live, "return[seen('headline'),seen('follow')]")
+    assert '旧信号该离场了：' in headline and '该离场了，但价格没法确认' in headline
+    assert '该卖出了' in first_page and '没法确认是什么价，所以这一次不算进战绩' in first_page and 'undefined' not in first_page

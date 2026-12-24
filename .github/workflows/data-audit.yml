@@ -1,11 +1,11 @@
 # 行情体检：拿 Yahoo 的日线和港交所官方日报逐只核对，再用真实行情生成一次页面。只打印结果，不上线，不改任何数据或规则。
-# 在 Actions 里手动点 Run workflow，或改动体检脚本时自动跑。
+# 在 Actions 里手动点 Run workflow，或分支上改动体检脚本、读行情和核对的代码时自动跑。
 name: 行情体检
 on:
   workflow_dispatch:
   push:
     branches-ignore: [main]
-    paths: ['qa/data_audit.py', '.github/workflows/data-audit.yml']
+    paths: ['qa/data_audit.py', '.github/workflows/data-audit.yml', 'edge/data.py', 'edge/hkex.py', 'edge/scanner.py']
 permissions:
   contents: read
 jobs:

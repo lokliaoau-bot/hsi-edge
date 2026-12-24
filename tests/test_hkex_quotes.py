@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
+import build_site
 from edge import data, scanner
 from edge.hkex import ReportUnavailable, _parse_quotes, disagreement, stock_quotes
 from test_phone_page import demo, live, phone  # noqa: F401  (fixtures)
@@ -89,13 +90,32 @@ def test_the_download_stops_after_the_last_stock_wanted(monkeypatch):
 
 
 @pytest.mark.parametrize('change, wrong', [
-    ({}, []), (dict(close=100.1), ['close']), (dict(high=101.1), ['high']), (dict(volume=990), ['volume']),
-    (dict(high=100., low=100., volume=0), []),                 # half-day placeholder: only the close is real
-    (dict(high=100.2, low=100.2, close=100.2, volume=0), ['close'])])
+    ({}, []), (dict(close=100.1), ['close']), (dict(high=101.1), ['high']), (dict(volume=980), ['volume']),
+    (dict(volume=995), []),                                    # a late trade report
+    (dict(high=100., low=100., volume=0), ['high', 'low', 'volume'])])
 def test_disagreement_names_the_wrong_fields(change, wrong):
     quote = dict(close=100., high=101., low=99., volume=1000.)
     assert disagreement({**quote, **change}, quote) == wrong
-    assert 'close' in disagreement({**quote, **change}, {**quote, 'close': 0.})      # a printed zero is no price
+
+
+@pytest.mark.parametrize('close, wrong', [(100., []), (100.2, ['close'])])
+def test_a_half_day_placeholder_is_compared_at_the_close_only(close, wrong):
+    bar = dict(close=close, high=close, low=close, volume=0)
+    assert disagreement(bar, dict(close=100., high=101., low=99., volume=1000.), half_day=True) == wrong
+
+
+@pytest.mark.parametrize('old, new', [
+    ('360.60   360.40   350.20', '-        360.40   350.20'), ('360.60   360.40   350.20', '0.00     360.40   350.20'),
+    ('360.60   360.40   350.20', '360.60   360.40   370.20')])
+def test_a_row_without_usable_prices_confirms_nothing(old, new):
+    assert 700 not in _parse_quotes(REPORT.replace(old, new), DAY, [700])
+
+
+@pytest.mark.parametrize('word', ['NaN', 'Infinity', '1e5', '-3.2'])
+def test_only_plain_numbers_are_read(word):
+    """Codex on PR #23: float("NaN") passed, and a comparison with it found no difference."""
+    with pytest.raises(ReportUnavailable):
+        _parse_quotes(REPORT.replace('360.60   360.40   350.20', f'{word}   360.40   350.20'), DAY, [700])
 
 
 def test_a_stock_that_did_not_trade_cannot_have_a_bar():
@@ -131,25 +151,51 @@ def feeds(monkeypatch):
 def test_every_stock_is_compared_with_the_official_report(feeds):
     s = feeds.scan()
     assert feeds.asked == [(pd.Timestamp('2026-12-11'), 95)]
-    assert s.official == dict(checked=3, close_only=0, differ={}, unread=None) and not s.errors
+    assert s.official == dict(checked=3, close_only=0, unread=None) and not s.errors
 
 
 @pytest.mark.official_report
 def test_a_close_that_contradicts_the_official_one_is_not_used(feeds):
     feeds.quotes[700]['close'] *= 1.01
-    feeds.quotes[5]['volume'] *= .9
     s = feeds.scan()
     assert '0700.HK' not in s.features and s.stale == ['0700.HK'] and '官方日报不同' in s.errors['0700.HK']
-    assert s.official == dict(checked=2, close_only=0, differ={'0005.HK': ['volume']}, unread=None)
+    assert s.official == dict(checked=2, close_only=0, unread=None)
 
 
 @pytest.mark.official_report
-def test_a_placeholder_is_only_confirmed_at_the_close(feeds):
-    """Codex on PR #23: one price and no volume was reported as "high, low and volume agree too"."""
-    f = feeds.bars['0005.HK']
-    f.loc[f.index[-1], ['open', 'high', 'low', 'volume']] = [f.close.iloc[-1]] * 3 + [0]
+@pytest.mark.parametrize('field, factor', [('high', 1.2), ('low', .9), ('volume', 1.1)])
+def test_nothing_the_official_report_contradicts_goes_into_a_signal(feeds, field, factor):
+    """Codex on PR #23: a high of 120 against the official 103 was only counted, and then used for the range and the stop."""
+    feeds.quotes[700][field] /= factor
     s = feeds.scan()
-    assert s.official == dict(checked=3, close_only=1, differ={}, unread=None)
+    assert '0700.HK' not in s.features and s.stale == ['0700.HK'] and '官方日报不同' in s.errors['0700.HK']
+    assert s.official['checked'] == 2
+
+
+@pytest.mark.official_report
+def test_more_than_two_contradicted_stocks_stop_the_release(feeds):
+    for code in feeds.quotes:
+        feeds.quotes[code]['high'] *= 1.1
+    s = feeds.scan()
+    quality = dict(covered=92, stale=s.stale, failed=s.failed, no_volume=s.no_volume)
+    assert len(s.stale) == 3
+    assert '无法确认' in build_site.release_problem(dict(meta=dict(mode='live', data_date=str(s.date.date())), quality=quality))
+
+
+def flat(f, price):
+    f.loc[f.index[-1], ['open', 'high', 'low', 'close', 'close_raw', 'volume']] = [price] * 5 + [0]
+
+
+@pytest.mark.official_report
+@pytest.mark.parametrize('half_day', [True, False])
+def test_a_placeholder_is_only_confirmed_at_the_close(feeds, monkeypatch, half_day):
+    """One price without a volume: on a half-day the close can still be confirmed; on a full day the volume was lost."""
+    f = feeds.bars['0005.HK']
+    flat(f, f.close.iloc[-1])
+    monkeypatch.setattr(scanner, 'half_days', lambda: pd.DatetimeIndex([f.index[-1]] if half_day else []))
+    s = feeds.scan()
+    assert not s.stale and ('0005.HK' in s.features) is half_day
+    assert s.official == dict(checked=3 if half_day else 2, close_only=int(half_day), unread=None)
 
 
 @pytest.mark.official_report
@@ -161,7 +207,7 @@ def test_a_bar_for_a_suspended_stock_is_not_used(feeds):
 @pytest.mark.official_report
 def test_a_stock_suspended_in_both_sources_is_not_counted_as_confirmed(feeds):
     f = feeds.bars['9988.HK']
-    f.loc[f.index[-1], ['open', 'high', 'low', 'close', 'close_raw', 'volume']] = [f.close_raw.iloc[-2]] * 5 + [0]
+    flat(f, f.close_raw.iloc[-2])
     feeds.quotes[9988] = None
     s = feeds.scan()
     assert not s.stale and '疑似停牌' in s.errors['9988.HK'] and s.official['checked'] == 2
@@ -171,7 +217,7 @@ def test_a_stock_suspended_in_both_sources_is_not_counted_as_confirmed(feeds):
 def test_yesterdays_price_repeated_without_volume_excludes_only_that_stock(feeds):
     """Three such placeholders used to stop the page for all 95 stocks, although no price was wrong, only missing."""
     f = feeds.bars['9988.HK']
-    f.loc[f.index[-1], ['open', 'high', 'low', 'close', 'close_raw', 'volume']] = [f.close_raw.iloc[-2]] * 5 + [0]
+    flat(f, f.close_raw.iloc[-2])
     s = feeds.scan()
     assert not s.stale and s.no_volume == ['9988.HK'] and '官方日报不同' in s.errors['9988.HK'] and len(s.features) == 2
 
@@ -210,23 +256,21 @@ def test_the_whole_report_is_read_and_compared(monkeypatch, feeds, off, stops):
         with pytest.raises(data.StaleDataError, match='官方日报不同'):
             feeds.scan()
     else:
-        assert feeds.scan().official == dict(checked=3, close_only=0, differ={}, unread=None)
+        assert feeds.scan().official == dict(checked=3, close_only=0, unread=None)
 
 
 @pytest.mark.official_report
 def test_the_scan_does_not_wait_for_a_report_that_is_not_out(feeds):
     feeds.quotes = ReportUnavailable('HTTPError')
     s = feeds.scan()
-    assert len(s.features) == 3 and s.official == dict(checked=0, close_only=0, differ={}, unread='HTTPError')
+    assert len(s.features) == 3 and s.official == dict(checked=0, close_only=0, unread='HTTPError')
 
 
 @pytest.mark.parametrize('official, shown', [
-    (dict(checked=94, close_only=0, differ={}, unread=None),
-     '恒指和 94 只股票的收盘价，和港交所官方日报一致。最高价、最低价和成交量核对了 94 只，也都一致。'),
-    (dict(checked=94, close_only=0, differ={'0005.HK': ['high', 'volume']}, unread=None), '1 只有出入：0005.HK（最高价、成交量）。'),
-    (dict(checked=94, close_only=94, differ={}, unread=None), '一致。另外 94 只当天数据源没有给成交量，最高、最低价和成交量没法核对。'),
-    (dict(checked=94, close_only=4, differ={}, unread=None), '核对了 90 只，也都一致。另外 4 只当天'),
-    (dict(checked=0, close_only=0, differ={}, unread='HTTPError'), '港交所官方日报还没出或读不到，这次没核对')])
+    (dict(checked=94, close_only=0, unread=None), '恒指收盘，和 94 只股票的收盘价、最高价、最低价、成交量，都和港交所官方日报一致。'),
+    (dict(checked=94, close_only=94, unread=None), '94 只当天只有收盘价，收盘价和官方一致，最高价、最低价和成交量没法核对。'),
+    (dict(checked=94, close_only=4, unread=None), '90 只股票的收盘价、最高价、最低价、成交量，都和港交所官方日报一致。4 只当天只有收盘价'),
+    (dict(checked=0, close_only=0, unread='HTTPError'), '港交所官方日报还没出或读不到，这次没核对')])
 def test_the_page_says_whether_the_prices_were_checked(live, phone, official, shown):
     live['quality']['official'] = official
     assert shown in phone(live, "go('#about');return seen('v-about')")

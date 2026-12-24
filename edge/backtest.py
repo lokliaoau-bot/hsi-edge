@@ -54,7 +54,8 @@ EXIT_RULES=('fixed','ma10','ma20')
 def run_order(bar_at, cal, j, side, close, stop, cfg, horizon, *, fee_bps, slippage_bps, annual_carry, max_gap_pct=MAX_GAP_PCT, trail=None):
     """One order for session cal[j], from the fill to the exit: (status, reason, trade). side: 1 long, -1 short.
 
-    trade: the finished trade (CLOSED), the position still held on the last bar (END_OF_DATA), otherwise None.
+    trade: the finished trade (CLOSED), the position still held on the last bar (END_OF_DATA) or due to end on a day
+    without a known price for it (UNKNOWN_EXIT_OPEN), otherwise None.
     The rules are in the docstring of simulate(). No tables here, so that thousands of random entries stay cheap."""
     bar=bar_at(j)
     if bar is None: return 'SKIPPED','MISSING_ENTRY_BAR',None
@@ -94,9 +95,8 @@ def run_order(bar_at, cal, j, side, close, stop, cfg, horizon, *, fee_bps, slipp
             reason='UNKNOWN_EXIT_OPEN' if trail is None else 'UNKNOWN_TREND_EXIT_OPEN'; break
         o,h,l,c=(bar[x] for x in ('open','high','low','close'))
         if bool(bar.get('est_bar',False)): o=h=l=c
-        # Unknown open (the close stands in for it): a stop touched that day may have been jumped at the opening,
-        # so it fills at the worst price of the day.
-        if blind and side*((l if side==1 else h)-stop)<=0: exit_raw=l if side==1 else h; reason='STOP'; break
+        # Unknown open: a stop touched that day may have been jumped at the opening. No price is assumed for it.
+        if blind and side*((l if side==1 else h)-stop)<=0: reason='UNKNOWN_EXIT_OPEN'; break
         if side*(o-stop)<=0: exit_raw=o; reason='STOP_GAP'; break
         if trend_exit: exit_raw=o; reason='TREND'; break
         if side*(o-target)>=0: exit_raw=target; reason='TARGET'; break
@@ -112,8 +112,9 @@ def run_order(bar_at, cal, j, side, close, stop, cfg, horizon, *, fee_bps, slipp
             if not np.isfinite(ma) or ma<=0: reason='INVALID_TREND_MA'; break
             if side*(c-ma)<0: trend_exit=True
     if exit_raw is None:
-        held=dict(entry=entry,stop=stop,target=target,sessions=len(cal)-j) if reason=='END_OF_DATA' else None
-        return 'UNRESOLVED',reason,held
+        if reason not in ('END_OF_DATA','UNKNOWN_EXIT_OPEN'): return 'UNRESOLVED',reason,None
+        at=len(cal)-1 if reason=='END_OF_DATA' else k
+        return 'UNRESOLVED',reason,dict(entry=entry,stop=stop,target=target,sessions=at-j+1,date=cal[at])
     exit_price=exit_raw*(1-side*slip); entry_date=cal[j]; exit_date=cal[k]
     days=(exit_date-entry_date).days+1
     cost=(entry+exit_price)*fee_bps/10000+entry*annual_carry*days/365
@@ -124,10 +125,11 @@ def run_order(bar_at, cal, j, side, close, stop, cfg, horizon, *, fee_bps, slipp
 def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., annual_carry=0.05, max_gap_pct=MAX_GAP_PCT, start=None, session_index=None, exit_rule='fixed'):
     """T+1 scheduled session; audit every READY. Missing in-position bar blocks subsequent trades.
     Known zero volume is suspension: do not fill; expiry queues next tradable open.
-    A day whose opening price is unknown (open_unknown) is never an entry; a touched stop fills at that day's worst price;
-    an exit that is due at that open stays unresolved (UNKNOWN_EXIT_OPEN).
+    A day whose opening price is unknown (open_unknown) is never an entry. When a stop is touched that day or an exit is
+    due at its open, the price is not guessed: the trade stays unresolved (UNKNOWN_EXIT_OPEN).
     Unresolved trades are not counted as completed, never silently discarded.
     attrs['open'] is the position still held on the last bar, or None. It has no result yet.
+    attrs['unsettled'] is the position that ended at an unknown price (UNKNOWN_EXIT_OPEN), or None.
 
     exit_rule (H07, research/PREREGISTRATION.md): 'fixed' = stop, target cfg.reward_r, time (B3 default).
     'ma10'/'ma20' = no target; after any close beyond the moving average against the trade
@@ -141,7 +143,7 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
     trail=None if exit_rule=='fixed' else exit_rule
     if trail and trail not in f.columns: raise ValueError(f'{trail} column required for exit rule {exit_rule}')
     if type(horizon) is not int or horizon<1 or not all(map(_number, vals)) or not all(np.isfinite(vals)) or min(vals)<0 or slippage_bps>=10000: raise ValueError('Invalid execution parameters')
-    rows=[]; audit=[]; free_at=pd.Timestamp.min; blocked=False; held=None
+    rows=[]; audit=[]; free_at=pd.Timestamp.min; blocked=False; held=unsettled=None
     if not f.index.is_monotonic_increasing or not f.index.is_unique: raise ValueError('Invalid bar index')
     cal=pd.DatetimeIndex(session_index) if session_index is not None else (sessions(f.index[0],f.index[-1]) if len(f) else pd.DatetimeIndex([]))
     if not cal.is_unique or not cal.is_monotonic_increasing: raise ValueError('Invalid session index')
@@ -168,8 +170,11 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
         if status=='CLOSED': rows.append(dict(trade,signal_date=d,side=label,score=score)); free_at=trade['exit_date']
         elif status=='UNRESOLVED':
             blocked=True
-            if reason=='END_OF_DATA': held=dict(signal_date=d,entry_date=entry_date,side=label,**trade)
-    out=pd.DataFrame(rows,columns=COLS); out.attrs.update(audit=pd.DataFrame(audit,columns=AUDIT),open=held); return out
+            if trade:
+                position=dict(signal_date=d,entry_date=entry_date,side=label,**trade)
+                if reason=='END_OF_DATA': held=position
+                else: unsettled=position
+    out=pd.DataFrame(rows,columns=COLS); out.attrs.update(audit=pd.DataFrame(audit,columns=AUDIT),open=held,unsettled=unsettled); return out
 
 def metrics(trades):
     audit=trades.attrs.get('audit',pd.DataFrame(columns=AUDIT)); unresolved=int(audit.status.eq('UNRESOLVED').sum())
