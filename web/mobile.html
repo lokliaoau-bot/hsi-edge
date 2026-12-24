@@ -405,9 +405,9 @@ function drawChart(st,lines=[],at=null){chart={st,lines,at};const c=$('chart'),d
  const from=Math.max(0,st.bars.d.length-S.span),b=Object.fromEntries(Object.entries(st.bars).map(([k,v])=>[k,v.slice(from)])),n=b.d.length;if(!n){put($('readout'));return}
  const padR=50,top=14,volH=H*.15,priceH=H-volH-50,seen=k=>b[k].filter(v=>v!=null),levels=lines.map(l=>l[1]).filter(v=>v!=null);
  let lo=Math.min(...seen('l'),...seen('ma10'),...seen('ma20'),...levels),hi=Math.max(...seen('h'),...seen('ma10'),...seen('ma20'),...levels);const pad=(hi-lo||hi)*.05;lo-=pad;hi+=pad;
- const y=v=>top+(hi-v)/(hi-lo)*priceH,dx=(W-padR)/n,cx=i=>(i+.5)*dx,body=Math.max(2,Math.min(9,dx*.66)),hair=(a,z,row)=>{x.beginPath();x.moveTo(a,row);x.lineTo(z,row);x.stroke()};
+ const now=b.c[n-1],y=v=>top+(hi-v)/(hi-lo)*priceH,dx=(W-padR)/n,cx=i=>(i+.5)*dx,body=Math.max(2,Math.min(9,dx*.66)),hair=(a,z,row)=>{x.beginPath();x.moveTo(a,row);x.lineTo(z,row);x.stroke()};
  const raw=(hi-lo)/4,mag=10**Math.floor(Math.log10(raw)),step=mag*[1,2,2.5,5,10].find(m=>m*mag>=raw),dec=Math.max(0,Math.min(3,-Math.floor(Math.log10(step)+1e-9)+(step/mag===2.5?1:0)));
- x.font='11.5px system-ui';x.lineWidth=1;for(let v=Math.ceil(lo/step)*step;v<hi;v+=step){x.strokeStyle=CH.grid;hair(0,W-padR,y(v));x.fillStyle=CH.ink;x.fillText(v.toFixed(dec),W-padR+5,y(v)+4)}
+ x.font='11.5px system-ui';x.lineWidth=1;for(let v=Math.ceil(lo/step)*step;v<hi;v+=step){x.strokeStyle=CH.grid;hair(0,W-padR,y(v));if(Math.abs(y(v)-y(now))<14)continue;x.fillStyle=CH.ink;x.fillText(v.toFixed(dec),W-padR+5,y(v)+4)}   // no number under the price tag
  const vmax=Math.max(...b.v.filter(v=>v!=null),1),vb=top+priceH+16;$('estKey').style.display=b.est.some(Boolean)?'':'none';
  for(let i=0;i<n;i++){const up=b.c[i]>=b.o[i],left=cx(i)-body/2,t=Math.min(y(b.o[i]),y(b.c[i])),d=Math.max(1,Math.abs(y(b.o[i])-y(b.c[i])));x.strokeStyle=x.fillStyle=up?CH.up:CH.down;x.lineWidth=1.2;
   if(b.est[i]){x.strokeStyle=CH.ink;x.setLineDash([3,2]);x.strokeRect(left,y(b.h[i]),body,Math.max(2,y(b.l[i])-y(b.h[i])));x.setLineDash([]);continue}
@@ -419,7 +419,7 @@ function drawChart(st,lines=[],at=null){chart={st,lines,at};const c=$('chart'),d
   let ty=y(v)-5;if(ty-last<14)ty=y(v)+14;last=ty;const t=`${name} ${fmt(v)}`;x.fillStyle=CH.bg;x.globalAlpha=.8;x.fillRect(2,ty-11,x.measureText(t).width+6,15);x.globalAlpha=1;x.fillStyle='#e8eef8';x.fillText(t,5,ty)}
  const idx=new Map(b.d.map((d,i)=>[d,i]));x.font='15px system-ui';x.textAlign='center';
  for(const s of st.first_days||[]){const i=idx.get(s.date);if(i==null)continue;const L=s.side==='LONG';x.fillStyle=L?'#3fc48f':'#f2707a';x.fillText(L?'▲':'▼',cx(i),L?Math.min(y(b.l[i])+17,vb-4):Math.max(y(b.h[i])-6,12))}
- x.textAlign='left';x.font='11.5px system-ui';const now=b.c[n-1],tag=fmt(now);x.fillStyle='#e8eef8';x.fillRect(W-padR+2,y(now)-8,padR-3,16);x.fillStyle='#111b2b';x.fillText(tag,W-padR+5,y(now)+4);
+ x.textAlign='left';x.font='11.5px system-ui';const tag=fmt(now);x.fillStyle='#e8eef8';x.fillRect(W-padR+2,y(now)-8,padR-3,16);x.fillStyle='#111b2b';x.fillText(tag,W-padR+5,y(now)+4);
  x.fillStyle=CH.ink;x.fillText(b.d[0],2,H-6);x.fillText(b.d[n-1],W-padR-x.measureText(b.d[n-1]).width,H-6);
  const i=at==null?n-1:Math.max(0,Math.min(n-1,at));if(at!=null){x.strokeStyle='#e8eef8';x.lineWidth=1;x.beginPath();x.moveTo(cx(i),top);x.lineTo(cx(i),vb+volH);x.stroke()}
  chart.pick=px=>Math.floor(px/dx);chart.i=i;chart.n=n;const prev=st.bars.c[from+i-1];

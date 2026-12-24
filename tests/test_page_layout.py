@@ -39,3 +39,15 @@ def test_stocks_left_out_are_not_all_called_missing_prices(live, phone):
     live['quality'].update(errors={'3750.HK': '历史不足（44 根日线，至少需要 65 根）', '0762.HK': '2026-12-23 成交量为 0（疑似停牌）'},
                            error_names={'3750.HK': '宁德时代', '0762.HK': '中国联通'})
     assert '2 只股票这次没法检查（缺行情、停牌或上市太短）：宁德时代、中国联通。' in phone(live, "return seen('headline')")
+
+
+def test_axis_number_is_not_printed_under_the_price_tag(demo, phone):
+    """0006 at 138.70: the tag covered half of the "140" on the axis."""
+    got = phone(demo, """const out=[];for(const t of Object.keys(D.stocks))for(const last of[0,.004,.01,-.007]){
+        const st=JSON.parse(JSON.stringify(D.stocks[t])),k=st.bars.c.length-1;st.bars.c[k]*=1+last;st.bars.h[k]=Math.max(st.bars.h[k],st.bars.c[k]);st.bars.l[k]=Math.min(st.bars.l[k],st.bars.c[k]);
+        const text=[];$('chart').getContext=()=>new Proxy({},{get:(o,k)=>k in o?o[k]:k==='fillText'?(s,x,y)=>text.push([s,x,y]):()=>({width:10}),set:(o,k,v)=>(o[k]=v,true)});
+        drawChart(st);out.push(text.filter(a=>a[1]===340-50+5).map(a=>a[2]))}
+        return out""")
+    assert len(got) == 12 and all(len(ys) >= 3 for ys in got)
+    for ys in got:                                       # the tag is drawn last
+        assert min(abs(y - ys[-1]) for y in ys[:-1]) >= 14
