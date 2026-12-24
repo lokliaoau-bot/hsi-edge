@@ -251,3 +251,13 @@ rules:
     code: edge/data.py unknown_opens() _validated() _since_listing()；edge/backtest.py run_order()
     tests: [test_an_open_is_unknown_only_when_everything_else_fits, test_the_stock_is_scanned_again, test_the_cache_keeps_what_yahoo_said_and_reads_back_the_same, test_a_bad_open_on_the_latest_day_is_not_a_missing_day, test_a_recovered_latest_day_may_have_a_bad_open_nearby, test_rows_before_the_listing_are_not_history, test_nothing_is_bought_at_an_unknown_open, test_no_price_is_assumed_for_a_stop_on_such_a_day, test_target_and_time_exits_do_not_need_the_open, test_an_exit_due_at_an_unknown_open_is_not_settled, test_such_a_day_is_neither_a_rise_nor_a_fall_from_the_open, test_the_page_gets_no_price_for_an_unknown_open]
     known_issues: [2020 年至 2026-12-23 共 57 行；真实开盘价没有免费的官方来源]
+
+  - id: DATA05
+    name_zh: Yahoo 半夜清空收盘价时，最新一天用港交所官方日报补齐
+    evidence: E
+    formula: 只补最末尾、收盘价和复权收盘都空着的那几天（最多 5 天）。收盘、最高、最低、成交量用那一天的官方日报，开盘价仍用 Yahoo（日报不印开盘价）。Yahoo 剩下的半成品必须落在官方范围内（最高不高于、最低不低于官方，成交量是官方的 50%–101%），否则不补。读不到日报、官方没有成交 → 不补，照旧算缺行情。补的行只在内存里用，不存进缓存，页面写明来源
+    params:
+      MIN_NIGHT_VOLUME: {value: 0.5, source: const}
+    code: edge/data.py _official_bars()；edge/scanner.py scan_market()
+    tests: [test_the_night_run_finds_exactly_what_the_evening_run_found, test_two_nights_in_a_row_need_both_reports, test_a_row_that_does_not_fit_the_report_is_not_completed, test_nothing_is_filled_without_proof, test_an_empty_day_in_the_middle_is_left_alone, test_a_completed_row_is_never_stored_as_yahoo_prices, test_the_page_says_where_the_close_comes_from]
+    known_issues: [50% 是判断值；2026-12-24 实测 95 只里最低 84%。全日市的半成品还没有实测过, 补的那天刚好除息时，Yahoo 是否已经调整更早的价格没有验证]
