@@ -62,9 +62,11 @@ for (const [, close, tag, attrs, text] of html.slice(html.indexOf('<body>') + 6,
 }
 if (open.length !== 1) throw new Error(`<${open[0].tag}> is never closed`);
 ids['hsi-data'] = new Text(html.slice(cut + mark.length, html.indexOf('</script>', cut)));
+Map.prototype.getItem = function (k) { return this.has(k) ? this.get(k) : null; };
+Map.prototype.setItem = Map.prototype.set;
 const page = {
   Node, console, navigator: { onLine: true }, location: { hash: '', protocol: 'file:', reload() {} },
-  localStorage: { getItem: () => null, setItem() {} }, innerWidth: 375, innerHeight: 812, devicePixelRatio: 2,
+  localStorage: { getItem: () => null, setItem() {} }, sessionStorage: new Map(), innerWidth: 375, innerHeight: 812, devicePixelRatio: 2,
   setInterval() {}, scrollTo() {}, addEventListener() {},
   document: {
     getElementById: id => ids[id] || null, createElement: tag => new El(tag), createTextNode: t => new Text(t),
@@ -79,4 +81,4 @@ run(html.slice(html.lastIndexOf('<script>') + 8, html.lastIndexOf('</script>')))
 // Helpers for the steps: open a page of the app, move the clock, read an element.
 run(`const go=hash=>{location.hash=hash;route()},at=t=>{Date.now=()=>Date.parse(t);updateFreshness()},seen=id=>$(id).seen,
  withClass=(id,c)=>$(id).all(e=>e.classList.contains(c))`);
-console.log(JSON.stringify(run(`(()=>{${steps}\n})()`)));
+run(`(async()=>{${steps}\n})()`).then(out => console.log(JSON.stringify(out)), e => { console.error(e); process.exitCode = 1; });

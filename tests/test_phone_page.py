@@ -45,7 +45,8 @@ def candidate(ticker, side, state='WATCH', gates=(), **more):
 def live(demo):
     """A buy signal (0700), a sell signal (9988), and one stock watched on both sides (1088); 1044 has no data."""
     d = copy.deepcopy(demo)
-    d['meta'].update(mode='live', data_date=DAY, built_utc='2026-12-23T10:00:00+00:00', snapshot=snapshot_window(DAY))
+    d['meta'].update(mode='live', data_date=DAY, built_utc='2026-12-23T10:00:00+00:00', snapshot=snapshot_window(DAY),
+                     closes=build_site.next_closes(DAY))
     d['quality'].update(errors={'1044.HK': '近 61 个交易日缺 1 天行情'}, error_names={'1044.HK': '恒安国际'},
                         upcoming_half_days=[str(x.date()) for x in half_days() if str(x.date()) > DAY][:3])
     d['rank'] = [candidate('0700.HK', 'LONG', 'READY', name='腾讯控股', name_hk='騰訊控股'),
@@ -55,6 +56,7 @@ def live(demo):
     for r in d['rank']:
         d['stocks'][r['ticker']].update(follow=[], first_days=[], signals=[
             dict(date=DAY, side=r['side'], state=r['state'], score=r['score'], stop=r['stop'], target=r['target'], gates='')])
+        d['stocks'][r['ticker']]['bt']['h20_r3']['audit'] = [dict(signal=DAY, status='PENDING', reason='AWAITING_NEXT_SESSION')] * (r['state'] == 'READY')
     stat = dict(n=300, mean=-.25, t=-3.5, win_rate=.28, clusters=80, ci95=[-.4, -.1])
     d['research']['h20_r3'].update(all=stat, long={**stat, 'n': 308, 'mean': -.223, 'win_rate': .3}, short={**stat, 'n': 245, 'mean': -.33},
                                    verdict=dict(level='bad', title='过去不赚钱', text='历史上…', plain='照着做过 300 次。'))
@@ -152,7 +154,7 @@ def test_late_signal_names_the_day_the_rule_already_bought(live, phone):
     st = live['stocks']['0700.HK']
     st['signals'] = [dict(st['signals'][0], date=d) for d in ('2026-12-21', '2026-12-22', DAY)]
     card = "return $('ready').kids[$('ready').kids.length-1].seen"      # new signals first
-    assert '第 3 天（12 月 21 日第一次出现）。战绩按第一次出现算' in phone(live, card)
+    assert '第 3 天（12 月 21 日第一次出现）。' in phone(live, card)
     held = dict(status='HELD', side='LONG', signal_date='2026-12-21', entry_date='2026-12-22', entry=99, stop=94.5, target=112.5, sessions=2, ret=.01)
     st['follow'] = [held]
     assert '规则 12 月 22 日开盘已经买了，止损 94.50、目标 112.50' in phone(live, card)

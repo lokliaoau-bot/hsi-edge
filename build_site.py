@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 from edge.backtest import entry_range, metrics, simulate
-from edge.calendar import half_days, journal_window, snapshot_window
+from edge.calendar import calendar, half_days, journal_window, snapshot_window
 from edge.data import BASIS, ROOT, StaleDataError
 from edge.research import CAVEATS, COSTS, pooled, verdict
 from edge import h07, journal
@@ -39,6 +39,7 @@ HORIZONS = (5, 10, 20)
 REWARDS = (3.0, 5.0)
 PLAN_DAYS, PLAN_REWARD = 20, 3.0               # the exits shown with a signal; same setting as the headline track record
 RECENT = 5                                     # sessions: how long a finished signal stays on the first page
+CLOSES = 40                                    # sessions: how far the page can count how long it has not been updated
 # HKEX names are in Traditional Chinese; the app and its search are in Simplified. Characters of the 95 names only.
 SIMPLIFIED = str.maketrans('亞倉創動匯國團壽奧娛學實寧師撈攜時東業極樂橋氣潤濟濰爾瑪產發礦網義聯華萬藥製訊設豐車農達遞鉬銀鋁鋪鐵長陽際險電領騰體鴻黃龍',
                            '亚仓创动汇国团寿奥娱学实宁师捞携时东业极乐桥气润济潍尔玛产发矿网义联华万药制讯设丰车农达递钼银铝铺铁长阳际险电领腾体鸿黄龙')
@@ -53,6 +54,7 @@ JOURNAL_DIR = ROOT / 'journal'                 # `journal` branch checkout (depl
 JOURNAL_INPUT = ROOT / 'build' / 'journal_input.json'
 RESULTS = ROOT / 'research' / 'results'       # pre-registered real-data runs, copied verbatim from research-ledger
 LEDGER_URL = 'https://github.com/lokliaoau-bot/hsi-edge/tree/research-ledger'
+SHARP = ('mean', 'mean_r', 'win_rate')         # shown times 1,000 or 100 without decimals: 4 decimals would round them twice
 GATES_ZH = {
     'retrace': '回调幅度不够（离突破后的高/低点不到 0.5 个 ATR）',
     'quiet': '回调时没有缩量（近 3 日均量超过突破日的 70%）',
@@ -83,6 +85,12 @@ def num(v, nd=4):
 
 def day(v):
     return None if v is None or pd.isna(v) else str(pd.Timestamp(v).date())
+
+
+def next_closes(date, n=CLOSES) -> list[str]:
+    """UTC closing times of the n sessions after `date`: the page counts how many it has missed."""
+    cal = calendar()
+    return [cal.session_close(d).strftime('%Y-%m-%dT%H:%MZ') for d in cal.sessions_window(cal.next_session(pd.Timestamp(date)), n)]
 
 
 def git_sha() -> str:
@@ -121,6 +129,18 @@ def follow_up(f: pd.DataFrame, tr: pd.DataFrame) -> list[dict]:
     return rows
 
 
+def dropped(f: pd.DataFrame, sig: pd.DataFrame) -> dict | None:
+    """The latest breakout the rule could still be watching by age, for a stock it no longer watches.
+
+    signals() gives up a breakout before max_age only when the close goes back through the level by more than
+    zone_atr. Without this the phone would say that there was no breakout, next to a chart that shows one."""
+    recent = sig[sig.break_date >= f.index[-1 - Config().max_age:][0]]
+    if recent.empty:
+        return None
+    r = recent.iloc[-1]
+    return dict(date=day(r.break_date), side=r.side, level=num(r.anchor))
+
+
 def first_days(f: pd.DataFrame, sig: pd.DataFrame, since) -> list[dict]:
     """The first day of every run of consecutive READY days, for the arrows on the chart."""
     rows = []
@@ -149,7 +169,7 @@ def stock_payload(f: pd.DataFrame, sig: pd.DataFrame) -> dict:
             if (h, rr) == (PLAN_DAYS, PLAN_REWARD):
                 follow = follow_up(f, tr)
             bt[f'h{h}_r{int(rr)}'] = dict(
-                metrics={k: (num(v) if isinstance(v, float) else v) for k, v in metrics(tr).items()},
+                metrics={k: (num(v, 6) if isinstance(v, float) else v) for k, v in metrics(tr).items()},
                 # only what the phone UI shows; full detail: research/pooled_backtest.py or webapp.py
                 trades=[dict(entry_date=day(r.entry_date), exit_date=day(r.exit_date), side=r.side, reason=r.reason,
                              net_r=num(r.net_r, 3)) for r in tr.itertuples()],
@@ -158,17 +178,17 @@ def stock_payload(f: pd.DataFrame, sig: pd.DataFrame) -> dict:
     return dict(bars=bars, signals=signals, first_days=first_days(f, sig, t.index[0]), follow=follow, bt=bt)
 
 
-def clean_json(obj):
+def clean_json(obj, nd=4):
     if isinstance(obj, dict):
-        return {str(k): clean_json(v) for k, v in obj.items()}
+        return {str(k): clean_json(v, 6 if k in SHARP else 4) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
-        return [clean_json(v) for v in obj]
+        return [clean_json(v, nd) for v in obj]
     if isinstance(obj, float):
-        return num(obj)
+        return num(obj, nd)
     if isinstance(obj, (pd.Timestamp,)):
         return day(obj)
     if hasattr(obj, 'item'):
-        return clean_json(obj.item())
+        return clean_json(obj.item(), nd)
     return obj
 
 
@@ -254,6 +274,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                          anchor=num(getattr(r, 'anchor', None)), stop_pct=num(getattr(r, 'stop_pct', None)),
                          break_date=day(getattr(r, 'break_date', None)), gates=gates,
                          rvol=num(getattr(r, 'rvol_break', None), 1), quiet=num(getattr(r, 'pullback_ratio', None), 2),
+                         dropped=dropped(scan.features[r.ticker], scan.signals[r.ticker]) if r.state == 'NO_SETUP' else None,
                          open_range=open_range(r.close, r.stop, r.side) if r.state == 'READY' else None,
                          board_lot=None if info is None else int(info.board_lot),
                          short_designated=None if info is None else info.short_designated))
@@ -273,10 +294,11 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                   hkex_asof=str(names.as_of.iloc[0]), costs=COSTS,
                   strategy=dict(id=STRATEGY_ID, version=STRATEGY_VERSION, name_zh=STRATEGY_NAME_ZH),
                   journal=journal.summary(JOURNAL_DIR) if mode == 'live' else None,
-                  snapshot=snapshot_window(scan.date),
+                  snapshot=snapshot_window(scan.date), closes=next_closes(scan.date),
                   plan=dict(days=PLAN_DAYS, reward=PLAN_REWARD)),
         quality=dict(index_repairs=scan.index_repairs, requested=len(scan.requested), covered=len(scan.features), errors=scan.errors,
                      error_names={t: simple(names.name_zh[t[:-3].zfill(5)]) for t in scan.errors if t[:-3].zfill(5) in names.index},
+                     error_names_hk={t: names.name_zh[t[:-3].zfill(5)] for t in scan.errors if t[:-3].zfill(5) in names.index},
                      stale=list(scan.stale), failed=list(scan.failed), upcoming_half_days=upcoming),
         rank=rows,
         sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
@@ -316,6 +338,8 @@ def write_site(payload: dict) -> Path:
     for name in ('manifest.webmanifest', 'sw.js'):
         text = (ROOT / 'web' / name).read_text(encoding='utf-8').replace('__BUILD_STAMP__', stamp)
         (OUT / name).write_text(text, encoding='utf-8')
+    # What an open page asks for, to learn that this version has replaced it. The page itself needs no other file.
+    (OUT / 'version.json').write_text(json.dumps(dict(built_utc=stamp)), encoding='utf-8')
     for icon in (ROOT / 'web' / 'icons').glob('*.png'):
         shutil.copy2(icon, OUT / icon.name)
     (OUT / '.nojekyll').write_text('', encoding='utf-8')
