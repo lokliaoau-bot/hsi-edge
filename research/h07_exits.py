@@ -278,6 +278,8 @@ def main(argv=None, ledger: Ledger | None = None) -> int:
         print(f'未运行：{e}', file=sys.stderr)
         return 3
     print('研究记录已预约：', run_id)
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    draft = RESULTS / f'unregistered-{run_id}.json'            # a reserved run cannot be repeated: keep its result
     try:
         feats, sigs, failures, data_date = load_prefix('live', a.period, a.refresh)
         if not feats:
@@ -290,17 +292,18 @@ def main(argv=None, ledger: Ledger | None = None) -> int:
         res.update(mode='live', run_id=run_id, run_utc=run_utc, data_date=str(data_date.date()), loaded=len(feats),
                    failures=failures, **meta)
         res['summary_zh'] = h07.plain_summary(res)
+        with draft.open('x', encoding='utf-8') as fh:
+            json.dump(res, fh, ensure_ascii=False, indent=2, default=str)
         ledger.complete(run_id, res, res['summary_zh'])
     except Exception as e:
+        if draft.exists():
+            print(f'结果已经算好，但没能写进研究记录；先存在 {draft.name}，请保留这个文件', file=sys.stderr)
         try:
             ledger.fail(run_id, f'{type(e).__name__}: {e}')
         finally:
             raise
     print(res['summary_zh'])
-    RESULTS.mkdir(parents=True, exist_ok=True)
-    out = RESULTS / f'{run_id}.json'                           # one file per run: never overwritten
-    with out.open('x', encoding='utf-8') as fh:
-        json.dump(res, fh, ensure_ascii=False, indent=2, default=str)
+    out = draft.rename(RESULTS / f'{run_id}.json')             # one file per run: run_id is unique
     append_trials(trial_rows(res, run_id, run_utc, meta['code_sha'][:7], res['data_date'], names or list(h07.VARIANTS)),
                   TRIALS)
     print('saved', out.relative_to(ROOT), '| research-ledger:', run_id)
