@@ -72,13 +72,18 @@ def test_the_night_run_finds_exactly_what_the_evening_run_found(night):
     assert '3 只股票最新一天的收盘、最高、最低、成交量取自港交所日报' in late.source and '港交所日报' not in evening.source and 'filled' not in evening.official
 
 
-def test_two_nights_in_a_row_need_both_reports(night):
-    evening = night.scan()
-    night.blank(DAY, pd.Timestamp('2026-12-22'))
-    night.asked.clear()
-    late = night.scan()
-    pd.testing.assert_frame_equal(late.features['0700.HK'], evening.features['0700.HK'], check_exact=True)
-    assert sorted(set(night.asked)) == [pd.Timestamp('2026-12-22'), DAY] and len(night.asked) == 2       # each read once
+def test_a_second_empty_day_is_refused(night):
+    """Quoted 100, then 90 ex dividend: Yahoo's adjusted closes are 90 and 90. The report alone would make them 100 and 90."""
+    night.blank(DAY, pd.Timestamp('2026-12-22'), tickers=['0700.HK'])
+    night.blank(DAY, tickers=['0005.HK', '9988.HK'])
+    scan = night.scan()
+    assert scan.stale == ['0700.HK'] and '除息没法核对' in scan.errors['0700.HK'] and list(scan.bar_repairs) == ['0005.HK', '9988.HK']
+
+
+def test_the_report_is_read_once_for_all_stocks(night):
+    night.blank(DAY)
+    night.scan()
+    assert night.asked == [DAY]
 
 
 @pytest.mark.parametrize('field,factor', [('high', .98), ('low', 1.02), ('volume', .9), ('volume', 2.1)])

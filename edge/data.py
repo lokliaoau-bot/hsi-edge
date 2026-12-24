@@ -243,35 +243,37 @@ MIN_NIGHT_VOLUME = .5  # of the official volume; the emptied rows of 24 Dec 2026
 
 
 def _official_bars(raw, ticker, official):
-    """Complete the newest rows of a stock where Yahoo has emptied the close.
+    """Complete the newest row of a stock where Yahoo has emptied the close.
 
     After midnight in Hong Kong Yahoo blanks Close and Adj Close of the finished session for every stock, and what it
     still shows of that session is unfinished: the volume lacks the last trades and the high or low may lack the last
     tick. In the morning the row returns, equal to HKEX's report. So close, high, low and volume come from the report
     of that very session and only the open, which it does not print, stays Yahoo's. The unfinished row must fit inside
-    the official one. The newest bars carry no later dividend, so both closes are the same number; prices are rounded
-    the way Yahoo's are, so the morning's scan finds the same bar.
+    the official one. Prices are rounded the way Yahoo's are, so the morning's scan finds the same bar.
+    Only the newest row: no later dividend can have changed it, so both its closes are the same number. An older one
+    would need the dividends that followed it.
     `official(day)` gives {stock code: quote}, or {} when the report cannot be read: then nothing is filled.
-    Returns the rows, the days filled and, when a row had to stay empty, why."""
+    Returns the rows, the days filled and, when the row had to stay empty, why."""
     if official is None or not set(DAILY_FIELDS) <= set(raw) or raw.empty:
         return raw, [], None
     empty = raw[['close', 'adj close']].isna().all(axis=1)
-    days = raw.index[~(~empty)[::-1].cummax()[::-1]]              # the unbroken run of such rows at the end
-    if not len(days) or len(days) > MAX_INDEX_GAPS or len(days) == len(raw):
+    if not empty.iloc[-1]:
         return raw, [], None
+    day, bar = raw.index[-1], raw.iloc[-1]
+    if len(raw) == 1 or empty.iloc[-2]:
+        return raw, [], '前一个交易日也没有收盘价，中间有没有除息没法核对'
+    quote = official(day).get(int(ticker[:-3]))
+    if not quote or not quote['volume']:                          # nothing proves that it traded
+        return raw, [], f'{day.date()} 官方日报没有这只股票的成交，或读不到日报'
+    high, low = quote['high'] * (1 + TOLERANCE['high']), quote['low'] * (1 - TOLERANCE['low'])
+    if not (low <= bar.low <= bar.open <= bar.high <= high
+            and MIN_NIGHT_VOLUME * quote['volume'] <= bar.volume <= quote['volume'] * (1 + TOLERANCE['volume'])):
+        return raw, [], (f'{day.date()} Yahoo 剩下的开盘 {bar.open:,.6g}、最高 {bar.high:,.6g}、最低 {bar.low:,.6g}、成交量 {bar.volume:,.0f}，'
+                         f'和官方的最高 {quote["high"]:,.10g}、最低 {quote["low"]:,.10g}、成交量 {quote["volume"]:,.0f} 对不上')
+    close, high, low = (float(np.float32(quote[k])) for k in ('close', 'high', 'low'))
     filled = raw.astype(dict.fromkeys(DAILY_FIELDS, float))
-    for day in days:
-        quote, bar = official(day).get(int(ticker[:-3])), filled.loc[day]
-        if not quote or not quote['volume']:                      # nothing proves that it traded
-            return raw, [], f'{day.date()} 官方日报没有这只股票的成交，或读不到日报'
-        high, low = quote['high'] * (1 + TOLERANCE['high']), quote['low'] * (1 - TOLERANCE['low'])
-        if not (low <= bar.low <= bar.open <= bar.high <= high
-                and MIN_NIGHT_VOLUME * quote['volume'] <= bar.volume <= quote['volume'] * (1 + TOLERANCE['volume'])):
-            return raw, [], (f'{day.date()} Yahoo 剩下的开盘 {bar.open:,.6g}、最高 {bar.high:,.6g}、最低 {bar.low:,.6g}、成交量 {bar.volume:,.0f}，'
-                             f'和官方的最高 {quote["high"]:,.10g}、最低 {quote["low"]:,.10g}、成交量 {quote["volume"]:,.0f} 对不上')
-        close, high, low = (float(np.float32(quote[k])) for k in ('close', 'high', 'low'))
-        filled.loc[day, ['close', 'adj close', 'high', 'low', 'volume']] = close, close, high, low, quote['volume']
-    return filled, [str(day.date()) for day in days], None
+    filled.loc[day, ['close', 'adj close', 'high', 'low', 'volume']] = close, close, high, low, quote['volume']
+    return filled, [str(day.date())], None
 
 
 # Yahoo sometimes drops the most recent finished daily row from long-range requests.
