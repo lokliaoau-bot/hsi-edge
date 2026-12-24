@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 import time
 import numpy as np
 import pandas as pd
-from .data import universe,get_prices,no_answer,BENCHMARK,INDEX_SOURCES,StaleDataError
+from .data import universe,get_prices,no_answer,forget_answers,BENCHMARK,INDEX_SOURCES,StaleDataError
 from .calendar import half_days,sessions
 from .hkex import disagreement,hsi_close,stock_quotes,ReportMismatch,ReportUnavailable
 from .strategy import clean,features_from_closes,signals,sector_context,Config
@@ -94,7 +94,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
                 try: return get_prices(t,m,r,now=asof)
                 except Exception as e:
                     if not no_answer(e) or not left[0]: raise
-                    left[0]-=1; time.sleep(RETRY_WAIT)
+                    left[0]-=1; time.sleep(RETRY_WAIT); forget_answers()
     u=universe(); all_tickers=u.ticker.tolist(); selected=all_tickers if tickers is None else list(dict.fromkeys(tickers))
     if mode not in ('demo','live'): raise ValueError(f'未知数据模式：{mode}')
     if not selected: raise ValueError('没有选择股票')

@@ -330,3 +330,36 @@ def test_offline_install_does_not_need_requests():
     code = "import sys; sys.modules['requests'] = None; from edge.data import get_prices; print(len(get_prices('^HSI')))"
     r = subprocess.run([sys.executable, '-c', code], cwd=data.ROOT, capture_output=True, text=True)
     assert r.returncode == 0 and int(r.stdout) > 700, r.stderr
+
+
+def test_asking_again_really_asks_again(monkeypatch):
+    """The installed yfinance keeps answers about past dates, a 502 page too: every retry got the same page back."""
+    from yfinance.data import YfData
+    from edge import scanner
+    pages = iter(['<html>502</html>', '<html>502</html>'])
+    monkeypatch.setattr(YfData, 'get', lambda self, url, params=None, timeout=30: next(pages, '{}'))
+    YfData.cache_get.cache_clear()
+
+    def get_prices(ticker, *a, **k):
+        return data.json.loads(YfData().cache_get('chart/' + ticker)) or data.demo(ticker)
+    monkeypatch.setattr(scanner, 'get_prices', get_prices)
+    monkeypatch.setattr(scanner.time, 'sleep', lambda s: None)
+    try:
+        scan = scanner.scan_market('demo', ['0700.HK'], refresh=True)
+    finally:
+        YfData.cache_get.cache_clear()
+    assert '0700.HK' in scan.features and next(pages, None) is None
+
+
+def test_a_stock_that_was_not_listed_yet_is_not_asked_for_again():
+    from yfinance.exceptions import YFPricesMissingError
+    assert not data.no_answer(YFPricesMissingError('0300.HK', '', yahoo_reason="Data doesn't exist for startDate = 1262534400"))
+    assert data.no_answer(YFPricesMissingError('0700.HK', '(Yahoo status_code = 502)'))
+
+
+def test_every_eve_from_2010_to_2028_is_a_half_day():
+    from exchange_calendars.lunisolar_holidays import chinese_lunar_new_year_dates
+    from edge.calendar import calendar, half_days
+    new_year = [d for d in map(pd.Timestamp, chinese_lunar_new_year_dates) if 2010 <= d.year <= 2028]
+    eves = [d - pd.Timedelta(days=1) for d in new_year] + [pd.Timestamp(y, 12, d) for y in range(2010, 2029) for d in (24, 31)]
+    assert [d for d in eves if calendar().is_session(d) and d not in half_days()] == []
