@@ -22,4 +22,4 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-lock.txt
       - run: pip install -r requirements-lock.txt
-      - run: python -W ignore qa/data_audit.py --layout
+      - run: python -W ignore qa/data_audit.py --recent 45

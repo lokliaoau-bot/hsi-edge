@@ -1,6 +1,6 @@
 """Audit of the real price history: is the data the signals are computed from right?
 
-Run:  python qa/data_audit.py [--days 30] [--recent 8] [--layout]
+Run:  python qa/data_audit.py [--recent 20] [--layout]
 Needs the internet (GitHub Actions: .github/workflows/data-audit.yml). Read-only: it prints counts, never
 returns, and changes no rule. Yahoo's rows are compared with HKEX's official daily report, which is an
 independent source for close, high, low and volume.
@@ -19,10 +19,9 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from edge import data, scanner, strategy  # noqa: E402
+from edge import data, strategy  # noqa: E402
 from edge.calendar import half_days, sessions  # noqa: E402
 from edge.hkex import ReportUnavailable, _read, stock_quotes  # noqa: E402
-from edge.research import all_trades  # noqa: E402
 from edge.scanner import scan_market  # noqa: E402
 
 PAUSE = 1.0  # seconds between two reports: one reader, not a crawler
@@ -62,7 +61,6 @@ def coverage(raw, end):
     shared = sorted(d for d, n in by_day.items() if n >= 5)
     print('同一天 5 只以上缺数据或零成交（像数据源故障，不像停牌）：',
           '、'.join(f'{d.date()}({by_day[d]})' for d in shared) or '没有')
-    return shared
 
 
 def oddities(raw):
@@ -92,7 +90,7 @@ def split_factor(official, yahoo):
 
 
 def compare(raw, days, codes):
-    head('C. 和港交所官方日报逐只核对')
+    head('E. 和港交所官方日报逐只核对')
     total, wrong, volumes, unread = Counter(), [], [], []
     for day in days:
         try:
@@ -155,7 +153,7 @@ def compare(raw, days, codes):
 def dropped_rows(end):
     """Rows Yahoo has but the scan changes (opening price outside the day's range) or refuses."""
     import yfinance as yf
-    head('F. 开盘价被改过、或整行没有采用的日线')
+    head('C. 开盘价被改过、或整行没有采用的日线')
     counts, lines = Counter(), []
     for ticker in data.universe().ticker:
         raw = data._normalize(yf.Ticker(ticker).history(start='2020-01-01', end=(end + pd.Timedelta(days=1)).date().isoformat(),
@@ -173,7 +171,7 @@ def dropped_rows(end):
 
 def suspicious_dividends(raw):
     """On an ex-date the quoted price falls by about the dividend. A step in the factor without a fall is suspect."""
-    head('G. 分红调整和当天跌幅对不对得上')
+    head('D. 分红调整和当天跌幅对不对得上')
     for ticker, f in raw.items():
         factor = f['adj_close'] / f.close
         step, move = factor / factor.shift() - 1, f.close.pct_change(fill_method=None)
@@ -185,36 +183,8 @@ def suspicious_dividends(raw):
             print(f'{ticker} 复权因子倒退：', '、'.join(str(d.date()) for d in back[:5]))
 
 
-def rule_versions(scan):
-    """What r6 (opens moved into range, rows before the listing dropped) does to the real sample. Counts only."""
-    head('D. r5 与 r6 在真实数据上差多少')
-    bench, now = data.get_prices(data.BENCHMARK, 'live').close, {}
-    fresh = {}
-    import yfinance as yf
-    for t in data.universe().ticker:
-        fresh[t] = data._normalize(yf.Ticker(t).history(start='2020-01-01', end=(scan.date + pd.Timedelta(days=1)).date().isoformat(),
-                                   interval='1d', auto_adjust=False, actions=False, raise_errors=True, timeout=15))
-    for name, read in (('r5', lambda r: strategy.clean(data.adjust_dividends(r))), ('r6', lambda r: data._since_listing(data._validated(r)))):
-        fs = {t: strategy.features_from_closes(read(r), bench) for t, r in fresh.items()}
-        for kind, keep in (('全部 95 只', set(fs)), ('当天可扫描', {t for t in fs if scanner.exclusion_reason(fs[t], scan.date, bench.index) is None})):
-            part = {t: f for t, f in fs.items() if t in keep}
-            ss = {t: strategy.signals(f) for t, f in part.items()}
-            copy = type(scan)(**{**scan.__dict__, 'features': part, 'signals': ss})
-            trades, unresolved, skipped = all_trades(copy, 20, strategy.Config())
-            print(name, kind, len(part), 'READY', sum(int(s.state.eq('READY').sum()) for s in ss.values()), '完成交易', len(trades), '未了结', unresolved, '跳过', sum(skipped.values()))
-            now[name, kind] = ss
-            if (name, kind) in (('r5', '当天可扫描'), ('r6', '当天可扫描')):
-                from edge.research import pooled
-                res = pooled(copy, 20, 3., 5)
-                for k in ('all', 'long', 'short', 'random_control', 'signal_minus_random'):
-                    print('   ', name, k, {x: res[k].get(x) for x in ('n', 'mean', 'se', 't', 'win_rate')})
-    a, b = ({(t, r.date, r.side) for t, s in now[k, '全部 95 只'].items() for r in s[s.state.eq('READY')].itertuples()} for k in ('r5', 'r6'))
-    print('r6 多出', len(b - a), '少了', len(a - b), [f'{t} {d.date()} {x}' for t, d, x in sorted(a - b)])
-    return {t: f for t, f in fs.items() if t in keep}, ss
-
-
 def signal_days(raw, features, signals):
-    head('E. 信号日的数据问题')
+    head('F. 信号日的数据问题')
     estimated = Counter()
     before_ex, ready, ties, half = [], 0, 0, half_days()
     cfg = strategy.Config()
@@ -255,9 +225,8 @@ def layout(day):
 
 def main() -> int:
     p = argparse.ArgumentParser()
-    p.add_argument('--days', type=int, default=30, help='sampled sessions over the whole history')
-    p.add_argument('--recent', type=int, default=8, help='latest sessions, all checked')
-    p.add_argument('--layout', action='store_true')
+    p.add_argument('--recent', type=int, default=20, help='latest sessions to compare; HKEX keeps about 40 online')
+    p.add_argument('--layout', action='store_true', help="also print a piece of the report's raw text")
     a = p.parse_args()
     scan = scan_market('live')
     print('行情日期', scan.date.date(), '可扫描', len(scan.features), '排除', scan.errors, '指数补数', scan.index_repairs)
@@ -266,17 +235,13 @@ def main() -> int:
     if a.layout:
         layout(scan.date)
     print('和官方核对', scan.official)
-    shared = coverage(raw, scan.date)
+    coverage(raw, scan.date)
     oddities(raw)
-    planned = sessions('2020-01-02', scan.date)
-    picks = {planned[int(i)] for i in np.linspace(0, len(planned) - 1, a.days)} | set(planned[-a.recent:])
-    picks |= set(shared[:12]) | {d for d in half_days() if planned[0] <= d <= scan.date}
     codes = {int(c): t for c, t in zip(data.universe().code, data.universe().ticker)}
     suspicious_dividends(raw)
     dropped_rows(scan.date)
-    compare(raw, sorted(d for d in picks if d > scan.date - pd.Timedelta(days=60)), codes)
-    features, signals = rule_versions(scan)
-    signal_days(raw, features, signals)
+    compare(raw, sessions(scan.date - pd.Timedelta(days=70), scan.date)[-a.recent:], codes)
+    signal_days(raw, scan.features, scan.signals)
     return 0
 
 
