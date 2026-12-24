@@ -29,7 +29,7 @@ from edge.backtest import entry_range, metrics, simulate
 from edge.calendar import calendar, cancelled, half_days, journal_window, sessions, snapshot_window
 from edge.data import BASIS, ROOT, StaleDataError, next_review, universe, universe_warning
 from edge.research import CAVEATS, COSTS, pooled, verdict
-from edge import h07, journal
+from edge import h07, journal, x01
 from edge.scanner import scan_market
 from edge.strategy import STRATEGY_ID, STRATEGY_NAME_ZH, STRATEGY_VERSION, Config, signals
 
@@ -330,6 +330,34 @@ def h07_runs(results_dir: Path = RESULTS) -> dict:
     return dict(runs=runs, gate=dict(h07.GATE), ledger_url=LEDGER_URL)
 
 
+RANKINGS = (x01.X01, x01.x02({}, pd.DatetimeIndex([]), pd.DatetimeIndex([]), 0, 0))       # names and gates only
+
+
+def ranking_runs(results_dir: Path = RESULTS) -> dict:
+    """The newest development record of each ranking study, for display only.
+
+    As for H07: real data only, and every number and verdict shown is computed again from the periods in the record
+    with the registered gates. A record that says something else stops the build."""
+    runs = []
+    for study in RANKINGS:
+        paths = sorted(results_dir.glob(f'{study.name}-dev-*.json'))
+        if not paths:
+            continue
+        res = json.loads(paths[-1].read_text(encoding='utf-8'))
+        if (res.get('mode'), res.get('hypothesis'), res.get('period'), res.get('run_id')) != ('live', study.name, 'dev', paths[-1].stem):
+            raise ValueError(f'{paths[-1].name}: not a real-data development record of {study.name}')
+        kept = {v: res['variants'][v] for v in study.variants}
+        again = x01.judge(study, {v: r['periods'] for v, r in kept.items()}, {v: r['skipped'] for v, r in kept.items()}, 'dev')
+        if again['selected'] != res['selected'] or any(again['variants'][v][k] != kept[v][k] for v in kept for k in ('plain', 'checks', 'pays')):
+            raise ValueError(f'{paths[-1].stem}: stored result differs from the registered gates')
+        runs.append(dict(study=study.name, run_id=res['run_id'], run_utc=res['run_utc'], data_date=res['data_date'], code=res['code_sha'][:7],
+                         loaded=res['loaded'], selected=again['selected'], variants=[
+                             dict(name=v, zh=study.variants[v], periods=r['plain']['b']['n'], ahead=num(r['plain']['x']['mean'], 5),
+                                  net=num(r['plain']['net']['mean'], 5), t=num(r['plain']['b']['t'], 2), passed=r['informative'], pays=r['pays'])
+                             for v, r in again['variants'].items()]))
+    return dict(runs=runs, t_min=x01.T_MIN, hold=x01.HOLD, ledger_url=LEDGER_URL)
+
+
 def build(mode: str, refresh: bool, reps: int) -> dict:
     scan = scan_market(mode, refresh=refresh)
     names = pd.read_csv(ROOT / 'data' / 'hkex_securities.csv', dtype={'code': str}).set_index('code')
@@ -379,7 +407,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
         sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
         stocks={t: stock_payload(f, scan.signals[t], told) for t, f in scan.features.items()},
         left_out=left_out_follow(scan.left_out, scan.date, told),
-        research=research, prereg=dict(h07=h07_runs()), caveats=CAVEATS, gates_zh=GATES_ZH)
+        research=research, prereg=dict(h07=h07_runs(), ranking=ranking_runs()), caveats=CAVEATS, gates_zh=GATES_ZH)
     since = day(sessions(scan.date - pd.Timedelta(60, 'D'), scan.date)[-(PLAN_DAYS + 1)])            # a signal is held for PLAN_DAYS at most
     if mode == 'live' and (announced := journal.announced(JOURNAL_DIR, since)):
         for t, rows in lost_signals(scan, announced).items():

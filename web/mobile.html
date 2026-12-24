@@ -141,6 +141,7 @@ details summary{cursor:pointer;color:var(--accent);margin:4px 0;padding:4px 0}
       <label class="small muted">目标赚多少<select id="reward"><option value="3" selected>止损的 3 倍</option><option value="5">止损的 5 倍</option></select></label></div>
       <p class="small muted" id="costLine"></p></details></div>
     <div class="card" id="stockBt"></div>
+    <div class="card" id="ranking"></div>
     <div class="card" id="h07"></div>
   </section>
   <section class="view" id="v-about">
@@ -580,6 +581,21 @@ function h07View(){const box=$('h07'),P=(D.prereg||{}).h07||{},runs=P.runs||[],g
    h('li',{},`锁定检验期：至少 ${g.test_min_n} 对、多赚为正且 t ≥ ${g.test_t}；只能跑一次`)))),
   h('p',{class:'small muted'},'研究记录只追加、不删改，失败的也保留：',h('a',{href:P.ledger_url,target:'_blank',rel:'noopener'},'查看全部记录'),'。这是历史研究，不是买卖建议。'))}
 
+/** X01 and X02, development period only. A study that did not pass says "not enough evidence", never "no edge". */
+function rankingView(){const box=$('ranking'),P=(D.prereg||{}).ranking||{},all=(P.runs||[]).flatMap(r=>r.variants);
+ box.style.display=all.length?'':'none';if(!all.length)return;
+ const passed=all.filter(v=>v.passed),best=[...all].sort((a,b)=>(b.t??-9)-(a.t??-9))[0],p2=v=>v==null?'—':(v<0?'−':'+')+Math.abs(100*v).toFixed(2)+'%';
+ const text=passed.length?`${passed.map(v=>`“${v.zh}”`).join("、")}过了第一关。这还不是结论，要用 2024 年以后的数据再考一次。`
+  :`试过 ${all.length} 种挑股票的办法，都没有过事先写好的及格线：没有足够证据能靠它们挑出后来跑赢的股票。最接近的是“${best.zh}”，`
+   +(best.net>0?`扣掉买卖成本后平均多 ${p2(best.net)}。`:`但扣掉买卖成本后平均是 ${p2(best.net)}，就算是真的也不够付成本。`);
+ box.className='card lvl-'+(passed.length?'mixed':'bad');
+ put(box,h('h2',{},'做过的实验：能不能挑出后来跑赢的股票？'),h('p',{class:'plain'},text),h('details',{},h('summary',{},'看实验细节（预注册实验 X01、X02，专业版）'),
+  h('p',{class:'small muted'},`每 ${P.hold} 个交易日把全部股票按一个指标排一次队，看排在前五分之一的，接下来 ${P.hold} 个交易日比全部股票的平均多涨多少。只用 2023 年底以前的数据；指标和及格线在看数据之前就写死了。`),
+  all.map(v=>h('div',{style:'padding:9px 0;border-top:1px solid var(--line)'},h('div',{},h('b',{},v.name+' '),v.zh,' ',h('span',{class:'badge '+(v.passed?'up':'down')},v.passed?'过关':'没过关')),
+   h('div',{class:'small muted',style:'margin-top:3px'},`${v.periods} 期 · 平均多涨 ${p2(v.ahead)} · 扣掉买卖成本 ${p2(v.net)} · `,term('t',TIP.t),` ${fmt(v.t,1)}（要 ${P.t_min}）`))),
+  h('p',{class:'small muted'},P.runs.map(r=>`${r.study}：${r.loaded} 只股票，数据截至 ${r.data_date}，代码 ${r.code}`).join('；')+'。名单是今天的成分股，不是当时的名单，结果可能有偏差。')),
+  h('p',{class:'small muted'},'研究记录只追加、不删改，失败的也保留：',h('a',{href:P.ledger_url,target:'_blank',rel:'noopener'},'查看全部记录'),'。这是历史研究，不是买卖建议。'))}
+
 function stockBtView(){const t=S.ticker,r=D.rank.find(x=>x.ticker===t),st=D.stocks[t],box=$('stockBt');box.style.display=st?'':'none';if(!st)return;
  const bt=st.bt[`h${S.horizon}_r${S.reward}`],m=bt.metrics,tile=(n,label,c)=>h('div',{class:'tile'},h('b',{class:c||''},n),h('span',{},label));
  const kids=[h('h2',{},`${nameOf(r)} 的战绩`),h('p',{class:'small muted'},'用现在这批成分股的历史行情回推，换上面的卖法会跟着变。样本不足时不能据此判断策略有效性。'),
@@ -631,7 +647,7 @@ function route(){const hs=location.hash.slice(1)||'radar';let [v,arg]=hs.startsW
  if(!['radar','sector','stock','research','about'].includes(v))v='radar';
  if(v==='stock'&&arg){try{S.ticker=decodeURIComponent(arg)}catch(e){S.ticker=null}}
  document.querySelectorAll('section.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v));document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));
- if(v==='stock')stockPart();if(v==='research'){part('h07',h07View);part('pooled',pooledView);part('stockBt',stockBtView)}scrollTo(0,0)}
+ if(v==='stock')stockPart();if(v==='research'){part('ranking',rankingView);part('h07',h07View);part('pooled',pooledView);part('stockBt',stockBtView)}scrollTo(0,0)}
 
 function init(){if(!D){put(document.querySelector('main'),h('div',{class:'card'},h('h2',{},'还没有数据'),h('p',{},'这是模板文件。运行 python build_site.py 生成带数据的 site/index.html。')));return}
  updateFreshness();today();part('sectors',sectors);part('stockMiss',()=>{stockOptions();tipSetup();chartSetup()});part('guide',about);

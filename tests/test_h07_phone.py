@@ -74,7 +74,7 @@ def test_no_records_shows_nothing(tmp_path):
 def test_template_renders_h07_card():
     html = build_site.TEMPLATE.read_text(encoding='utf-8')
     assert html.count('id="h07"') == 1 and 'function h07View()' in html
-    assert "if(v==='research'){part('h07',h07View);" in html
+    assert "if(v==='research'){part('ranking',rankingView);part('h07',h07View);" in html
     assert '不是买卖建议' in html[html.index('function h07View()'):html.index('function stockBtView()')]
 
 
