@@ -2,6 +2,7 @@ from pathlib import Path
 import sqlite3
 from contextlib import closing
 import hashlib
+import json
 import logging
 import os
 import numpy as np
@@ -15,6 +16,12 @@ DB=ROOT/'data'/'prices.sqlite'
 
 class StaleDataError(ValueError):
     """The source has no bar for the latest completed session (never filled from old data)."""
+
+
+def no_answer(exc):
+    """A timeout, a rate limit, a dropped connection, or an error page where JSON was expected: asking again may help.
+    Any other ValueError is about the data itself, and asking again does not change it."""
+    return not isinstance(exc, ValueError) or isinstance(exc, json.JSONDecodeError)
 
 
 def universe():
@@ -341,7 +348,8 @@ def _live_prices(ticker, refresh, expected, db):
                 raise StaleDataError(reason)
             try:
                 raw, f, daily_retry = _retry_stock_daily(history, raw, f, expected)
-            except ValueError as exc:  # a timeout or rate limit is not an answer: scan_market retries it
+            except Exception as exc:
+                if no_answer(exc): raise  # scan_market retries it
                 raise StaleDataError(f'{reason}；短区间重取未通过：{str(exc) or type(exc).__name__}') from exc
         if not f.index.isin(sessions(f.index[0],expected)).all(): raise ValueError('Unexpected non-session bar')
         store=raw.loc[f.index]  # unadjusted values of exactly the validated rows

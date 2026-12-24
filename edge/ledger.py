@@ -99,11 +99,13 @@ class Ledger:
     # ---- writing -------------------------------------------------------------------------
     def _append_and_push(self, build, message: str):
         """build(work, rows) -> (new_rows, extra_files) or raises LedgerError. Retries on a lost race."""
-        last = None
+        last = sent = None
         for _ in range(self.attempts):
             with tempfile.TemporaryDirectory() as tmp:
                 work = self._checkout(Path(tmp))
                 try:
+                    if sent and _git(work, 'merge-base', '--is-ancestor', sent, 'HEAD', check=False).returncode == 0:
+                        return new_rows                 # the last push did land; nothing could be read right after it
                     new_rows, files = build(work, self._rows(work))
                     p = work / 'trials.csv'
                     write_header = not p.exists()
@@ -120,6 +122,7 @@ class Ledger:
                         target.write_bytes(data)
                     _git(work, 'add', '-A')
                     _git(work, *IDENT, 'commit', '-q', '-m', message)
+                    sent = _git(work, 'rev-parse', 'HEAD').stdout.strip()
                     pushed = _git(work, 'push', self.remote, f'HEAD:refs/heads/{self.branch}', check=False)
                     if pushed.returncode == 0:
                         return new_rows

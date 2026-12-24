@@ -7,16 +7,16 @@ from test_mobile_freshness import ROOT, node_run
 from test_phone_page import CLOSED, demo, live, phone  # noqa: F401  (fixtures)
 
 NEW = '2026-12-24T10:00:00+00:00'
-SITE = """let reloads=0,asked=0;location.protocol='https:';location.reload=()=>reloads++;
-globalThis.fetch=async(url,o)=>{asked++;if(url!=='version.json'||o.cache!=='no-store')throw Error(url);return{ok:true,json:async()=>({built_utc:VERSION})}};
+SITE = """let reloads=0,requests=0,DATE='2026-12-24';location.protocol='https:';location.reload=()=>reloads++;
+globalThis.fetch=async(url,o)=>{requests++;if(url!=='version.json'||o.cache!=='no-store')throw Error(url);return{ok:true,json:async()=>({built_utc:VERSION,data_date:DATE})}};
 const look=()=>[seen('freshness').trim(),seen('reload').trim(),reloads];
 """
 
 
 def test_site_carries_the_version_of_its_page(monkeypatch, tmp_path):
     monkeypatch.setattr(build_site, 'OUT', tmp_path)
-    page = build_site.write_site({'meta': {'built_utc': NEW}}).read_text(encoding='utf-8')
-    assert json.loads((tmp_path / 'version.json').read_text(encoding='utf-8')) == {'built_utc': NEW}
+    page = build_site.write_site({'meta': {'built_utc': NEW, 'data_date': '2026-12-24'}}).read_text(encoding='utf-8')
+    assert json.loads((tmp_path / 'version.json').read_text(encoding='utf-8')) == {'built_utc': NEW, 'data_date': '2026-12-24'}
     assert f'<meta name="build-stamp" content="{NEW}">' in page
 
 
@@ -25,7 +25,7 @@ def test_open_page_finds_out_that_a_new_version_is_there(live, phone):
         await checkVersion(true);const same=look();VERSION='{NEW}';
         await checkVersion(false);const noticed=look();await checkVersion(true);const back=look();await checkVersion(true);return[same,noticed,back,look()]""", now=CLOSED)
     assert '新结果还没出来' in same[0] and same[1:] == ['刷新', 0]
-    assert noticed == ['有更新了，点右上角的“更新”。下面还是旧的。', '更新', 0]          # while being read: say so, do not pull the page away
+    assert noticed == ['有更新了，点右上角的“更新”（点了没变就过几分钟再点）。下面还是旧的。', '更新', 0]          # while being read: say so, do not pull the page away
     assert back[2] == 1 and again[2] == 1                             # coming back: load it, once per version (no endless reloading)
 
 
@@ -33,13 +33,13 @@ def test_new_version_does_not_wipe_what_is_being_typed(live, phone):
     got = phone(live, f"let VERSION='{NEW}';" + SITE + """
         S.q='腾讯';await checkVersion(true);const search=reloads;S.q='';
         go('#stock-0700');$('sizer').all(e=>e.tag==='input')[2].fire('input');await checkVersion(true);return[search,...look()]""")
-    assert got == [0, '有更新了，点右上角的“更新”。下面还是旧的。', '更新', 0]
+    assert got == [0, '有更新了，点右上角的“更新”（点了没变就过几分钟再点）。下面还是旧的。', '更新', 0]
 
 
 def test_version_check_is_silent_without_a_site(live, phone):
     """Double-clicked from a folder, offline, or an error answer: the page works as before."""
     got = phone(live, f"let VERSION='{NEW}';" + SITE + """
-        location.protocol='file:';await checkVersion(true);location.protocol='https:';navigator.onLine=false;await checkVersion(true);const none=asked;
+        location.protocol='file:';await checkVersion(true);location.protocol='https:';navigator.onLine=false;await checkVersion(true);const none=requests;
         navigator.onLine=true;fetch=async()=>({ok:false});await checkVersion(true);fetch=async()=>{throw Error('offline')};await checkVersion(true);return[none,...look()]""")
     assert got[0] == 0 and '下次开盘' in got[1] and got[2:] == ['刷新', 0]
 
@@ -88,3 +88,8 @@ def test_page_loads_nothing_from_other_sites():
     assert not re.search(r'<(script|img|iframe)[^>]*\ssrc=|@import|url\(|sendBeacon|XMLHttpRequest|WebSocket', html)
     assert re.findall(r'fetch\(([^,)]*)', html) == ["'version.json'"]
     assert all(not h.startswith(('http', '//')) for h in re.findall(r'<link[^>]*href="([^"]*)"', html))
+
+
+def test_a_rebuild_with_the_same_prices_is_not_called_new_results(live, phone):
+    note, button, _ = phone(live, f"let VERSION='{NEW}';" + SITE + "DATE='2026-12-23';await checkVersion(false);return look()")
+    assert note.startswith('不是实时价格。下次开盘') and '行情还是同一天的' in note and '旧的' not in note and button == '更新'

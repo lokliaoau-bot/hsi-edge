@@ -37,6 +37,25 @@ def test_dropped_push_neither_burns_nor_doubles_the_locked_test(tmp_path, monkey
         led.reserve('H07', 'test', META)
 
 
+def test_a_landed_push_is_recognised_even_if_the_next_read_fails(tmp_path, monkeypatch):
+    """The reservation arrived, but neither the reply nor the check right after it got through."""
+    _, work = make_remote(tmp_path)
+    led, real, lost = Ledger(work), ledger._git, []
+
+    def flaky(cwd, *args, check=True):
+        if args[0] == 'push' and not lost:
+            real(cwd, *args, check=False)
+            lost.append('reply')
+            return SimpleNamespace(returncode=1, stdout='', stderr='connection reset')
+        if args[0] == 'fetch' and lost == ['reply']:
+            lost.append('check')
+            return SimpleNamespace(returncode=128, stdout='', stderr='could not resolve host')
+        return real(cwd, *args, check=check)
+    monkeypatch.setattr(ledger, '_git', flaky)
+    rid = led.reserve('H07', 'test', META)
+    assert lost == ['reply', 'check'] and [r['run_id'] for r in led.rows()] == [rid]
+
+
 def test_result_is_kept_when_the_ledger_cannot_be_reached(tmp_path, monkeypatch, capsys):
     _, work = make_remote(tmp_path)
     led = Ledger(work)

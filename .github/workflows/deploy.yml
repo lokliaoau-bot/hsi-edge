@@ -1,7 +1,7 @@
 # 上线手机版：合并到 main（= 你在 PR 页面按 Merge）后自动运行；每个港股交易日收盘后自动刷新行情；
 # 也可以在 Actions 页面按 “Run workflow” 立即刷新。测试不过或真实行情缺最新交易日 -> 不上线，旧版本继续可用。
 # 上线后再把当天的候选追加到 journal 分支（前瞻记录，只追加；记录失败不影响上线）。
-# 没上线或没记下时，alert 会开一个 Issue 指派给仓库主人；恢复后自动关闭。
+# 没上线、或记录这一步出错时，alert 会开一个 Issue 指派给仓库主人；恢复后自动关闭。开始得太晚、按规则不计入的那天只在运行页面写明。
 name: 上线手机版
 on:
   push:
@@ -46,9 +46,9 @@ jobs:
         run: python -m pytest -q
       - name: 下载真实行情并生成手机版
         run: python build_site.py --mode live --refresh --reps 5
-      - name: 定时任务没成功，要不要提醒（这个交易日已经上线过，或刚收盘不久、后面还有时段，就不用）
+      - name: 自动或手动刷新没成功，要不要提醒（这个交易日已经上线过，或刚收盘不久、后面还有时段，就不用）
         id: overdue
-        if: failure() && github.event_name == 'schedule'
+        if: failure() && github.event_name != 'push'
         run: python -m edge.journal overdue journal >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -109,7 +109,7 @@ jobs:
   alert:
     # 出问题时开一个 Issue 指派给仓库主人（被指派的人会收到 GitHub 通知），最多每天提醒一次；恢复后自动关闭。
     # 12 月 16–22 日连续 12 次失败，只在 Actions 页面留下红叉，没有人知道。
-    # overdue 只在定时任务失败时才算（edge/journal.py）；算不出来时照样提醒。合并后上线失败一律提醒。
+    # overdue 在定时或手动运行失败时才算（edge/journal.py）；算不出来时照样提醒。合并后上线失败一律提醒。
     needs: [build, deploy, journal]
     if: always() && github.ref == 'refs/heads/main' && needs.build.outputs.overdue != 'false'
     runs-on: ubuntu-latest

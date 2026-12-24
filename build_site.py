@@ -52,6 +52,8 @@ MAX_STALE = 2
 # Yahoo can also answer with placeholders: on 2024-01-15 it gave 52 stocks no volume. One or two such stocks are
 # suspensions; this many at once is a source that is not ready, and the page would show estimates or "suspended".
 MAX_NO_VOLUME = 10
+# A half-day bar never has volume, so only an unchanged close shows no trade. Quiet stocks do that too: allow a third.
+MAX_NO_VOLUME_HALF_DAY = 30
 TEMPLATE = ROOT / 'web' / 'mobile.html'
 JOURNAL_DIR = ROOT / 'journal'                 # `journal` branch checkout (deploy workflow); optional
 JOURNAL_INPUT = ROOT / 'build' / 'journal_input.json'
@@ -323,8 +325,10 @@ def release_problem(payload: dict) -> str | None:
     if len(q.get('stale', [])) > MAX_STALE:
         return (f"{len(q['stale'])} 只股票无法确认 {payload['meta']['data_date']} 的最新行情（最多容许 {MAX_STALE} 只），"
                 '数据源可能还没更新完，本次不上线，保留上一版')
-    if len(q.get('no_volume', [])) > MAX_NO_VOLUME:
-        return (f"{len(q['no_volume'])} 只股票在 {payload['meta']['data_date']} 没有成交量（最多容许 {MAX_NO_VOLUME} 只），"
+    half = pd.Timestamp(payload['meta']['data_date']) in half_days()
+    limit = MAX_NO_VOLUME_HALF_DAY if half else MAX_NO_VOLUME
+    if len(q.get('no_volume', [])) > limit:
+        return (f"{len(q['no_volume'])} 只股票在 {payload['meta']['data_date']} {'收盘价完全没变' if half else '没有成交量'}（最多容许 {limit} 只），"
                 '不像停牌，更像数据源还没更新完，本次不上线，保留上一版')
     return None
 
@@ -346,7 +350,7 @@ def write_site(payload: dict) -> Path:
         text = (ROOT / 'web' / name).read_text(encoding='utf-8').replace('__BUILD_STAMP__', stamp)
         (OUT / name).write_text(text, encoding='utf-8')
     # What an open page asks for, to learn that this version has replaced it. The page itself needs no other file.
-    (OUT / 'version.json').write_text(json.dumps(dict(built_utc=stamp)), encoding='utf-8')
+    (OUT / 'version.json').write_text(json.dumps(dict(built_utc=stamp, data_date=payload['meta'].get('data_date'))), encoding='utf-8')
     for icon in (ROOT / 'web' / 'icons').glob('*.png'):
         shutil.copy2(icon, OUT / icon.name)
     (OUT / '.nojekyll').write_text('', encoding='utf-8')

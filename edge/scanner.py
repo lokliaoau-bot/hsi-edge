@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 import time
 import numpy as np
 import pandas as pd
-from .data import universe,get_prices,BENCHMARK,INDEX_SOURCES,StaleDataError
+from .data import universe,get_prices,no_answer,BENCHMARK,INDEX_SOURCES,StaleDataError
 from .calendar import half_days,sessions
 from .strategy import clean,features_from_closes,signals,sector_context,Config
 
@@ -20,7 +20,7 @@ class Scan:
     stale:list=field(default_factory=list)   # latest bar cannot be confirmed
     failed:list=field(default_factory=list)  # unexpected processing errors
     index_repairs:dict=field(default_factory=dict)  # session -> source of an HSI close Yahoo left blank
-    no_volume:list=field(default_factory=list)  # latest full-session bar without volume: suspended, or not filled in yet
+    no_volume:list=field(default_factory=list)  # latest bar shows no trade (volume 0; on a half-day also an unchanged close)
 
     @property
     def source(self):
@@ -58,9 +58,8 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
         def loader(t, m, r):
             while True:
                 try: return get_prices(t,m,r,now=asof)
-                except ValueError: raise          # the source answered; asking again does not change its data
-                except Exception:                 # timeout, rate limit, dropped connection
-                    if not left[0]: raise
+                except Exception as e:
+                    if not no_answer(e) or not left[0]: raise
                     left[0]-=1; time.sleep(RETRY_WAIT)
     u=universe(); all_tickers=u.ticker.tolist(); selected=all_tickers if tickers is None else list(dict.fromkeys(tickers))
     if mode not in ('demo','live'): raise ValueError(f'未知数据模式：{mode}')
@@ -68,9 +67,8 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
     outside=[t for t in selected if t not in set(all_tickers)]
     if outside: raise ValueError('不在恒指 95 只成分股名单内：'+'、'.join(outside[:10]))
     try: bench=loader(BENCHMARK,mode,refresh)
-    except ValueError: raise                  # already says what is wrong with the data
     except Exception as e:                    # still no connection after the retries: say so instead of a traceback
-        if not default_loader: raise
+        if not default_loader or not no_answer(e): raise
         raise StaleDataError(f'读取恒指行情失败（多半是断线或被限流）：{type(e).__name__}：{e}') from e
     if bench.empty or len(bench)<61: raise ValueError('Benchmark history insufficient')
     date=bench.index[-1]; expected=sessions(bench.index[0],date)
@@ -85,6 +83,9 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
         if not cleaned_bench.index.equals(bench.index): raise ValueError('Benchmark has invalid price/volume bars')
         bench=cleaned_bench
     benchmark_closes = bench.close
+    if mode=='live' and str(date.date()) not in repairs and bench.close.iloc[-1]==bench.close.iloc[-2]:
+        # To the cent, an index never closes where it closed the day before: this is yesterday's price, not today's.
+        raise StaleDataError(f'^HSI：{date.date()} 的收盘和前一个交易日完全相同，像是占位数据，不当作最新行情')
     fs={}; ss={}; errors={}; stale=[]; failed=[]; rows=[]; no_volume=[]; full_day=date not in half_days()
     for i,t in enumerate(selected):
         try:
@@ -102,7 +103,9 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
                 continue
             if not bars.index.isin(sessions(bars.index[0],date)).all():
                 raise ValueError('股票行情含非交易日记录')
-            if full_day and bars.volume.iloc[-1]<=0: no_volume.append(t)      # before the repair estimates one
+            quote=bars.close_raw if 'close_raw' in bars else bars.close
+            if bars.volume.iloc[-1]<=0 and (full_day or quote.iloc[-1]==quote.shift().iloc[-1]):
+                no_volume.append(t)           # before the repair estimates one; a half-day never has volume
             f=features_from_closes(bars,benchmark_closes,cfg)
             if f.empty:
                 raise StaleDataError(f'{t}：清洗后无可用行情')

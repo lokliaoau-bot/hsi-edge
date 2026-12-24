@@ -9,6 +9,7 @@ import build_site
 from edge.data import universe
 from test_phone_page import candidate, demo, live, phone  # noqa: F401  (fixtures)
 
+GUESSED = ('港交所', '工行', '招行', '中移动', '中海油', '汇控', '新地')
 LISTED = "S.q=q;list();return seen('list')"
 PICKED = "$('stockSearch').value=q;location.hash='';$('stockSearch').fire('change');return[location.hash,seen('stockMiss').trim()]"
 
@@ -44,12 +45,15 @@ def test_every_stock_is_found_by_code_and_by_both_names(live, phone):
 def test_short_names_and_odd_typing(live, phone):
     everything(live)
     want = {'港交所': '香港交易所', '工行': '工商银行', '招行': '招商银行', '中移动': '中国移动', '中海油': '中国海洋石油', '汇控': '汇丰控股', '新地': '新鸿基地产',
-            '７００': '腾讯控股', ' 700 ': '腾讯控股', '0700.HK': '腾讯控股', '联通': '中国联通', '聯通': '中国联通'}
+            '７００': '腾讯控股', ' 700 ': '腾讯控股', '0700.HK': '腾讯控股', 'HK.00700': '腾讯控股', 'HK0700': '腾讯控股', '0700HK': '腾讯控股', '腾讯 700': '腾讯控股', '联通': '中国联通', '聯通': '中国联通'}
     listed, picked = (ask(phone, live, body, list(want)) for body in (LISTED, PICKED))
     ticker = {r['name']: r['ticker'] for r in live['rank']} | {'中国联通': '0762.HK'}
     for q, name in want.items():
         assert name in listed[q] and '没找到' not in listed[q], q
-        assert picked[q] == [f'#stock-{ticker[name][:-3]}', ''], q
+        if q in GUESSED:                                   # 华电 also fits 华润电力: offer it, the reader decides
+            assert picked[q] == ['', f'没有完全对上的，是不是找：{name}'], q
+        else:
+            assert picked[q] == [f'#stock-{ticker[name][:-3]}', ''], q
     # A name that is really there wins over a short-name guess, and nonsense still finds nothing.
     assert re.findall(r'（(\d+)）', ask(phone, live, LISTED, ['中国银行'])['中国银行']) == ['1']
     for q in ('蔚来', '123456', '不存在', 'x'):
@@ -75,3 +79,10 @@ def test_build_gives_both_names_of_stocks_without_data(monkeypatch):
     monkeypatch.setattr(build_site, 'scan_market', scan)
     q = build_site.build('demo', False, reps=0)['quality']
     assert q['error_names'] == {'0762.HK': '中国联通'} and q['error_names_hk'] == {'0762.HK': '中國聯通'}
+
+
+def test_a_guess_never_opens_another_company(live, phone):
+    """华电 opened 华润电力 and 国信 opened 中国电信 without a word."""
+    everything(live)
+    got = ask(phone, live, PICKED, ['华电', '港华', '国信'])
+    assert all(hash_ == '' and note.startswith('没有完全对上的，是不是找：') for hash_, note in got.values())

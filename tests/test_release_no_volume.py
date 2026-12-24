@@ -1,4 +1,5 @@
 """A source that answers with placeholders is not ready; a broken connection must say so in plain words."""
+import json
 import sys
 
 import pandas as pd
@@ -37,6 +38,37 @@ def test_many_stocks_without_volume_are_not_published(moved):
     assert few.no_volume == STOCKS[:limit] and not few.stale and problem(few) is None
     assert many.no_volume == STOCKS[:limit + 1] and not many.stale
     assert '没有成交量' in problem(many)
+
+
+def test_a_half_day_without_any_moved_price_is_not_published():
+    """60 stocks at the previous close on 24 December: placeholders, although a half-day never has volume."""
+    eve, limit = pd.Timestamp('2025-12-24'), build_site.MAX_NO_VOLUME_HALF_DAY
+    assert problem(scan(STOCKS[:limit], day=eve)) is None      # quiet stocks do close unchanged on a half-day
+    many = scan(STOCKS[:limit + 1], day=eve)
+    assert many.no_volume == STOCKS[:limit + 1] and '收盘价完全没变' in problem(many)
+
+
+@pytest.mark.parametrize('day', [DAY, pd.Timestamp('2025-12-24')])
+def test_yesterdays_index_close_is_not_todays(day):
+    """A flat ^HSI bar at the previous close would shift the relative strength of every stock."""
+    with pytest.raises(data.StaleDataError, match='和前一个交易日完全相同'):
+        scan([BENCHMARK], day=day)
+    assert scan([BENCHMARK], moved=True, day=pd.Timestamp('2025-12-24')).features
+
+
+def test_an_error_page_is_retried_like_a_dropped_connection(monkeypatch):
+    """A 502 page raises JSONDecodeError, which is a ValueError; it used to end the whole build."""
+    broken, waits = {BENCHMARK, '0005.HK'}, []
+
+    def get_prices(ticker, mode, refresh, *, now):
+        if ticker in broken:
+            broken.remove(ticker)
+            raise json.JSONDecodeError('Expecting value', '<html>502</html>', 0)
+        return bars(ticker, [])
+    monkeypatch.setattr(scanner, 'get_prices', get_prices)
+    monkeypatch.setattr(scanner.time, 'sleep', waits.append)
+    s = scanner.scan_market('live', tickers=['0005.HK', '0700.HK'])
+    assert len(waits) == 2 and not s.stale and set(s.features) == {'0005.HK', '0700.HK'}
 
 
 def test_a_half_day_never_has_volume_and_is_still_published():

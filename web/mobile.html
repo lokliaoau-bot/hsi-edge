@@ -80,6 +80,7 @@ nav.tabs svg{display:block;margin:0 auto 2px;width:22px;height:22px;fill:none;st
 nav.tabs a.on{color:var(--accent);font-weight:600}
 .term{border-bottom:1px dotted var(--muted);cursor:help}
 .term,p a,.past a{position:relative}.term:after,p a:after,.past a:after{content:"";position:absolute;inset:-9px -8px}   /* a finger needs more room than one small word */
+#stockMiss a{display:inline-block;padding:7px 0}#stockMiss a:after{inset:0 -6px}   /* names on several lines: no reaching into the line above */
 #tip{position:fixed;z-index:20;max-width:300px;background:#263856;color:#fff;border:1px solid #42618f;border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.55;box-shadow:0 8px 24px rgba(0,0,0,.45);display:none}
 .empty{color:var(--muted);text-align:center;padding:24px 8px}
 .legend{display:flex;gap:4px 12px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin:7px 2px 0}.legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:4px;border-radius:2px}.legend .box{width:9px;height:13px;border:1.5px solid #23b07d;border-radius:1px}.legend .down{border-color:#e8616c;background:#e8616c}.legend .est{border:1.5px dashed var(--muted)}
@@ -235,19 +236,20 @@ function snapshotStatus(m,now,online){
 }
 // How many sessions have closed since the data date. One is normal: the update comes that evening or the next day, up to 21 hours late.
 const missed=now=>(D.meta.closes||[]).filter(t=>Date.parse(t)<=now).length;
-let snapshotState=null,said='',newer=null;   // newer: when the version now on the site was built, if it is not this one
+// newer: when the version now on the site was built, if it is not this one; sameDay: it has the same prices; asked: when the site last said that it has no newer prices.
+let snapshotState=null,said='',newer=null,sameDay=false,asked=0;
 function header(){const m=D.meta;$('modeBadge').textContent=m.mode==='live'?'真实行情':'演示用的假数据';$('modeBadge').className='badge '+(m.mode==='live'?'live':'demo');
  $('stamp').textContent=`${zhDay(m.data_date,true)}收盘后的结果`;
- const state=snapshotStatus(m,Date.now(),navigator.onLine),n=missed(Date.now()),away=navigator.onLine===false,stuck=state==='stale'&&missed(Date.now()-3*36e5)>1;
+ const state=snapshotStatus(m,Date.now(),navigator.onLine),n=missed(Date.now()),away=navigator.onLine===false,stuck=state==='stale'&&missed(Date.now()-3*36e5)>1,sure=missed(asked-3*36e5)>1,fresh=newer&&!sameDay;
  const count=`后面已经有 ${n} 个${n<m.closes?.length?'':'以上'}交易日收盘`;
- const label=newer?'有更新了，点右上角的“更新”。下面还是旧的。':{demo:'这是假数据，不能用来判断买卖。',unknown:'没法确认是不是最新，只能当历史看。',
-  stale:stuck?(away?`太旧了：手机里存的是 ${zhDay(m.data_date)}的结果，${count}。手机现在没有网络，连上网后点“刷新”。`:`停更了：结果还停在 ${zhDay(m.data_date)}，${count}，都没有更新。点“刷新”还是这样，多半是自动更新出了故障，要修好才会有新信号。`)+'下面都是旧的，别照着做。'
+ const label=fresh?'有更新了，点右上角的“更新”（点了没变就过几分钟再点）。下面还是旧的。':{demo:'这是假数据，不能用来判断买卖。',unknown:'没法确认是不是最新，只能当历史看。',
+  stale:stuck?(away?`太旧了：手机里存的是 ${zhDay(m.data_date)}的结果，${count}。手机现在没有网络，连上网后点“刷新”。`:!sure?`太旧了：这里是 ${zhDay(m.data_date)}的结果，${count}。还没问到有没有新结果，网络好一点再点“刷新”。`:`停更了：结果还停在 ${zhDay(m.data_date)}，${count}，都没有更新。点“刷新”还是这样，多半是自动更新出了故障，要修好才会有新信号。`)+'下面都是旧的，别照着做。'
    :away?`过期了：${zhDay(nextDay())}已经收盘。手机没有网络，看不到有没有新结果，连上网后点“刷新”。先别照着做。`
    :`过期了：${zhDay(nextDay())}已经收盘，新结果还没出来，通常当晚到第二天更新。先别照着做，过后点“刷新”。`,
   historical:`${zhDay(nextDay())}已经开盘，下面的信号过时了，只能当历史看。收盘后会更新。`,
-  offline:'手机没有网络，没法检查有没有更新，先当历史看。',dated:`不是实时价格。下次开盘：${nextOpen()}。`}[state];
- const el=$('freshness');if(said!==label){said=label;$('reload').textContent=newer?'更新':'刷新';$('reload').classList.toggle('on',!!newer);el.className=stuck||newer?'alarm'+(newer?' new':''):'small '+(state==='dated'?'muted':'warn');   // unchanged text is not read out again
-  put(el,label,stuck&&!away&&!newer?h('a',{href:UPDATES,target:'_blank',rel:'noopener'},'看更新记录'):null)}
+  offline:'手机没有网络，没法检查有没有更新，先当历史看。',dated:`不是实时价格。下次开盘：${nextOpen()}。`}[state]+(newer&&sameDay?'页面有新版本，可以点“更新”，行情还是同一天的。':'');
+ const el=$('freshness');if(said!==label){said=label;$('reload').textContent=newer?'更新':'刷新';$('reload').classList.toggle('on',!!newer);el.className=stuck||fresh?'alarm'+(fresh?' new':''):'small '+(state==='dated'?'muted':'warn');   // unchanged text is not read out again
+  put(el,label,stuck&&sure&&!away&&!fresh?h('a',{href:UPDATES,target:'_blank',rel:'noopener'},'看更新记录'):null)}
  return state;
 }
 function updateFreshness(){const before=snapshotState;snapshotState=header();
@@ -255,8 +257,8 @@ function updateFreshness(){const before=snapshotState;snapshotState=header();
 // A page opened from the home screen can stay in memory for days. Ask the site for its version; when the reader comes back
 // to the page, load the new one at once (one try per version, and not over something being typed). Otherwise only say so.
 async function checkVersion(back){if(!location.protocol.startsWith('http')||navigator.onLine===false)return;
- try{const r=await fetch('version.json',{cache:'no-store'});if(!r.ok)return;const v=(await r.json()).built_utc;if(!(Date.parse(v)>Date.parse(D.meta.built_utc)))return;
-  newer=v;header();
+ try{const r=await fetch('version.json',{cache:'no-store'});if(!r.ok)return;const got=await r.json(),v=got.built_utc,later=Date.parse(v)>Date.parse(D.meta.built_utc),same=got.data_date===D.meta.data_date;
+  if(Date.parse(v)&&(!later||same))asked=Date.now();if(later){newer=v;sameDay=same}header();if(!later)return;
   if(back&&!S.q&&!typed&&(document.activeElement||{}).tagName!=='INPUT'&&sessionStorage.getItem('hsi-tried')!==v){sessionStorage.setItem('hsi-tried',v);location.reload()}}catch(e){}}
 function planIsDated(){return snapshotState==='dated'||snapshotState==='demo'}
 
@@ -307,11 +309,11 @@ function headline(){const rk=D.rank,ready=rk.filter(r=>r.state==='READY'),q=D.qu
   ready.length?null:h('p',{class:'muted'},noOpens()?`${zhDay(D.meta.data_date)}只开半天，数据源没有真实的开盘价，规则的最后一个条件没法判断，所以这天不会有新信号。下个交易日再看。`:'没有信号很正常，不用硬找。'),
   h('div',{class:'tiles'},tile(buy,'▲ 买入信号','up'),tile(sell,'▼ 卖出信号','down'),tile(watchN,'还在等','')),
   exits.length?h('p',{},h('b',{class:'warn'},'旧信号该离场了：'),exits.map(x=>`${nameAt(x.ticker)}（${EXIT[x.reason]||x.reason}）`).join('、')+'，看下面。'):null,
-  ending.length?h('p',{},h('b',{class:'warn'},`${zhDay(nextDay())}收盘前该离场：`),ending.map(x=>nameAt(x.ticker)).join('、')+`（到时拿满 ${D.meta.plan.days} 个交易日），看下面。`):null,
+  ending.length?h('p',{},h('b',{class:'warn'},`${zhDay(nextDay())}${nextIsHalf()?'（只开半天）':''}收盘前该离场：`),ending.map(x=>nameAt(x.ticker)).join('、')+`（到时拿满 ${D.meta.plan.days} 个交易日），看下面。`):null,
   h('div',{class:'trust lvl-'+(v.level||'none')},h('b',{},'这套规则靠得住吗？'+v.title+'。'),h('p',{},v.plain),
    h('p',{},'所以信号只代表“值得点开研究”，不是叫你下单。'),h('p',{},h('a',{href:'#research'},'看完整战绩'),'　',h('a',{href:'#about'},'第一次用？先看说明'))),
-  bad.length?h('p',{class:'small muted'},`${bad.length} 只股票这次没法检查（缺行情、停牌或上市太短）：${bad.map(t=>(q.error_names||{})[t]||t).join('、')}。`):null,
-  D.meta.universe_due?h('p',{class:'small warn'},`股票名单可能旧了：恒生指数 ${zhDay(D.meta.universe_due)}应该换过一次成分股，这里用的还是 ${D.meta.universe_asof} 的名单。请让 Claude 或 Codex 核对。`):null)}
+  bad.length?h('p',{class:'small muted'},`${bad.length} 只股票这次没法检查（缺行情、停牌、上市太短，或半日市没有成交数据）：${bad.map(t=>(q.error_names||{})[t]||t).join('、')}。`):null,
+  D.meta.universe_due?h('p',{class:'small warn'},`股票名单可能旧了：恒生指数 ${zhDay(D.meta.universe_due)}有过季检，成分股可能换了，这里用的还是 ${D.meta.universe_asof} 的名单。请让 Claude 或 Codex 核对。`):null)}
 
 // The rule sells at the close of the last allowed day, and this page is only renewed after that close: say it the evening before.
 const lastDay=x=>x.status==='HELD'&&x.sessions===D.meta.plan.days-1;
@@ -354,7 +356,7 @@ function signalCard(r){const k=streak(r),L=r.side==='LONG';
 // Earlier signals, as if every one had been followed by the rule (same simulation as the track record).
 function followRow(x,named){const L=x.side==='LONG',P=D.meta.plan,did=L?'买入':'做空',undo=L?'卖出':'买回',isNew=x.exit_date===D.meta.data_date;
  const title=x.status==='HELD'?'还拿着':x.status==='SKIPPED'?`没${did}`:isNew?`该${undo}了`:`${zhDay(x.exit_date)}已${undo}`;
- const text=x.status==='HELD'?`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}，已经第 ${x.sessions} 天（最多 ${P.days} 天）。${L?'跌到':'涨到'} ${fmt(x.stop)} 或${L?'涨到':'跌到'} ${fmt(x.target)} 就${undo}。`+(lastDay(x)?`都没碰到，${zhDay(nextDay())}收盘前也要${undo}，不管赚亏。`:'')
+ const text=x.status==='HELD'?`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}，已经第 ${x.sessions} 天（最多 ${P.days} 天）。${L?'跌到':'涨到'} ${fmt(x.stop)} 或${L?'涨到':'跌到'} ${fmt(x.target)} 就${undo}。`+(lastDay(x)?`都没碰到，${zhDay(nextDay())}${nextIsHalf()?'（只开半天）':''}收盘前也要${undo}，不管赚亏。`:'')
   :x.status==='SKIPPED'?`${zhDay(x.signal_date)}的${SIDE[x.side]}信号，${zhDay(x.entry_date)}没${did}：${AUDIT[x.reason]||x.reason}。`
   :`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}，${zhDay(x.exit_date)}${EXIT[x.reason]||x.reason}，按 ${fmt(x.exit)} ${undo}。`;
  return h('div',{class:'past'},h('div',{class:'line'},h('div',{},h('span',{class:L?'up':'down'},L?'▲ ':'▼ '),named?h('a',{href:link(x.ticker),style:'color:inherit'},h('b',{},nameAt(x.ticker)),h('span',{class:'cd'},x.ticker.replace('.HK',''))):h('b',{},SIDE[x.side]+'信号')),
@@ -365,8 +367,8 @@ function follow(){const all=earlier();$('follow').style.display=all.length?'':'n
 
 function need(r){const L=r.side==='LONG';if(waiting(r))return `${zhDay(r.break_date)}刚${L?'突破':'跌破'}，先等 3 天，看${L?'回落':'反弹'}后站不站得住`;
  return `还差 ${r.gates.length} 项：`+r.gates.map(g=>CHECK[g]?CHECK[g][L?2:3]:D.gates_zh[g]||g).join('、')}
-// What people type: 700, 0700.HK, ７００, "700 腾讯", 腾讯, 騰訊. A short name (港交所, 工行) is the full name with characters left out.
-const query=q=>{q=q.normalize('NFKC').trim().toLowerCase();const code=q.match(/^(?=\d)0*(\d{0,5})(\.hk)?(\s.*)?$/);return{q,code:code?code[1]:null}};
+// What people type: 700, 0700.HK, HK0700, ７００, "700 腾讯", "腾讯 700", 腾讯, 騰訊. A short name (港交所, 工行) is the full name with characters left out.
+const query=q=>{q=q.normalize('NFKC').trim().toLowerCase();const code=q.match(/^(?:hk[.:\s]*)?(?=\d)0*(\d{0,5})(?:\.?hk)?(?:\s.*)?$/)||q.match(/^\D+\s0*(\d{1,5})(?:\.?hk)?$/);return{q,code:code?code[1]:null}};
 function match(r,{q,code},loose){const names=[r.name,r.name_hk].map(n=>(n||'').normalize('NFKC').toLowerCase());
  if(code!==null)return r.code.replace(/^0+/,'').startsWith(code);
  return loose?q.length>1&&names.some(n=>{let i=0;for(const c of n)if(c===q[i])i++;return i===q.length}):names.some(n=>n.includes(q))||(r.sector||'').includes(q)}
@@ -398,6 +400,8 @@ function sectors(){const rows=[...D.sectors].filter(r=>r.rs20_median!=null).sort
 
 function stockOptions(){const names=new Map(D.rank.map(r=>[r.code,nameOf(r)]));for(const[t,n]of Object.entries(D.quality.error_names||{}))names.set(t.replace('.HK','').padStart(5,'0'),n);
  put($('stockList'),[...names].map(x=>h('option',{value:x.join(' ')})))}
+// A short name is a guess (华电 fits 华润电力): it is offered, never opened by itself.
+const certain=text=>{const q=query(text);return q.code!==null||[...D.rank,...noData()].some(r=>match(r,q))};
 function findTickers(text){if(!text.trim())return[];const{code}=query(text);return[...new Set(find(text).filter(x=>code===null||x.code.replace(/^0+/,'')===code).map(x=>x.ticker))]}
 
 const CH={up:'#23b07d',down:'#e8616c',ma10:'#338ced',ma20:'#d28e05',ma50:'#e24d8b',ink:'#a3b1c6',grid:'#22314a',bg:'#111b2b'};
@@ -490,10 +494,10 @@ let typed=false;   // the reader has put own prices into the calculator: the mar
 function sizer(r,st){typed=false;const box=$('sizer');const entry0=planIsDated()?st.bars.raw[st.bars.raw.length-1]:null;const stop0=planIsDated()&&r.state==='READY'&&r.stop&&r.close&&entry0>0? r.stop*entry0/r.close:null;
  const eq=h('input',{type:'number',inputmode:'decimal',value:S.equity||100000,min:1}),rk=h('input',{type:'number',inputmode:'decimal',value:S.risk||0.3,step:0.05,min:0.01,max:5}),en=h('input',{type:'number',inputmode:'decimal',value:entry0??'',step:'any'}),sp=h('input',{type:'number',inputmode:'decimal',value:stop0==null?'':+stop0.toFixed(3),step:'any',placeholder:'先定一个止损价'}),lot=h('input',{type:'number',inputmode:'numeric',value:r.board_lot??'',min:1,step:1}),out=h('div',{class:'plain',style:'margin-top:10px'});
  const calc=()=>{const E=+eq.value,R=+rk.value/100,P=+en.value,X=+sp.value,L=+lot.value;
+  if(E>0&&R>=.0001&&R<=.05){S.equity=E;S.risk=+rk.value;save()}   // also before a stop is filled in: a new version may reload the page
   if(!sp.value){put(out,h('span',{class:'muted'},'填上止损价，就能算出最多买几手。'));return}
   const z=R>=.0001&&R<=.05?positionEstimate(E,R,P,X,L,D.meta.costs.fee_bps,D.meta.costs.slippage_bps):null;
   if(!z){put(out,h('span',{class:'warn'},'数字不对：价格和本金要大于 0，最多亏填 0.01–5，进场价不能等于止损价，每手股数要是整数。'));return}
-  S.equity=E;S.risk=+rk.value;save();
   const {units,per,entryFill,side}=z,cap=E*R,one=per*L,goal=aim(P,X);
   put(out,units>0?h('span',{},side===1?'最多买 ':'最多做空 ',h('b',{},`${units/L} 手（${units.toLocaleString()} 股）`),`，约 ${money(units*entryFill)}。打到止损约亏 ${money(units*per)}（含手续费），不超过你定的 ${money(cap)}。`)
    :h('span',{class:'warn'},one>cap?`一手打到止损就约亏 ${money(one)}，超过你定的 ${money(cap)}。买不了就放过，不要为了买而多冒险。`:`本金不够买一手（一手约 ${money(entryFill*L)}）。`),
@@ -595,7 +599,7 @@ function init(){if(!D){put(document.querySelector('main'),h('div',{class:'card'}
  updateFreshness();today();sectors();stockOptions();about();tipSetup();chartSetup();
  $('search').addEventListener('input',e=>{S.q=e.target.value;list()});
  $('reload').addEventListener('click',()=>location.reload());
- $('stockSearch').addEventListener('change',e=>{const q=e.target.value.trim(),all=findTickers(q),t=all.length===1?all[0]:null;put($('stockMiss'),t||!q?null:all.length?['不止一只，点一个：',...all.slice(0,12).flatMap((x,i)=>[i?'　':'',h('a',{href:link(x)},nameAt(x))])]:`没找到“${q}”。只收录恒生指数的 95 只成分股。`);if(t){e.target.value='';location.hash=link(t)}});
+ $('stockSearch').addEventListener('change',e=>{const q=e.target.value.trim(),all=findTickers(q),known=certain(q),t=all.length===1&&known?all[0]:null;put($('stockMiss'),t||!q?null:all.length?[known?'不止一只，点一个：':'没有完全对上的，是不是找：',...all.slice(0,12).flatMap((x,i)=>[i?'　':'',h('a',{href:link(x)},nameAt(x))])]:`没找到“${q}”。只收录恒生指数的 95 只成分股。`);if(t){e.target.value='';location.hash=link(t)}});
  $('horizon').value=S.horizon;$('reward').value=S.reward;
  for(const id of['horizon','reward'])$(id).addEventListener('change',e=>{S[id]=e.target.value;save();pooledView();stockBtView()});
  $('costLine').textContent=`成本：单边 ${D.meta.costs.fee_bps}bp 手续费 + ${D.meta.costs.slippage_bps}bp 滑点 + 年化 ${D.meta.costs.annual_carry*100}% 持仓成本。收盘出信号，下个交易日开盘进场。`;

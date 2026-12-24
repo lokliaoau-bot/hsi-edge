@@ -126,7 +126,7 @@ def test_alert_runs_after_any_failure_unless_the_session_is_already_online():
     assert "needs.build.outputs.overdue != 'false'" in job['if']
     steps = DEPLOY['jobs']['build']['steps']
     overdue = next(s for s in steps if s.get('id') == 'overdue')
-    assert overdue['if'] == "failure() && github.event_name == 'schedule'"   # a failed merge always alerts
+    assert overdue['if'] == "failure() && github.event_name != 'push'"   # a failed merge always alerts
     assert 'build_site.py' in steps[steps.index(overdue) - 1]['run']
 
 
