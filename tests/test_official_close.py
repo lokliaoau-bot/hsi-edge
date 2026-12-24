@@ -77,6 +77,34 @@ def test_the_night_run_finds_exactly_what_the_evening_run_found(night):
     assert '3 只股票最新一天的收盘、最高、最低、成交量取自港交所日报' in late.source and '港交所日报' not in evening.source and 'filled' not in evening.official
 
 
+def test_an_evening_row_that_lacks_the_last_trades_is_completed(night):
+    """The close is there, the volume and the high are not final. This used to count as a contradiction."""
+    complete = night.scan()
+    for t, share in zip(STOCKS, (.9, .3, .97)):                   # 0.3: a closing auction on the day an index changes
+        f = night.now[t]
+        f.loc[DAY, 'Volume'] = np.floor(f.Volume[DAY] * share)
+        f.loc[DAY, 'High'] = max(f.Open[DAY], f.Close[DAY])
+    night.now['9988.HK'].loc[DAY, ['Close', 'Adj Close']] = night.full['9988.HK'].Low[DAY]      # still the price before the auction
+    scan = night.scan()
+    assert not scan.errors and scan.official['filled'] == 3
+    for t in STOCKS:
+        pd.testing.assert_frame_equal(scan.features[t], complete.features[t], check_exact=True)
+
+
+def test_a_complete_row_stays_yahoos_own(night):
+    scan = night.scan()
+    assert not scan.bar_repairs and scan.official == dict(checked=3, close_only=0, unread=None)
+    with sqlite3.connect(night.db) as conn:
+        assert conn.execute("SELECT COUNT(DISTINCT ticker) FROM bars WHERE ticker != '^HSI'").fetchone() == (3,)
+
+
+def test_an_open_outside_the_official_range_stays_unknown(night):
+    night.blank(DAY, tickers=['0700.HK'])
+    night.now['0700.HK'].loc[DAY, 'Open'] = night.full['0700.HK'].High[DAY] * 1.01
+    f = night.scan().features['0700.HK']
+    assert bool(f.open_unknown.iloc[-1]) and f.close.iloc[-1] == pytest.approx(night.full['0700.HK'].Close[DAY])
+
+
 def one_price(night, *tickers, shift=.0):
     """What Yahoo leaves of a half-day by the next morning: the last price before the closing auction, and no volume."""
     for t in tickers:
@@ -135,7 +163,7 @@ def test_the_report_is_read_once_for_all_stocks(night):
     assert night.asked == [DAY]
 
 
-@pytest.mark.parametrize('field,factor', [('high', .98), ('low', 1.02), ('volume', .9), ('volume', 2.1)])
+@pytest.mark.parametrize('field,factor', [('high', .98), ('low', 1.02), ('volume', .9), ('volume', 11)])
 def test_a_row_that_does_not_fit_the_report_is_not_completed(night, field, factor):
     night.blank(DAY)
     good = night.quotes

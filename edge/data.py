@@ -7,7 +7,7 @@ import logging
 import os
 import numpy as np
 import pandas as pd
-from .hkex import TOLERANCE, hsi_close, ReportMismatch, ReportUnavailable
+from .hkex import TOLERANCE, disagreement, hsi_close, ReportMismatch, ReportUnavailable
 from .strategy import by_session, clean, numeric_bars
 from .calendar import cancel,sessions,last_completed,half_days,unplanned
 ROOT=Path(__file__).resolve().parents[1]
@@ -239,17 +239,19 @@ def _index_closes(raw, validated, expected):
     return closes
 
 
-NIGHT_VOLUME = [.5, 1.1]  # of the official volume: shows that both rows are one session. The rows of 24 Dec 2026 had 84% to 101.1%
+# Yahoo's volume against the official one: shows only that both rows are one session. At night on 24 Dec 2026 it was
+# 84% to 101.1%; when an index changes, the closing auction alone can be most of the day.
+UNFINISHED_VOLUME = [.1, 1.1]
 
 
 def _official_bars(raw, ticker, official):
-    """Complete the newest row of a stock where Yahoo has emptied the close, or left one price of a half-day.
+    """Give the newest row of a stock the close, high, low and volume of HKEX's report when Yahoo's are not final.
 
-    After midnight in Hong Kong Yahoo blanks Close and Adj Close of the finished session for every stock, and what it
-    still shows of that session is unfinished: the volume lacks the last trades and the high or low may lack the last
-    tick. In the morning the row returns, equal to HKEX's report. So close, high, low and volume come from the report
-    of that very session and only the open, which it does not print, stays Yahoo's. The unfinished row must fit inside
-    the official one. Prices are rounded the way Yahoo's are, so the morning's scan finds the same bar.
+    Yahoo's row of a finished session can lack the last trades. After midnight in Hong Kong it also loses its close,
+    for every stock, and in the morning it returns, equal to the report. So the final numbers come from the report of
+    that very session and only the open, which it does not print, stays Yahoo's. Prices are rounded the way Yahoo's
+    are, so the morning's scan finds the same bar. Yahoo's row must fit inside the official one: one that does not is
+    left as it is, and the scan then refuses it.
     A half-day never returns whole: some hours later Yahoo shows one price without volume, and that is the last one
     before the closing auction (24 Dec 2026: not the official close in 65 of 95 stocks). Then the open is unknown too.
     Only the newest row: no later dividend can have changed it, so both its closes are the same number. An older one
@@ -259,19 +261,19 @@ def _official_bars(raw, ticker, official):
     if official is None or not set(DAILY_FIELDS) <= set(raw) or raw.empty:
         return raw, None, None
     empty = raw[['close', 'adj close']].isna().all(axis=1)
-    day, bar = raw.index[-1], raw.iloc[-1]
+    day, bar, unfinished = raw.index[-1], raw.iloc[-1], bool(empty.iloc[-1])
+    quote = official(day).get(int(ticker[:-3]))
+    if not quote or not quote['volume']:                          # nothing proves that it traded
+        return raw, None, f'{day.date()} 官方日报没有这只股票的成交，或读不到日报' if unfinished else None
     one_price = day in half_days() and bar.volume == 0 and bar.open == bar.high == bar.low == bar.close
-    if not empty.iloc[-1] and not one_price:
+    if not unfinished and not one_price and (bar.close != bar['adj close'] or not disagreement(bar, quote)):
         return raw, None, None
     if len(raw) == 1 or empty.iloc[-2]:
         return raw, None, '前一个交易日也没有收盘价，中间有没有除息没法核对'
-    quote = official(day).get(int(ticker[:-3]))
-    if not quote or not quote['volume']:                          # nothing proves that it traded
-        return raw, None, f'{day.date()} 官方日报没有这只股票的成交，或读不到日报'
     high, low = quote['high'] * (1 + TOLERANCE['high']), quote['low'] * (1 - TOLERANCE['low'])
-    if not (low <= bar.low <= bar.open <= bar.high <= high
-            and (one_price or NIGHT_VOLUME[0] * quote['volume'] <= bar.volume <= NIGHT_VOLUME[1] * quote['volume'])):
-        return raw, None, (f'{day.date()} Yahoo 剩下的开盘 {bar.open:,.6g}、最高 {bar.high:,.6g}、最低 {bar.low:,.6g}、成交量 {bar.volume:,.0f}，'
+    least, most = (share * quote['volume'] for share in UNFINISHED_VOLUME)
+    if not (low <= bar.low <= bar.high <= high and (unfinished or low <= bar.close <= high) and (one_price or least <= bar.volume <= most)):
+        return raw, None, (f'{day.date()} Yahoo 剩下的最高 {bar.high:,.6g}、最低 {bar.low:,.6g}、成交量 {bar.volume:,.0f}，'
                          f'和官方的最高 {quote["high"]:,.10g}、最低 {quote["low"]:,.10g}、成交量 {quote["volume"]:,.0f} 对不上')
     close, high, low = (float(np.float32(quote[k])) for k in ('close', 'high', 'low'))
     filled = raw.astype(dict.fromkeys(DAILY_FIELDS, float))

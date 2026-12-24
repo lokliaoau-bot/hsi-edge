@@ -17,6 +17,12 @@ def no_official_report(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_waiting(monkeypatch):
+    from edge import hkex
+    monkeypatch.setattr(hkex, 'PAUSE', 0, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def no_real_journal(monkeypatch, tmp_path):
     """The deploy job runs the tests beside a checkout of the real journal, which grows every day. A real signal of a
     stock that a test also uses changed the page of that test, and one failing test stops every later update."""

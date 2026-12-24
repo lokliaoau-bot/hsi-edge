@@ -392,3 +392,31 @@ def test_every_eve_from_2010_to_2028_is_a_half_day():
     new_year = [d for d in map(pd.Timestamp, chinese_lunar_new_year_dates) if 2010 <= d.year <= 2028]
     eves = [d - pd.Timedelta(days=1) for d in new_year] + [pd.Timestamp(y, 12, d) for y in range(2010, 2029) for d in (24, 31)]
     assert [d for d in eves if calendar().is_session(d) and d not in half_days()] == []
+
+
+@pytest.mark.parametrize('trouble,asked', [(requests.Timeout(), 3), (requests.ConnectionError(), 3), (503, 3), (404, 1), (403, 1)])
+def test_a_dropped_connection_to_the_report_is_tried_again(monkeypatch, trouble, asked):
+    """One blip at night left all 95 stocks without a close. A report that is not out yet is not asked for again."""
+    calls = []
+
+    class Answer:
+        def __init__(self, status): self.status_code = status
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def raise_for_status(self):
+            if self.status_code >= 400: raise requests.HTTPError(response=self)
+        def iter_content(self, chunk_size): yield EVE.encode()
+
+    def get(url, **kw):
+        calls.append(url)
+        if len(calls) < 3:
+            if isinstance(trouble, Exception): raise trouble
+            return Answer(trouble)
+        return Answer(200)
+    monkeypatch.setattr(requests, 'get', get)
+    if asked == 3:
+        assert hkex.hsi_close(pd.Timestamp('2026-12-24')) == 22697.41
+    else:
+        with pytest.raises(hkex.ReportUnavailable):
+            hkex.hsi_close(pd.Timestamp('2026-12-24'))
+    assert len(calls) == asked

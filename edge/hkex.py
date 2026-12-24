@@ -4,6 +4,7 @@ The index close can fill a session Yahoo left blank (edge/data.py). Stock quotes
 rows; they complete a newest row whose close Yahoo has emptied, in memory only, never in the stored price history."""
 import html
 import re
+import time
 from decimal import Decimal
 
 from .calendar import half_days
@@ -45,8 +46,25 @@ def _parse_close(text, day, previous=None):
     return float(close)
 
 
+TRIES, PAUSE = 3, 4  # seconds between two tries
+
+
 def _read(day, enough):
-    """The report's text from the start until `enough(text)`. The whole file is over 4 MB: every trade is in it."""
+    """The report's text from the start until `enough(text)`. The whole file is over 4 MB: every trade is in it.
+
+    A dropped connection or a busy server is tried again: at night the newest prices of all stocks depend on this page.
+    A page that does not exist is the answer "not out yet"."""
+    for left in reversed(range(TRIES)):
+        try:
+            return _read_once(day, enough)
+        except ReportUnavailable as exc:
+            answer = getattr(exc.__cause__, 'response', None)
+            if not left or exc.__cause__ is None or answer is not None and answer.status_code < 500 and answer.status_code != 429:
+                raise
+        time.sleep(PAUSE)
+
+
+def _read_once(day, enough):
     import requests                       # optional dependency: the offline demo does not install it
     url = f'https://www.hkex.com.hk/eng/stat/smstat/dayquot/d{day:%y%m%d}e.htm'
     try:
