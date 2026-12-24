@@ -3,7 +3,7 @@
 Run:  python qa/data_audit.py [--recent 20] [--layout]
 Needs the internet (GitHub Actions: .github/workflows/data-audit.yml). Read-only: it prints counts, never
 returns, and changes no rule. Yahoo's rows are compared with HKEX's official daily report, which is an
-independent source for close, high, low and volume.
+independent source for close, high, low and volume (on a half-day Yahoo later keeps only the close).
 """
 from __future__ import annotations
 
