@@ -1,7 +1,7 @@
 """Read HKEX's official daily report: the HSI *price index* close, and what each stock closed at and traded.
 
-The index close can fill a session Yahoo left blank (edge/data.py). Stock quotes are only compared with Yahoo's
-rows, never written into the price history."""
+The index close can fill a session Yahoo left blank (edge/data.py). Stock quotes are compared with Yahoo's
+rows; they complete a newest row whose close Yahoo has emptied, in memory only, never in the stored price history."""
 import html
 import re
 from decimal import Decimal

@@ -325,7 +325,7 @@ def test_scan_retries_network_errors_only_and_with_a_budget(monkeypatch):
     calls, waits = [], []
     monkeypatch.setattr(scanner.time, 'sleep', waits.append)
 
-    def flaky(ticker, mode, refresh, now):
+    def flaky(ticker, mode, refresh, now, **_):
         calls.append(ticker)
         if ticker == '0700.HK' and calls.count(ticker) == 1:
             raise ConnectionError('dropped')

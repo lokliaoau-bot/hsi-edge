@@ -298,7 +298,7 @@ def main() -> int:
     for t in scan.stale:
         print('  最新行情不能用：', scan.errors[t])
     if not raw:
-        print('本地没有存下日线（最新一天的收盘价是官方日报补的，不存），下面几项跳过')
+        print('本地没有存下日线（最新一天是官方日报补的，不存），下面几项跳过')
         return 0
     coverage(raw, scan.date)
     oddities(raw)

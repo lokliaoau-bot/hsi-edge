@@ -622,10 +622,10 @@ function about(){const m=D.meta,v=(D.research[planKey()]||{}).verdict||{title:'�
 
 /** The latest bars against HKEX's own daily report; null when nothing was compared (demo, older data). */
 function officialText(o){if(!o||o.checked===undefined)return null;
- if(!o.checked)return '港交所官方日报还没出或读不到，这次没核对';
+ if(!o.checked&&!o.filled)return '港交所官方日报还没出或读不到，这次没核对';
  const full=o.checked-(o.close_only||0);
  return (full?`恒指收盘，和 ${full} 只股票的收盘价、最高价、最低价、成交量，都和港交所官方日报一致。`:'')+(o.close_only?`${o.close_only} 只当天只有收盘价，收盘价和官方一致，最高价、最低价和成交量没法核对。`:'')
-  +(o.filled?`其中 ${o.filled} 只的收盘价直接取自官方日报，因为 Yahoo 半夜会先清空收盘价，早上才补回来。`:'')}
+  +(o.filled?`${o.filled} 只股票最新一天的收盘价、最高价、最低价、成交量直接取自官方日报，因为 Yahoo 半夜会先清空收盘价，早上才补回来。`:'')}
 
 function route(){const hs=location.hash.slice(1)||'radar';let [v,arg]=hs.startsWith('stock-')?['stock',hs.slice(6)+'.HK']:hs.split('/');  // #stock-0700 (old #stock/0700.HK still works)
  if(!['radar','sector','stock','research','about'].includes(v))v='radar';

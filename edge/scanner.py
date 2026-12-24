@@ -23,7 +23,7 @@ class Scan:
     index_repairs:dict=field(default_factory=dict)  # session -> source of an HSI close Yahoo left blank
     no_volume:list=field(default_factory=list)  # latest bar shows no trade (volume 0; on a half-day also an unchanged close)
     official:dict=field(default_factory=dict)  # latest bars against HKEX's daily report: checked, close_only, unread, filled
-    close_repairs:dict=field(default_factory=dict)  # stock -> sessions whose close is HKEX's because Yahoo had emptied it
+    bar_repairs:dict=field(default_factory=dict)  # stock -> sessions completed from HKEX's report because Yahoo had emptied the close
     left_out:dict=field(default_factory=dict)  # features of stocks with a reason in errors: not scanned, but a position in them stays open
 
     @property
@@ -32,7 +32,7 @@ class Scan:
             return '合成模拟行情（非真实）'
         return 'Yahoo Finance（yfinance，非官方接口）' + ''.join(
             f'；{d} 恒指收盘取自{INDEX_SOURCES[s]}' for d, s in self.index_repairs.items()) + (
-            f'；{len(self.close_repairs)} 只股票最新的收盘价取自港交所日报（Yahoo 那时是空的，最高价、最低价、成交量核对过一致）' if self.close_repairs else '')
+            f'；{len(self.bar_repairs)} 只股票最新一天的收盘、最高、最低、成交量取自港交所日报（Yahoo 半夜会先清空收盘价）' if self.bar_repairs else '')
 
 
 def exclusion_reason(f, date, bench_index):
@@ -130,12 +130,12 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
     quotes,unread=official_quotes(date,float(bench.close.iloc[-1]),u) if default_loader and mode=='live' else ({},None)
     official=dict(checked=0,close_only=0,unread=unread) if default_loader and mode=='live' else {}
     if default_loader: reports[date]=quotes
-    close_repairs={}; fs={}; ss={}; errors={}; stale=[]; failed=[]; rows=[]; no_volume=[]; left_out={}; full_day=date not in half_days()
+    bar_repairs={}; fs={}; ss={}; errors={}; stale=[]; failed=[]; rows=[]; no_volume=[]; left_out={}; full_day=date not in half_days()
     for i,t in enumerate(selected):
         try:
             # Missing data and ordinary exclusions are different release conditions.
             try:
-                bars=loader(t,mode,refresh); repaired=bars.attrs.get('close_repairs')
+                bars=loader(t,mode,refresh); repaired=bars.attrs.get('bar_repairs')
                 if mode=='live' and len(bars) and bars.index[-1]>date:
                     raise StaleDataError(f'{t}：行情快照晚于基准 {date.date()}，拒绝混用')
                 bars=bars.loc[:date]
@@ -147,11 +147,11 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
                 continue
             if not bars.index.isin(sessions(bars.index[0],date)).all():
                 raise ValueError('股票行情含非交易日记录')
-            if repaired: close_repairs[t]=repaired
+            if repaired: bar_repairs[t]=repaired
             quote=bars.close_raw if 'close_raw' in bars else bars.close
             if bars.volume.iloc[-1]<=0 and (full_day or quote.iloc[-1]==quote.shift().iloc[-1]):
                 no_volume.append(t)           # before the repair estimates one; a half-day never has volume
-            problem=check_official(t,bars,quotes,official)
+            problem=None if repaired else check_official(t,bars,quotes,official)     # its own numbers prove nothing
             if problem:                       # a position is still open: follow it up to the last confirmed day
                 errors[t]=problem; confirmed=features_from_closes(bars.iloc[:-1],benchmark_closes,cfg)
                 if len(confirmed): left_out[t]=confirmed
@@ -181,7 +181,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
             failed.append(t)
         finally:
             if progress: progress((i+1)/len(selected))
-    if close_repairs: official['filled']=len(close_repairs)
+    if bar_repairs: official['filled']=len(bar_repairs)
     rank=pd.DataFrame(rows) if rows else pd.DataFrame(columns=['ticker','date','side','score','state','close','catalyst','failed_gates'])
     rank=rank.merge(u,on='ticker').assign(data_mode=mode,short_availability='UNVERIFIED').sort_values(['score','ticker','side'],ascending=[False,True,True]).reset_index(drop=True)
-    return Scan(mode,date,selected,fs,ss,errors,rank,sector_context(fs,u,date),stale,failed,repairs,no_volume,official,close_repairs,left_out)
+    return Scan(mode,date,selected,fs,ss,errors,rank,sector_context(fs,u,date),stale,failed,repairs,no_volume,official,bar_repairs,left_out)
