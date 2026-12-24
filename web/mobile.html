@@ -417,6 +417,8 @@ function chartSetup(){const c=$('chart'),pick=e=>{if(chart&&chart.pick)drawChart
  c.addEventListener('keydown',e=>{const d={ArrowLeft:-1,ArrowRight:1}[e.key];if(d&&chart&&chart.n){e.preventDefault();drawChart(chart.st,chart.lines,chart.i+d)}})}
 function spanChips(){put($('spanChips'),[[60,'3 个月'],[120,'6 个月']].map(([v,l])=>h('button',{class:'chip'+(S.span===v?' on':''),'aria-pressed':String(S.span===v),onclick:()=>{S.span=v;save();spanChips();if(chart)drawChart(chart.st,chart.lines)}},l)))}
 
+// A breakout of the last days that no longer counts. The reader may remember it, and the chart still shows it.
+const gaveUp=x=>{const L=x.side==='LONG';return `${zhDay(x.date)}放量${L?'涨':'跌'}破过 ${fmt(x.level)}，但后来${L?'跌回这个价以下':'涨回这个价以上'}太多，这一次不算了。现在没有信号，不用盯着，有信号会出现在“信号”页。`};
 // Four steps a beginner can follow; every gate belongs to exactly one step.
 function story(r){const L=r.side==='LONG',w=waiting(r),miss=ks=>ks.filter(g=>r.gates.includes(g)),lack=ks=>'还差：'+ks.map(g=>CHECK[g][L?2:3]).join('、')+'。';
  const back=miss(['retrace','quiet','anchor_near','ma_near','structure']),turn=miss(['trigger']),rest=miss(['trend','rs20','liquid_calendar','stop_range','score']);
@@ -438,7 +440,7 @@ function stock(){const t=S.ticker||(D.rank.find(r=>r.state==='READY')||D.rank.fi
  put($('stockHead'),h('div',{class:'line'},h('div',{},h('span',{class:'nm'},nameOf(r)),h('span',{class:'cd'},r.code+' · '+r.sector)),h('span',{class:'px'},fmt(b.raw[i]),i?h('span',{class:'small '+(b.c[i]>=b.c[i-1]?'up':'down')},' '+change(b.c[i]/b.c[i-1]-1)):null)),
   h('div',{class:'small muted'},`近 20 天比恒指${more(r.rs20)} · 一手 ${r.board_lot??'—'} 股`,r.name_hk&&r.name_hk!==r.name?` · 港交所名称 ${r.name_hk}`:null,r.short_designated==='Y'?[' · ',term('可以做空',TIP.short)]:null));
  put($('setup'),rows.map(r=>{const L=r.side==='LONG';
-  if(r.state==='NO_SETUP')return h('div',{class:'card lvl-none'},sigBadge(r),h('p',{class:'plain'},open?'没有新的信号。之前那次还没结束，看下面。':'最近 15 个交易日没有“放量突破”，也没有“放量跌破”，规则对它没有看法。不用盯着，有信号会出现在“信号”页。'),
+  if(r.state==='NO_SETUP')return h('div',{class:'card lvl-none'},sigBadge(r),h('p',{class:'plain'},open?'没有新的信号。之前那次还没结束，看下面。':r.dropped?gaveUp(r.dropped):'最近 15 个交易日没有“放量突破”，也没有“放量跌破”，规则对它没有看法。不用盯着，有信号会出现在“信号”页。'),
    h('p',{class:'small muted'},b.ma20&&b.ma20[i]!=null?`现在股价在 20 日均线${b.c[i]>=b.ma20[i]?'上面':'下面'}。`:null));
   return h('div',{class:'card lvl-'+(r.state==='READY'?(L?'good':'bad'):'mixed')},h('div',{class:'line'},sigBadge(r),h('span',{class:'small muted'},waiting(r)?`刚${L?'突破':'跌破'}`:r.gates.length?`满足 ${TOTAL-r.gates.length} / ${TOTAL} 项`:`${TOTAL} 项全部满足`)),
    r.state==='READY'?planView(r):h('p',{class:'plain'},`还没有${SIDE[r.side]}信号，先不用动。`,need(r)+'。'),

@@ -128,6 +128,18 @@ def follow_up(f: pd.DataFrame, tr: pd.DataFrame) -> list[dict]:
     return rows
 
 
+def dropped(f: pd.DataFrame, sig: pd.DataFrame) -> dict | None:
+    """The latest breakout the rule could still be watching by age, for a stock it no longer watches.
+
+    signals() gives up a breakout before max_age only when the close goes back through the level by more than
+    zone_atr. Without this the phone would say that there was no breakout, next to a chart that shows one."""
+    recent = sig[sig.break_date >= f.index[-1 - Config().max_age:][0]]
+    if recent.empty:
+        return None
+    r = recent.iloc[-1]
+    return dict(date=day(r.break_date), side=r.side, level=num(r.anchor))
+
+
 def first_days(f: pd.DataFrame, sig: pd.DataFrame, since) -> list[dict]:
     """The first day of every run of consecutive READY days, for the arrows on the chart."""
     rows = []
@@ -261,6 +273,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                          anchor=num(getattr(r, 'anchor', None)), stop_pct=num(getattr(r, 'stop_pct', None)),
                          break_date=day(getattr(r, 'break_date', None)), gates=gates,
                          rvol=num(getattr(r, 'rvol_break', None), 1), quiet=num(getattr(r, 'pullback_ratio', None), 2),
+                         dropped=dropped(scan.features[r.ticker], scan.signals[r.ticker]) if r.state == 'NO_SETUP' else None,
                          open_range=open_range(r.close, r.stop, r.side) if r.state == 'READY' else None,
                          board_lot=None if info is None else int(info.board_lot),
                          short_designated=None if info is None else info.short_designated))
