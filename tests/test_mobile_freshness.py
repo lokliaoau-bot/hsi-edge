@@ -75,7 +75,7 @@ const self={registration:{scope},addEventListener:(k,v)=>handlers[k]=v,
  skipWaiting:()=>Promise.resolve(),clients:{claim:()=>Promise.resolve()}};
 const caches={open:async name=>{calls.push(name);return {
  put:async(k,v)=>stored.set(k,v),match:async k=>stored.get(k)}}};
-const fresh={ok:true,url:scope,headers:{get:()=> 'text/html'},clone(){return this}};
+const fresh={ok:true,url:scope,headers:{get:()=> 'text/html'},clone(){return this},text:async()=>'<meta name="build-stamp" content="2026-12-24T10:00:00+00:00">'};
 const badResponse={ok:false,url:scope,headers:{get:()=> 'text/html'}};
 const other={ok:true,url:scope,headers:{get:()=> 'application/json'}};
 const fetch=async(req,opts)=>{assert.equal(opts.cache,'no-store');if(fail)throw Error('offline');
