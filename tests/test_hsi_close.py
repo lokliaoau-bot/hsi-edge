@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 import requests
 
-from edge import data, scanner
+from edge import data, hkex, scanner
 from edge.calendar import sessions
 
 DAY = pd.Timestamp('2026-12-15')
@@ -256,6 +256,35 @@ def test_half_day_report_uses_the_morning_close(feed):
     feed.report = report(eve, 22400.12, 22332.37, afternoon='-')
     result = prices(now='2026-12-25T02:00:00+08:00')
     assert result.index[-1] == eve and result.close.iloc[-1] == 22400.12
+
+
+# As printed on 24 Dec 2026: a half-day gives the change in percent with two decimals, the 43 full days before it with three.
+EVE = """EXCHANGE SQUARE, HONG KONG      TEL: 25221122       DATE: 24 DEC 2026 (THURSDAY)
+
+                                    Morning  Afternoon Prev    Change %change
+                                    Closing  Closing
+                  HANG SENG INDEX   22697.41     -    22593.49   +103.92   +0.46
+"""
+
+
+def test_the_real_half_day_report_is_read(feed):
+    eve = pd.Timestamp('2026-12-24')
+    assert hkex._parse_close(EVE, eve, 22593.49) == 22697.41
+    idx = sessions('2026-08-03', eve)
+    feed.raw = pd.DataFrame([bars().iloc[0]] * len(idx), index=idx)
+    feed.raw.loc[idx[-2]] = [22600., 22700., 22500., 22593.49, 1000000., 22593.49]
+    blank(feed, eve)
+    feed.report = EVE
+    result = prices(now='2026-12-25T03:15:00+08:00')
+    assert result.close.iloc[-1] == 22697.41 and result.attrs['index_repairs'] == {'2026-12-24': 'HKEX'}
+
+
+@pytest.mark.parametrize('old,new', [('+0.46', '+0.47'), ('+0.46', '-0.46'), ('22697.41', '22697.42'), ('+0.46', '+0.462')])
+def test_two_decimals_do_not_loosen_the_check(old, new):
+    """0.45996% may be printed as 0.46 or 0.460, and as nothing else."""
+    with pytest.raises(hkex.ReportMismatch):
+        hkex._parse_close(EVE.replace(old, new), pd.Timestamp('2026-12-24'), 22593.49)
+    assert hkex._parse_close(EVE.replace('+0.46', '+0.460'), pd.Timestamp('2026-12-24'), 22593.49) == 22697.41
 
 
 def test_missing_afternoon_close_on_a_full_day_is_refused(feed):
