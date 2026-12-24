@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches-ignore: [main]
-    paths: ['qa/data_audit.py', '.github/workflows/data-audit.yml', 'edge/data.py', 'edge/hkex.py', 'edge/scanner.py']
+    paths: ['qa/data_audit.py', 'qa/baseline_by_market.py', '.github/workflows/data-audit.yml', 'edge/data.py', 'edge/hkex.py', 'edge/scanner.py']
 permissions:
   contents: read
 jobs:
@@ -29,6 +29,8 @@ jobs:
           cache-dependency-path: requirements-lock.txt
       - run: pip install -r requirements-lock.txt
       - run: python -W ignore qa/data_audit.py --recent 45
+      - name: 已公布的战绩按大盘涨跌分段（只描述，不用来挑时机）
+        run: python -W ignore qa/baseline_by_market.py --mode live
       - name: 用真实行情完整生成一次手机版（只检查，不上线，不写前瞻记录）
         run: |
           python -W ignore build_site.py --mode live --refresh --reps 2
