@@ -69,7 +69,7 @@ ol.steps li:not(:last-child):after{content:"";position:absolute;left:10px;top:25
 .meter{height:5px;background:#21375a;border-radius:3px;overflow:hidden;margin:8px 0 6px}.meter i{display:block;height:100%;background:var(--accent);border-radius:3px}
 .past{border-top:1px solid var(--line);padding:11px 0}.past:first-of-type{border-top:0}
 table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:7px 5px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--muted);font-weight:500}td{font-variant-numeric:tabular-nums}
-td.wrap{white-space:normal}
+th.wrap,td.wrap{white-space:normal}
 .scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 canvas{width:100%;height:320px;display:block;background:#111b2b;border-radius:10px;touch-action:pan-y;margin-top:6px}
 .plan{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;font-size:14px}.plan label span{color:var(--muted);font-size:13px;display:block;margin-bottom:3px}
@@ -416,7 +416,7 @@ function drawChart(st,lines=[],at=null){chart={st,lines,at};const c=$('chart'),d
   const vh=(b.v[i]||0)/vmax*volH;x.globalAlpha=.5;x.fillRect(left,vb+volH-vh,body,vh);x.globalAlpha=1}
  x.lineJoin=x.lineCap='round';for(const k of['ma50','ma20','ma10']){x.strokeStyle=CH[k];x.lineWidth=1.8;x.beginPath();let on=false;b[k].forEach((v,i)=>{if(v==null||v<lo||v>hi){on=false;return}on?x.lineTo(cx(i),y(v)):x.moveTo(cx(i),y(v));on=true});x.stroke()}
  let last=-99;x.font='12px system-ui';for(const[name,v]of lines.filter(l=>l[1]!=null).sort((p,q)=>q[1]-p[1])){x.strokeStyle=CH.ink;x.lineWidth=1.5;x.setLineDash([6,4]);hair(0,W-padR,y(v));x.setLineDash([]);
-  let ty=y(v)-5;if(ty-last<14)ty=y(v)+14;last=ty;const t=`${name} ${fmt(v)}`;x.fillStyle=CH.bg;x.globalAlpha=.8;x.fillRect(2,ty-11,x.measureText(t).width+6,15);x.globalAlpha=1;x.fillStyle='#e8eef8';x.fillText(t,5,ty)}
+  let ty=y(v)-5;if(ty-last<14)ty=Math.max(y(v),last)+14;last=ty;const t=`${name} ${fmt(v)}`;x.fillStyle=CH.bg;x.globalAlpha=.8;x.fillRect(2,ty-11,x.measureText(t).width+6,15);x.globalAlpha=1;x.fillStyle='#e8eef8';x.fillText(t,5,ty)}
  const idx=new Map(b.d.map((d,i)=>[d,i]));x.font='15px system-ui';x.textAlign='center';
  for(const s of st.first_days||[]){const i=idx.get(s.date);if(i==null)continue;const L=s.side==='LONG';x.fillStyle=L?'#3fc48f':'#f2707a';x.fillText(L?'▲':'▼',cx(i),L?Math.min(y(b.l[i])+17,vb-4):Math.max(y(b.h[i])-6,12))}
  x.textAlign='left';x.font='11.5px system-ui';const tag=fmt(now);x.fillStyle='#e8eef8';x.fillRect(W-padR+2,y(now)-8,padR-3,16);x.fillStyle='#111b2b';x.fillText(tag,W-padR+5,y(now)+4);
@@ -468,7 +468,7 @@ function rawRecords(st){const sig=[...st.signals].reverse();
  put($('sigTable'),sig.length?h('table',{},h('thead',{},h('tr',{},['日期','方向','状态','分数','止损','目标','还差'].map(c=>h('th',{},c)))),h('tbody',{},sig.map(s=>h('tr',{},h('td',{},s.date),h('td',{class:s.side==='LONG'?'up':'down'},SIDE[s.side]),h('td',{},STATE[s.state]),h('td',{},s.score),h('td',{},fmt(s.stop)),h('td',{},fmt(s.target)),h('td',{class:'muted'},s.gates.split(';').map(g=>g.trim()).filter(Boolean).length+' 项'))))):h('p',{class:'muted'},'近期没有记录。'))}
 
 function pastTrades(st){const bt=(st.bt||{})[planKey()]||{trades:[]},all=[...bt.trades].reverse(),won=all.filter(x=>x.net_r>0).length;
- const table=rows=>h('table',{},h('thead',{},h('tr',{},['进场日','信号','结果','每冒 1,000 港元'].map(c=>h('th',{},c)))),h('tbody',{},rows.map(x=>h('tr',{},h('td',{},x.entry_date),h('td',{class:x.side==='LONG'?'up':'down'},SIDE[x.side]),h('td',{},EXIT[x.reason]||x.reason),h('td',{class:x.net_r>0?'up':'down'},(x.net_r>0?'赚 ':'亏 ')+Math.round(Math.abs(x.net_r)*1000).toLocaleString())))));
+ const table=rows=>h('table',{},h('thead',{},h('tr',{},['进场日','信号','结果','每冒 1,000 港元'].map(c=>h('th',{class:'wrap'},c)))),h('tbody',{},rows.map(x=>h('tr',{},h('td',{},x.entry_date),h('td',{class:x.side==='LONG'?'up':'down'},SIDE[x.side]),h('td',{class:'wrap'},EXIT[x.reason]||x.reason),h('td',{class:x.net_r>0?'up':'down'},(x.net_r>0?'赚 ':'亏 ')+Math.round(Math.abs(x.net_r)*1000).toLocaleString())))));
  put($('history'),h('h2',{},'这只股票过去的信号，后来怎样？'),
   all.length?h('p',{class:'plain'},`照规则做过 ${all.length} 次：赚 ${won} 次，亏 ${all.length-won} 次。`+(all.length<30?'次数太少，不能说明这只股票适不适合。':'')):h('p',{class:'muted'},'2020 年以来没有做完的信号。'),
   all.length?h('div',{class:'scroll'},table(all.slice(0,5))):null,all.length>5?h('details',{},h('summary',{},`看更早的 ${all.length-5} 次`),h('div',{class:'scroll'},table(all.slice(5)))):null)}

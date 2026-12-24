@@ -51,3 +51,16 @@ def test_axis_number_is_not_printed_under_the_price_tag(demo, phone):
     assert len(got) == 12 and all(len(ys) >= 3 for ys in got)
     for ys in got:                                       # the tag is drawn last
         assert min(abs(y - ys[-1]) for y in ys[:-1]) >= 14
+
+
+def test_price_line_labels_never_cover_each_other(demo, phone):
+    """After a big move, entry, stop and target are a few pixels apart; the third label was printed over the second."""
+    got = phone(demo, """const out=[],st=D.stocks['0700.HK'],c=st.bars.c[st.bars.c.length-1];
+        for(const lift of[1,1.3,1.8,2.5,4])for(const side of[1,-1])for(const stop of[.015,.03,.06]){
+          const s=JSON.parse(JSON.stringify(st));for(const k of['o','h','l','c','ma10','ma20','ma50'])s.bars[k]=s.bars[k].map((v,i)=>i<90?v/lift:v);
+          const text=[];$('chart').getContext=()=>new Proxy({},{get:(o,k)=>k in o?o[k]:k==='fillText'?(s,x,y)=>text.push([s,x,y]):()=>({width:10}),set:(o,k,v)=>(o[k]=v,true)});
+          drawChart(s,[['目标',c*(1+3*side*stop)],['进场价',c],['止损',c*(1-side*stop)]]);out.push(text.filter(a=>/目标|进场价|止损/.test(a[0])).map(a=>a[2]))}
+        return out""")
+    assert len(got) == 30
+    for ys in got:
+        assert len(ys) == 3 and min(b - a for a, b in zip(ys, ys[1:])) >= 14, ys
