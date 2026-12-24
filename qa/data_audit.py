@@ -225,7 +225,7 @@ def layout(day):
 
 def main() -> int:
     p = argparse.ArgumentParser()
-    p.add_argument('--recent', type=int, default=20, help='latest sessions to compare; HKEX keeps about 40 online')
+    p.add_argument('--recent', type=int, default=20, help='latest sessions to compare; HKEX keeps about two months online')
     p.add_argument('--layout', action='store_true', help="also print a piece of the report's raw text")
     a = p.parse_args()
     scan = scan_market('live')
