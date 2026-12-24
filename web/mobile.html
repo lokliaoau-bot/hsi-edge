@@ -287,7 +287,7 @@ function earlier(){const rank=x=>x.exit_date===D.meta.data_date?0:x.status==='SK
  return Object.entries(D.stocks).flatMap(([t,s])=>(s.follow||[]).map(x=>({ticker:t,...x}))).sort((a,b)=>rank(a)-rank(b)||(b.entry_date||'').localeCompare(a.entry_date||''))}
 // Old results still say "holding": what happened after the data date is not known here.
 const seenUntil=()=>planIsDated()?null:h('p',{class:'small warn'},`只算到 ${zhDay(D.meta.data_date)}收盘。之后有没有该离场的，这里还看不到。`);
-const nameAt=t=>nameOf(D.rank.find(r=>r.ticker===t)||{code:t});
+const nameAt=t=>nameOf([...D.rank,...noData()].find(r=>r.ticker===t)||{code:t});
 
 // Yahoo sends recent half-days as one price without an open. Then no stock can close above its open, the rule's last condition.
 const lastEst=s=>s.bars.est[s.bars.est.length-1],noOpens=()=>{const all=Object.values(D.stocks);return all.filter(lastEst).length>all.length*.9};
@@ -358,17 +358,24 @@ function follow(){const all=earlier();$('follow').style.display=all.length?'':'n
 
 function need(r){const L=r.side==='LONG';if(waiting(r))return `${zhDay(r.break_date)}刚${L?'突破':'跌破'}，先等 3 天，看${L?'回落':'反弹'}后站不站得住`;
  return `还差 ${r.gates.length} 项：`+r.gates.map(g=>CHECK[g]?CHECK[g][L?2:3]:D.gates_zh[g]||g).join('、')}
-function match(r,q){q=q.toLowerCase();const n=q.replace(/^0+/,'');return (/^\d+$/.test(q)?r.code.replace(/^0+/,'').startsWith(n):((r.name||'')+(r.name_hk||'')).toLowerCase().includes(q)||r.sector.includes(q))}
+// What people type: 700, 0700.HK, ７００, "700 腾讯", 腾讯, 騰訊. A short name (港交所, 工行) is the full name with characters left out.
+const query=q=>{q=q.normalize('NFKC').trim().toLowerCase();const code=q.match(/^(?=\d)0*(\d{0,5})(\.hk)?(\s.*)?$/);return{q,code:code?code[1]:null}};
+function match(r,{q,code},loose){const names=[r.name,r.name_hk].map(n=>(n||'').normalize('NFKC').toLowerCase());
+ if(code!==null)return r.code.replace(/^0+/,'').startsWith(code);
+ return loose?q.length>1&&names.some(n=>{let i=0;for(const c of n)if(c===q[i])i++;return i===q.length}):names.some(n=>n.includes(q))||(r.sector||'').includes(q)}
+// The rows for a search: all exact finds, otherwise short names. Stocks without data are found the same way.
+const noData=()=>Object.entries(D.quality.errors).map(([t,why])=>({ticker:t,code:t.replace('.HK','').padStart(5,'0'),name:(D.quality.error_names||{})[t]||'',name_hk:(D.quality.error_names_hk||{})[t],why}));
+function find(text){const q=query(text),all=[...D.rank,...noData()],hit=all.filter(r=>match(r,q));return hit.length||q.code!==null?hit:all.filter(r=>match(r,q,true))}
 function stockRow(r){const met=TOTAL-r.gates.length;
  return h('a',{class:'stock',href:link(r.ticker)},
   h('div',{class:'line'},h('div',{},h('span',{class:'nm'},nameOf(r)),h('span',{class:'cd'},r.code)),sigBadge(r)),
   r.state==='WATCH'&&!waiting(r)?h('div',{class:'meter',role:'img','aria-label':`${TOTAL} 项满足 ${met} 项`},h('i',{style:`width:${met/TOTAL*100}%`})):null,
   h('div',{class:'small muted'},r.state==='WATCH'?need(r):`收盘 ${fmt(r.close)}，近 20 天比恒指${more(r.rs20)}`),r.state==='READY'?caution(r.side):null)}
-function list(){const q=S.q.trim(),rows=D.rank.filter(r=>(q||S.all||r.state==='WATCH')&&(q||S.side==='all'||r.side===S.side)&&(!q||match(r,q)));
+function list(){const q=S.q.trim(),hits=q?find(q):[],rows=q?hits.filter(r=>!r.why):D.rank.filter(r=>(S.all||r.state==='WATCH')&&(S.side==='all'||r.side===S.side));
  const groups=[['信号出现',r=>r.state==='READY'],['只差一两项',r=>r.state==='WATCH'&&!waiting(r)&&r.gates.length<=2],['还差 3 项以上',r=>r.state==='WATCH'&&!waiting(r)&&r.gates.length>2],['刚突破或跌破，先等几天',r=>r.state==='WATCH'&&waiting(r)],['没有信号',r=>r.state==='NO_SETUP']];
  rows.sort((a,b)=>a.gates.length-b.gates.length||b.score-a.score||a.code.localeCompare(b.code));
  const out=groups.flatMap(([name,is])=>{const g=rows.filter(is);return g.length?[h('div',{class:'group'},`${name}（${g.length}）`),...g.map(stockRow)]:[]});
- if(q)for(const[t,why]of Object.entries(D.quality.errors)){const name=(D.quality.error_names||{})[t]||'';if(t.includes(q)||name.includes(q))out.push(h('div',{class:'stock'},h('b',{},`${name} ${t}`),h('div',{class:'small muted'},'这次没法检查：'+why)))}
+ for(const r of hits.filter(r=>r.why))out.push(h('div',{class:'stock'},h('b',{},`${r.name} ${r.ticker}`),h('div',{class:'small muted'},'这次没法检查：'+r.why)));
  put($('listHead'),q?`找“${q}”`:S.all?`全部 ${D.quality.covered} 只`:'还在等的股票');
  put($('listHint'),q||S.all?'':'已经放量突破（或跌破）过，但条件还没齐。先不用动，齐了会变成信号。');
  put($('list'),out.length?out:h('div',{class:'empty'},q?'没找到。只收录恒生指数的 95 只成分股。':'没有符合条件的股票。'))}
@@ -384,9 +391,7 @@ function sectors(){const rows=[...D.sectors].filter(r=>r.rs20_median!=null).sort
 
 function stockOptions(){const names=new Map(D.rank.map(r=>[r.code,nameOf(r)]));for(const[t,n]of Object.entries(D.quality.error_names||{}))names.set(t.replace('.HK','').padStart(5,'0'),n);
  put($('stockList'),[...names].map(x=>h('option',{value:x.join(' ')})))}
-function findTicker(text){text=text.trim();if(!text)return null;const code=(text.match(/^\d{1,5}/)||[''])[0].replace(/^0+/,''),names=D.quality.error_names||{};
- const r=D.rank.find(x=>code?x.code.replace(/^0+/,'')===code:match(x,text));
- return r?r.ticker:Object.keys(D.quality.errors).find(t=>code?t.replace(/^0+/,'')===code+'.HK':(names[t]||'').includes(text))||null}
+function findTickers(text){if(!text.trim())return[];const{code}=query(text);return[...new Set(find(text).filter(x=>code===null||x.code.replace(/^0+/,'')===code).map(x=>x.ticker))]}
 
 const CH={up:'#23b07d',down:'#e8616c',ma10:'#338ced',ma20:'#d28e05',ma50:'#e24d8b',ink:'#a3b1c6',grid:'#22314a',bg:'#111b2b'};
 let chart=null;   // what is on the canvas, so a tap or a new width can redraw it
@@ -583,7 +588,7 @@ function init(){if(!D){put(document.querySelector('main'),h('div',{class:'card'}
  updateFreshness();today();sectors();stockOptions();about();tipSetup();chartSetup();
  $('search').addEventListener('input',e=>{S.q=e.target.value;list()});
  $('reload').addEventListener('click',()=>location.reload());
- $('stockSearch').addEventListener('change',e=>{const q=e.target.value.trim(),t=findTicker(q);put($('stockMiss'),t||!q?null:`没找到“${q}”。只收录恒生指数的 95 只成分股。`);if(t){e.target.value='';location.hash=link(t)}});
+ $('stockSearch').addEventListener('change',e=>{const q=e.target.value.trim(),all=findTickers(q),t=all.length===1?all[0]:null;put($('stockMiss'),t||!q?null:all.length?['不止一只，点一个：',...all.slice(0,12).flatMap((x,i)=>[i?'　':'',h('a',{href:link(x)},nameAt(x))])]:`没找到“${q}”。只收录恒生指数的 95 只成分股。`);if(t){e.target.value='';location.hash=link(t)}});
  $('horizon').value=S.horizon;$('reward').value=S.reward;
  for(const id of['horizon','reward'])$(id).addEventListener('change',e=>{S[id]=e.target.value;save();pooledView();stockBtView()});
  $('costLine').textContent=`成本：单边 ${D.meta.costs.fee_bps}bp 手续费 + ${D.meta.costs.slippage_bps}bp 滑点 + 年化 ${D.meta.costs.annual_carry*100}% 持仓成本。收盘出信号，下个交易日开盘进场。`;

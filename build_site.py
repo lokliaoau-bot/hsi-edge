@@ -298,6 +298,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                   plan=dict(days=PLAN_DAYS, reward=PLAN_REWARD)),
         quality=dict(index_repairs=scan.index_repairs, requested=len(scan.requested), covered=len(scan.features), errors=scan.errors,
                      error_names={t: simple(names.name_zh[t[:-3].zfill(5)]) for t in scan.errors if t[:-3].zfill(5) in names.index},
+                     error_names_hk={t: names.name_zh[t[:-3].zfill(5)] for t in scan.errors if t[:-3].zfill(5) in names.index},
                      stale=list(scan.stale), failed=list(scan.failed), upcoming_half_days=upcoming),
         rank=rows,
         sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
