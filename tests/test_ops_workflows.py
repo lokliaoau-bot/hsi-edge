@@ -38,3 +38,15 @@ def test_shell_steps_never_paste_text_from_outside():
                 assert not re.search(r'\$\{\{[^}]*(github\.event|inputs\.|head_ref)', step.get('run', '')), name
                 owner = step.get('uses', 'actions/').split('/')[0]
                 assert owner in ('actions', 'anthropics'), step['uses']
+
+
+def test_a_run_usually_starts_after_yahoo_refills_and_before_the_journal_cutoff():
+    """On 23 Dec all 95 stocks were blank at 19:20 UTC and back by 23:38; the journal closes at 00:55 UTC."""
+    delays = [4.7, 5.0, 5.8, 6.2, 6.3, 6.5, 7.0, 8.2, 8.2, 9.3, 9.4, 17.1, 18.2, 21.3, 21.3]    # hours, 14-23 Dec
+    crons = [c['cron'].split() for c in DEPLOY[ON]['schedule']]
+    hours = lambda days: [int(h) + int(m) / 60 for m, h, _, _, d in crons if d == days]
+    in_time = max(sum(20 <= slot + late < 24.85 for late in delays) for slot in hours('1-5'))
+    assert in_time >= 10                                     # 4 of 15 with the 09:17 and 12:47 slots alone
+    # A Friday that failed has a last chance on Saturday, whatever the delay, before Monday's cutoff.
+    assert max(hours('6')) + max(delays) < 48
+    assert all(int(m) for m, *_ in crons)                    # the start of an hour is GitHub's busiest minute
