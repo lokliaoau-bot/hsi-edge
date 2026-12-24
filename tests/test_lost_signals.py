@@ -186,4 +186,75 @@ def test_bytes_that_are_not_text_are_a_named_problem(tmp_path):
 def test_the_page_explains_a_lost_entry_day(live, phone):  # noqa: F811
     live['stocks']['1088.HK']['follow'] = [dict(status='NO_ENTRY', side='LONG', signal_date='2026-12-23', entry_date='2026-12-24', stop=22.2, target=26.9)]
     text = phone(live, "return seen('follow')")
-    assert '照规则该在12 月 24 日开盘买入，但那天的开盘价现在没法确认' in text and '止损价是 22.20' in text and '说不准' in text
+    assert '照规则要看12 月 24 日的开盘价才决定要不要买入，但那个开盘价现在没法确认' in text and '止损价是 22.20' in text and '说不准' in text
+
+
+def test_a_stock_that_left_the_index_is_said_to_have_left(phone, live):  # noqa: F811
+    """On the first evening of a new list the page said "no prices today" and showed the code twice as a name."""
+    scan = SimpleNamespace(date=DAYS[20], features={}, left_out={}, signals={})
+    said_before = dict(side='SHORT', data_date=str(DAYS[15].date()), stop='67.36', target='57.2')
+    rows = build_site.lost_signals(scan, [dict(said_before, ticker=t) for t in ('9876.HK', '0700.HK')])
+    assert [rows[t][0]['status'] for t in ('9876.HK', '0700.HK')] == ['LEFT_INDEX', 'NO_DATA']
+    live['left_out'] = {'9876.HK': rows['9876.HK']}
+    text = phone(live, "return seen('follow')")
+    assert '已经不在恒生指数的名单里' in text and '今天拿不到' not in text
+    assert text.count('9876') == 1 and '止损价是 67.36' in text and '请自己看行情' in text
+
+
+# --- a half-day whose real range is gone the next morning
+def held_over_a_half_day(side, close):
+    """Entered at 100 on day 1; day 2 was a half-day of which only the close is left."""
+    f = pd.DataFrame({'open': 100., 'high': 100.5, 'low': 99.5, 'close': 100., 'volume': 1e6, 'est_bar': False, 'est_uncertain': False}, index=DAYS[:4])
+    f.loc[DAYS[2]] = [close, close + .5, close - .5, close, 5e5, True, False]
+    sig = pd.DataFrame([dict(date=DAYS[0], side=side, state='READY', score=90, close=100., stop=95. if side == 'LONG' else 105.,
+                             target=115., failed_gates='', break_date=DAYS[0], anchor=99.)])
+    return f, sig, build_site.follow_up(f, build_site.simulate(f, sig, build_site.Config(), build_site.PLAN_DAYS, **build_site.COSTS))
+
+
+def test_an_open_position_says_on_which_days_the_stop_could_not_be_seen(live, phone):  # noqa: F811
+    """The page of 24 December said "stopped out" from real prices, the next one "still held" without them."""
+    f, _, (row,) = held_over_a_half_day('LONG', 99.)
+    assert row['status'] == 'HELD' and row['close_only'] == [str(DAYS[2].date())]
+    f.est_bar = False
+    assert 'close_only' not in build_site.follow_up(f, build_site.simulate(f, held_over_a_half_day('LONG', 99.)[1], build_site.Config(), 20, **build_site.COSTS))[0]
+    live['stocks']['1088.HK']['follow'] = [dict(row, signal_date='2026-12-22', entry_date='2026-12-23', close_only=['2026-12-24'])]
+    for screen in ('follow', 'setup'):
+        text = phone(live, f"go('#stock-1088');return seen('{screen}')")
+        assert '12 月 24 日的行情现在只有收盘价，看不出盘中有没有碰到这两个价；要是那天的页面说过该卖出，以那天为准' in text
+    del live['stocks']['1088.HK']['follow'][0]['close_only']
+    assert '只有收盘价' not in phone(live, "return seen('follow')")
+
+
+@pytest.mark.parametrize('side, close', [('LONG', 94.), ('SHORT', 106.)])
+def test_a_stop_seen_only_at_the_close_is_not_called_a_gap_at_the_opening(live, phone, side, close):  # noqa: F811
+    f, sig, (row,) = held_over_a_half_day(side, close)
+    assert (row['status'], row['reason'], row['exit_date'], row['exit']) == ('CLOSED', 'STOP_CLOSE', str(DAYS[2].date()), close)
+    assert sum(t['reason'] == 'STOP_CLOSE' for t in build_site.stock_payload(f.assign(ma10=1., ma20=1., ma50=1.), sig)['bt']['h20_r3']['trades']) == 1
+    live['stocks']['1088.HK']['follow'] = [dict(row, signal_date='2026-12-21', entry_date='2026-12-22', exit_date='2026-12-23')]
+    follow, head = phone(live, "return[seen('follow'),seen('headline')]")
+    assert '12 月 23 日只有收盘价，已经过了止损价，按' in follow and '开盘直接跳过' not in follow + head
+    f.est_bar = False                                          # with a real opening it stays a gap
+    trades = build_site.simulate(f.assign(open=f.close), sig, build_site.Config(), 20, **build_site.COSTS)
+    assert [build_site.exit_reason(f, r) for r in trades.itertuples()] == ['STOP_GAP']
+
+
+def test_what_happened_while_the_page_was_not_updated_is_told_afterwards(page, monkeypatch):
+    """12 runs in a row failed from 16 to 22 December. A position that ended on the first of six such evenings was
+    on the last page as "still held" and never mentioned again; so was a signal that was not filled."""
+    days = [str(d.date()) for d in sessions('2026-11-02', TODAY)]
+    f = get_prices('1929.HK').loc[:TODAY]
+    trades = [dict(signal_date=days[-12], entry_date=days[-11], exit_date=days[-7], side='LONG', entry=100., exit=95., reason='STOP', net_return=-.05)]
+    skipped = [dict(signal_date=days[-8], entry_date=days[-7], side='LONG', status='SKIPPED', reason='ENTRY_GAP')]
+    tr = pd.DataFrame([{k: pd.Timestamp(v) if k.endswith('date') else v for k, v in t.items()} for t in trades])
+    tr.attrs.update(open=None, unsettled=None, audit=pd.DataFrame(skipped).assign(entry_date=pd.Timestamp(days[-7]), signal_date=pd.Timestamp(days[-8])))
+    told = lambda last: [r['status'] for r in build_site.follow_up(f, tr, last)]
+    assert told(days[-8]) == ['CLOSED', 'SKIPPED']             # no page since the day before: both are news
+    assert told(days[-7]) == told(days[-2]) == told(None) == []            # already said that evening
+    tr.attrs['audit']['reason'] = 'ESTIMATED_ENTRY_BAR'
+    assert told(days[-8]) == ['CLOSED']                        # lost_signals() says that one
+    seen = []
+    monkeypatch.setattr(build_site, 'follow_up', lambda f, tr, last=None: seen.append(last) or [])
+    page((REAL[0], days[-8], 'LONG'), (REAL[0], days[-1], 'LONG'))         # built for days[-8], and earlier today
+    assert set(seen) == {days[-8]}
+    page((REAL[0], days[-8], 'LONG'), damage=True)
+    assert seen[-1] is None

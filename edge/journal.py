@@ -249,6 +249,13 @@ def announced(journal_dir, since: str) -> list[dict]:
     return [r for r in _read(Path(journal_dir) / 'signals.csv') if r['state'] == 'READY' and r['data_date'] >= since]
 
 
+def last_built(journal_dir, before: str) -> str | None:
+    """The latest session before `before` whose page was built, whatever its journal status; None without a sound record."""
+    if problems(journal_dir):
+        return None
+    return max((r['data_date'] for r in _read(Path(journal_dir) / 'runs.csv') if r['data_date'] < before), default=None)
+
+
 def summary(journal_dir) -> dict | None:
     """Counts for the phone app; None when nothing has been recorded yet; `problem` when the files are inconsistent."""
     found = problems(journal_dir)
