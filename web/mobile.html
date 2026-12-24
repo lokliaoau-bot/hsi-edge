@@ -594,7 +594,7 @@ function rankingView(){const box=$('ranking'),P=(D.prereg||{}).ranking||{},all=(
  put(box,h('h2',{},'做过的实验：能不能挑出后来跑赢的股票？'),h('p',{class:'plain'},text),h('details',{},h('summary',{},'看实验细节（预注册实验 X01、X02，专业版）'),
   h('p',{class:'small muted'},`每 ${P.hold} 个交易日把全部股票按一个指标排一次队，看排在前五分之一的，接下来 ${P.hold} 个交易日比全部股票的平均多涨多少。只用 2023 年底以前的数据；指标和及格线在看数据之前就写死了。`),
   all.map(v=>h('div',{style:'padding:9px 0;border-top:1px solid var(--line)'},h('div',{},h('b',{},v.name+' '),v.zh,' ',h('span',{class:'badge '+(v.passed?'up':'down')},v.passed?'过关':'没过关')),
-   h('div',{class:'small muted',style:'margin-top:3px'},`${v.periods} 期 · 平均多涨 ${p2(v.ahead)} · 扣掉买卖成本 ${p2(v.net)} · `,term('t',TIP.t),` ${fmt(v.t,1)}（要 ${P.t_min}）`))),
+   h('div',{class:'small muted',style:'margin-top:3px'},`${v.periods} 期 · 前五分之一平均多涨 ${p2(v.ahead)} · 扣掉买卖成本 ${p2(v.net)} · 全部股票排名的 `,term('t',TIP.t),` ${fmt(v.t,1)}（及格线 ${P.t_min}）`))),
   h('p',{class:'small muted'},P.runs.map(r=>`${r.study}：${r.loaded} 只股票，数据截至 ${r.data_date}，代码 ${r.code}`).join('；')+'。名单是今天的成分股，不是当时的名单，结果可能有偏差。')),
   h('p',{class:'small muted'},'研究记录只追加、不删改，失败的也保留：',h('a',{href:P.ledger_url,target:'_blank',rel:'noopener'},'查看全部记录'),'。这是历史研究，不是买卖建议。'))}
 

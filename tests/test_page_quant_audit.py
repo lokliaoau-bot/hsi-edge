@@ -39,3 +39,9 @@ def test_no_dividend_no_sentence():
     f = bars([100] * 7)                                                    # synthetic prices have no quoted close
     tr = simulate(f, ready(f, (0, 'LONG', 100., 95.)), replace(Config(), reward_r=3.), 20, session_index=DAYS[:7], **COSTS)
     assert 'paid' not in build_site.follow_up(f, tr)[0]
+
+
+def test_the_t_of_a_ranking_study_is_not_shown_as_the_t_of_the_average(live, phone):  # noqa: F811
+    """The registered t belongs to the slope over all stocks. For W1 it is -0.71, while the average next to it has -1.66."""
+    text = phone(live, "go('#research');return seen('ranking')")
+    assert text.count('全部股票排名的 t') == 5 and '%· t' not in text.replace(' ', '').replace('全部股票排名的t', '#')
