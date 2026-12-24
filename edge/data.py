@@ -453,3 +453,24 @@ def get_history(ticker, cutoff, mode='live', refresh=False, *, db_path=None):
     if f.empty: raise StaleDataError(f'{ticker}：{cutoff.date()} 以前没有可用行情')
     if not f.index.isin(sessions(f.index[0],cutoff)).all(): raise ValueError(f'{ticker}：{cutoff.date()} 以前有非交易日的 K 线')
     f.attrs.update(source='yfinance',basis=BASIS,cutoff=str(cutoff.date())); return f
+
+
+def long_history(ticker, cutoff, start):
+    """Bars of one stock from `start` for studies registered after DATA04 (X01), always downloaded, never cached.
+
+    Cut at `cutoff` first, like get_history(). Then the scanner's treatment: a day whose opening price alone is
+    wrong is kept with open_unknown, and rows before the first trade go. Yahoo also prints empty rows on some
+    old holidays: a row without volume on a day the exchange was closed is dropped, one with volume is an error."""
+    cutoff=pd.Timestamp(cutoff).normalize()
+    if ticker not in set(universe().ticker): raise ValueError('Ticker outside universe')
+    import yfinance as yf
+    end=(cutoff+pd.Timedelta(days=1)).date().isoformat()
+    raw=by_session(yf.Ticker(ticker).history(start=start,end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=30),
+                   cutoff=cutoff)
+    if raw.empty: raise StaleDataError(f'{ticker}：{cutoff.date()} 以前没有行情')
+    closed=~raw.index.isin(sessions(raw.index[0],cutoff))
+    raw=raw.loc[~(closed & raw.volume.eq(0))]
+    f=_since_listing(_validated(raw))
+    if f.empty: raise StaleDataError(f'{ticker}：{cutoff.date()} 以前没有可用行情')
+    if not f.index.isin(sessions(f.index[0],cutoff)).all(): raise ValueError(f'{ticker}：{cutoff.date()} 以前有非交易日的 K 线')
+    return f
