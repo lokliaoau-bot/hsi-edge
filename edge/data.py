@@ -7,7 +7,7 @@ import logging
 import os
 import numpy as np
 import pandas as pd
-from .hkex import hsi_close, ReportMismatch, ReportUnavailable
+from .hkex import disagreement, hsi_close, ReportMismatch, ReportUnavailable
 from .strategy import by_session, clean, numeric_bars
 from .calendar import cancel,sessions,last_completed,half_days,unplanned
 ROOT=Path(__file__).resolve().parents[1]
@@ -239,6 +239,32 @@ def _index_closes(raw, validated, expected):
     return closes
 
 
+def _official_closes(raw, ticker, official):
+    """Complete the newest rows of a stock where Yahoo has emptied the close and nothing else; and the days filled.
+
+    After midnight in Hong Kong Yahoo blanks Close and Adj Close of the finished session for every stock and brings
+    them back in the morning; the open, high, low and volume stay. The close comes from HKEX's report of that very
+    session, and only when its high, low and volume are the ones Yahoo still shows. The newest bars carry no later
+    dividend, so both closes are the same number, rounded the way Yahoo's are.
+    `official(day)` gives {stock code: quote}, or {} when the report cannot be read: then nothing is filled."""
+    if official is None or not set(DAILY_FIELDS) <= set(raw) or raw.empty:
+        return raw, []
+    empty = raw[['close', 'adj close']].isna().all(axis=1)
+    days = raw.index[~(~empty)[::-1].cummax()[::-1]]              # the unbroken run of such rows at the end
+    if not len(days) or len(days) > MAX_INDEX_GAPS or len(days) == len(raw):
+        return raw, []
+    filled = raw.copy()
+    for day in days:
+        quote = official(day).get(int(ticker[:-3]))
+        if not quote or not quote['volume'] or not filled.at[day, 'volume'] > 0:
+            return raw, []                                        # not in the report, or no trade: nothing proves the row
+        close = float(np.float32(quote['close']))
+        if disagreement(dict(filled.loc[day], close=close), quote):
+            return raw, []
+        filled.loc[day, ['close', 'adj close']] = close
+    return filled, [str(day.date()) for day in days]
+
+
 # Yahoo sometimes drops the most recent finished daily row from long-range requests.
 # A fresh, differently ranged DAILY request can recover it without fabricating OHLCV or
 # changing the adjustment basis. Keep this out of the research reader.
@@ -350,10 +376,11 @@ def _set_aside(db, opened, exc):
     logging.getLogger(__name__).warning('行情缓存文件已损坏（%s），已改名为 %s，重新下载行情', exc, kept.name)
 
 
-def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
-    """Validated bars. For ^HSI only, a repaired gap (_index_closes) returns a close-only frame.
+def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None, official=None):
+    """Validated bars. For ^HSI, a repaired gap (_index_closes) returns a close-only frame; for a stock, a close
+    that Yahoo has emptied can come from HKEX's report (`official`, see _official_closes).
 
-    Such a frame is never stored as Yahoo OHLCV or reused in get_history.
+    A frame with a repaired close is never stored as Yahoo OHLCV or reused in get_history.
     A damaged cache file is set aside once and the prices are downloaded again.
     """
     if mode=='demo': return demo(ticker)
@@ -364,14 +391,14 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
         logging.getLogger(__name__).warning(outdated)
     opened = _file_id(db)
     try:
-        return _live_prices(ticker, refresh, expected, db)
+        return _live_prices(ticker, refresh, expected, db, official)
     except (sqlite3.Error, pd.errors.DatabaseError) as exc:
         if not _is_damaged(exc): raise
         _set_aside(db, opened, exc)
-    return _live_prices(ticker, refresh, expected, db)
+    return _live_prices(ticker, refresh, expected, db, official)
 
 
-def _live_prices(ticker, refresh, expected, db):
+def _live_prices(ticker, refresh, expected, db, official=None):
     with closing(sqlite3.connect(db,timeout=15)) as conn, conn:
         _ensure_schema(conn)
         # A later snapshot can contain revised adjustment factors even in older rows.
@@ -399,6 +426,8 @@ def _live_prices(ticker, refresh, expected, db):
         raw=_opened(by_session(history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15)))
         if len(raw) and raw.index[-1]>expected:
             raise ValueError(f'{ticker}：数据源返回晚于 {expected.date()} 的行情，拒绝混用不同时点快照')
+        repaired = []
+        if ticker != BENCHMARK: raw, repaired = _official_closes(raw, ticker, official)
         f=_validated(raw)
         if ticker == BENCHMARK:
             closes = _index_closes(raw, f, expected)
@@ -416,8 +445,13 @@ def _live_prices(ticker, refresh, expected, db):
                 if no_answer(exc): raise  # scan_market retries it
                 raise StaleDataError(f'{reason}；短区间重取未通过：{str(exc) or type(exc).__name__}') from exc
         if not f.index.isin(sessions(f.index[0],expected)).all(): raise ValueError('Unexpected non-session bar')
-        store=raw.loc[f.index]  # unadjusted values of exactly the validated rows
         fetched=pd.Timestamp.now(tz='UTC').isoformat()
+        if repaired:
+            _check_concurrent_snapshot(conn, ticker, expected)
+            f = _since_listing(f)
+            f.attrs.update(fetched_at=fetched, source='yfinance+official close', basis=BASIS, close_repairs=repaired)
+            return f
+        store=raw.loc[f.index]  # unadjusted values of exactly the validated rows
         # Re-check under the write lock: another scan may have saved a newer session
         # while this request was downloading. Never overwrite it with an older snapshot.
         rows = _rows(ticker, store)  # built first: the lock is held only for the write itself
