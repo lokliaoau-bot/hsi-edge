@@ -177,7 +177,7 @@ const money=v=>v==null||!isFinite(v)?'—':Math.round(v).toLocaleString('zh-CN')
 const more=(v,up='强',down='弱')=>(v>=0?up:down)+' '+pct(Math.abs(v));
 const STATE={READY:'信号出现',WATCH:'还在等',NO_SETUP:'没有信号'};
 const SIDE={LONG:'买入',SHORT:'卖出'};
-const EXIT={UNKNOWN_EXIT_OPEN:'该离场了，但价格没法确认',STOP:'碰到止损价',STOP_GAP:'开盘直接跳过止损价',TARGET:'到了目标价',TIME:'拿满天数',DEFERRED_TIME:'拿满天数（停牌后）'};
+const EXIT={UNKNOWN_EXIT_OPEN:'该离场了，但价格没法确认',STOP:'碰到止损价',STOP_GAP:'开盘直接跳过止损价',STOP_CLOSE:'只有收盘价，已经过了止损价',TARGET:'到了目标价',TIME:'拿满天数',DEFERRED_TIME:'拿满天数（停牌后）'};
 const AUDIT={OVERLAP:'已有持仓，跳过',STOP_DISTANCE:'按开盘价算，止损太近或太远（要在 1.5–6%）',ENTRY_GAP:'开盘价跳得太多（超过 3%）',SUSPENDED_ENTRY:'进场日停牌',ESTIMATED_ENTRY_BAR:'进场日是半日市，没有真实开盘价',UNKNOWN_ENTRY_OPEN:'数据源给的进场日开盘价不对，没法算成交价',UNKNOWN_EXIT_OPEN:'该离场那天的开盘价不对，没法结算',MISSING_ENTRY_BAR:'进场日缺行情',MISSING_HELD_BAR:'持仓中缺行情，无法结算',INVALID_ENTRY_BAR:'进场日行情数据异常，无法确认成交',INVALID_HELD_BAR:'持仓中行情数据异常，无法可靠结算',END_OF_DATA:'还在持仓中（未平仓）',UNRESOLVED_POSITION:'前一笔未了结，暂停',AWAITING_NEXT_SESSION:'等下一个交易日开盘',BEFORE_START:'早于起始日',INVALID_SIGNAL:'信号无效',INVALID_PRICE:'价格无效',INVALID_TARGET:'目标无效',NO_NEXT_SESSION:'没有下一交易日'};
 const STATUS={SKIPPED:'跳过',UNRESOLVED:'未了结',PENDING:'待执行'};
 // The conditions of the rule: [met (buy), met (sell), missing (buy), missing (sell)]. Thresholds are in gates_zh.
@@ -293,8 +293,10 @@ const toStop=r=>Math.abs(r.stop-r.close)/r.close;
 
 // left_out: stocks that could not be scanned today. A position in one of them is still open.
 const followOf=t=>((D.stocks[t]||{}).follow||(D.left_out||{})[t]||[]).map(x=>({ticker:t,...x}));
+// Signals the page has shown that can no longer be followed (lost_signals in build_site.py).
+const GONE=['REVISED','NO_ENTRY','NO_DATA'];
 // Earlier signals of every stock: exits on the data date first, then missed entries, open positions, older exits.
-function earlier(){const rank=x=>x.exit_date===D.meta.data_date||overdue(x)||unsure(x)?0:['SKIPPED','REVISED','NO_DATA','NO_ENTRY'].includes(x.status)?1:x.status==='HELD'?2:3;
+function earlier(){const rank=x=>x.exit_date===D.meta.data_date||overdue(x)||unsure(x)?0:x.status==='SKIPPED'||GONE.includes(x.status)?1:x.status==='HELD'?2:3;
  return [...Object.keys(D.stocks),...Object.keys(D.left_out||{})].flatMap(followOf).sort((a,b)=>rank(a)-rank(b)||(b.entry_date||'').localeCompare(a.entry_date||''))}
 // Old results still say "holding": what happened after the data date is not known here.
 const seenUntil=()=>planIsDated()?null:h('p',{class:'small warn'},`只算到 ${zhDay(D.meta.data_date)}收盘。之后有没有该离场的，这里还看不到。`);
@@ -370,11 +372,11 @@ function signalCard(r){const k=streak(r),L=r.side==='LONG';
 
 // Earlier signals, as if every one had been followed by the rule (same simulation as the track record).
 function followRow(x,named){const L=x.side==='LONG',P=D.meta.plan,did=L?'买入':'做空',undo=L?'卖出':'买回',isNew=x.exit_date===D.meta.data_date;
- const gone=['REVISED','NO_DATA','NO_ENTRY'].includes(x.status);
+ const gone=GONE.includes(x.status),shown=(x.close_only||[]).map(d=>zhDay(d)).join('、');
  const title=x.status==='HELD'?'还拿着':x.status==='SKIPPED'?`没${did}`:x.gap||gone?'说不准':isNew||x.status==='UNSETTLED'?`该${undo}了`:`${zhDay(x.exit_date)}已${undo}`;
- const text=gone?`${zhDay(x.signal_date)}收盘后出现过${SIDE[x.side]}信号。`+(x.status==='REVISED'?'行情数据或规则后来有修正，重新算就不成立了，所以没法再跟踪。':x.status==='NO_ENTRY'?`照规则该在${zhDay(x.entry_date)}开盘${did}，但那天的开盘价现在没法确认（只开半天，或数据源后来改了），所以没有跟踪这一次。`:'今天拿不到它的行情，不知道现在怎样了。')+`当时写的止损价是 ${fmt(x.stop)}，目标价是 ${fmt(x.target)}。如果你照着${did}了，请自己看行情决定。`
+ const text=gone?`${zhDay(x.signal_date)}收盘后出现过${SIDE[x.side]}信号。`+(x.status==='REVISED'?'行情数据或规则后来有修正，重新算就不成立了，所以没法再跟踪。':x.status==='NO_ENTRY'?`照规则要看${zhDay(x.entry_date)}的开盘价才决定要不要${did}，但那个开盘价现在没法确认（只开半天，或数据源后来改了），所以没有跟踪这一次。`:'今天拿不到它的行情，不知道现在怎样了。')+`当时写的止损价是 ${fmt(x.stop)}，目标价是 ${fmt(x.target)}。如果你照着${did}了，请自己看行情决定。`
   :unsure(x)?`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}，${zhDay(x.until)}收盘时还拿着（第 ${x.sessions} 天）。${zhDay(D.meta.data_date)}的价格没法确认，有没有${L?'跌到':'涨到'} ${fmt(x.stop)} 或${L?'涨到':'跌到'} ${fmt(x.target)} 还不知道，请自己看一眼行情。`+(x.sessions>=P.days-1?`照规则，这天收盘前也该${undo}。`:'')
-  :x.status==='HELD'?`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}，已经第 ${x.sessions} 天（最多 ${P.days} 天）。`+(overdue(x)?`${zhDay(D.meta.data_date)}看不出有没有成交（停牌，或者只开半天），所以改成下次有成交时一开盘就${undo}，不管赚亏。`:`${L?'跌到':'涨到'} ${fmt(x.stop)} 或${L?'涨到':'跌到'} ${fmt(x.target)} 就${undo}。`)+(lastDay(x)?`都没碰到，${zhDay(nextDay())}${nextIsHalf()?'（只开半天）':''}收盘前也要${undo}，不管赚亏。`:'')
+  :x.status==='HELD'?`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}，已经第 ${x.sessions} 天（最多 ${P.days} 天）。`+(overdue(x)?`${zhDay(D.meta.data_date)}看不出有没有成交（停牌，或者只开半天），所以改成下次有成交时一开盘就${undo}，不管赚亏。`:`${L?'跌到':'涨到'} ${fmt(x.stop)} 或${L?'涨到':'跌到'} ${fmt(x.target)} 就${undo}。`)+(lastDay(x)?`都没碰到，${zhDay(nextDay())}${nextIsHalf()?'（只开半天）':''}收盘前也要${undo}，不管赚亏。`:'')+(shown?`${shown}的行情现在只有收盘价，看不出盘中有没有碰到这两个价；要是那天的页面说过该${undo}，以那天为准。`:'')
   :x.gap?`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}。${zhDay(x.gap)}缺行情，不知道那天有没有${L?'跌到':'涨到'} ${fmt(x.stop)}（止损）或${L?'涨到':'跌到'} ${fmt(x.target)}（目标），所以这一次不算进战绩，之后也不再跟踪。请自己看一眼行情。`
   :x.status==='UNSETTLED'?`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}。${zhDay(x.exit_date)}照规则该${undo}了（止损价 ${fmt(x.stop)}），但数据源给的开盘价不对，没法确认是什么价，所以这一次不算进战绩。`
   :x.status==='SKIPPED'?`${zhDay(x.signal_date)}的${SIDE[x.side]}信号，${zhDay(x.entry_date)}没${did}：${AUDIT[x.reason]||x.reason}。`
@@ -600,7 +602,7 @@ function about(){const m=D.meta,v=(D.research[planKey()]||{}).verdict||{title:'�
   h('li',{},h('b',{},`信号不等于该下单。这套规则的战绩：${v.title}。`),v.plain,' 把它当成“值得研究”的名单，先看新闻和财报再决定。'),
   h('li',{},h('b',{},'真想试，先算好最多亏多少。'),'个股页的“最多能买多少”会倒推几手。也可以先只记在纸上，不花钱练几个月。')),
   h('p',{class:'small muted'},'颜色：绿 = 涨、买入；红 = 跌、卖出。这是香港的习惯，和 A 股相反。'));
- put($('words'),[['放量突破','成交量明显变大（至少平时的 1.5 倍），收盘价高过之前 20 天的最高价。'],['缩量回落','突破后往回跌一点，但成交变少，说明急着卖的人不多。'],['止损',TIP.stop],['目标',TIP.target],['均线','最近 10、20、50 天收盘价的平均值连成的线。股价在线上面、线往上走，就是大方向向上。'],['做空',TIP.sell],['一手','港股每次最少要买的股数，每只股票不一样。'],['比恒指强 / 弱',TIP.RS],['半日市','平安夜、12 月 31 日和农历年三十只开上午。Yahoo 当天只给收盘价，成交量和高低价是估计的，图上用虚线框标出。']].flatMap(([a,b])=>[h('dt',{},a),h('dd',{},b)]));
+ put($('words'),[['放量突破','成交量明显变大（至少平时的 1.5 倍），收盘价高过之前 20 天的最高价。'],['缩量回落','突破后往回跌一点，但成交变少，说明急着卖的人不多。'],['止损',TIP.stop],['目标',TIP.target],['均线','最近 10、20、50 天收盘价的平均值连成的线。股价在线上面、线往上走，就是大方向向上。'],['做空',TIP.sell],['一手','港股每次最少要买的股数，每只股票不一样。'],['比恒指强 / 弱',TIP.RS],['半日市','平安夜、12 月 31 日和农历年三十只开上午。这种日子 Yahoo 过后往往只留下收盘价，成交量和高低价是估计的，图上用虚线框标出。']].flatMap(([a,b])=>[h('dt',{},a),h('dd',{},b)]));
  put($('aboutText'),
   h('p',{},'每天港股收盘后，自动检查恒生指数 95 只成分股，找“放量突破后缩量回调”的形态（卖出信号反过来），借鉴 ',term('J Law',TIP.META),' 公开分享的多重优势（METS/META）思路。'),
   h('p',{},'流程：放量突破 20 日高点（或跌破 20 日低点）→ ',term('还在等',TIP.WATCH),' → 3–15 天内缩量回调到突破位和均线附近、趋势和 ',term('相对强弱',TIP.RS),' 方向对、出现确认 K 线 → ',term('信号出现',TIP.READY),'。止损放在回调极值外加 0.25 个 ',term('ATR',TIP.ATR),'，目标 3 倍或 5 倍 ',term('风险（R）',TIP.R),'。'),

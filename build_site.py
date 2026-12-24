@@ -112,24 +112,32 @@ def open_range(close, stop, side) -> list[float]:
     return [math.ceil(round(low * 100, 6)) / 100, math.floor(round(high * 100, 6)) / 100]
 
 
+def exit_reason(f: pd.DataFrame, r) -> str:
+    """STOP_GAP says that the stop was jumped at the opening. A day with only a close has no opening to say that of."""
+    return 'STOP_CLOSE' if r.reason == 'STOP_GAP' and 'est_bar' in f and f.est_bar[r.exit_date] else r.reason
+
+
 def follow_up(f: pd.DataFrame, tr: pd.DataFrame) -> list[dict]:
     """What the rule did with earlier signals: still held, finished within RECENT sessions, or not filled today.
 
     Read from the same simulate() result as the track record, so "when to sell" on the phone cannot differ
-    from the statistics. Prices are quotes (slippage removed); a finished trade's result includes costs."""
+    from the statistics. Prices are quotes (slippage removed); a finished trade's result includes costs.
+    close_only: days of an open position of which only the close is known. Yahoo drops the range of a half-day
+    overnight, so a stop that was touched, and that the page announced that evening, is no longer seen."""
     slip, last = COSTS['slippage_bps'] / 10000, f.index[-1]
     quote = lambda price, side: num(price / (1 + side * slip), 3)
     sign = lambda side: 1 if side == 'LONG' else -1
     rows = [dict(status='CLOSED', side=r.side, signal_date=day(r.signal_date), entry_date=day(r.entry_date),
                  entry=quote(r.entry, sign(r.side)), exit_date=day(r.exit_date), exit=quote(r.exit, -sign(r.side)),
-                 reason=r.reason, ret=num(r.net_return))
+                 reason=exit_reason(f, r), ret=num(r.net_return))
             for r in tr.itertuples() if r.exit_date >= f.index[-RECENT:][0]]
     held = tr.attrs['open']
     if held:
         side, entry = sign(held['side']), quote(held['entry'], sign(held['side']))
+        close_only = [day(d) for d in f.index[f.index >= held['entry_date']] if 'est_bar' in f and f.est_bar[d]]
         rows.append(dict(status='HELD', side=held['side'], signal_date=day(held['signal_date']), entry_date=day(held['entry_date']),
                          entry=entry, stop=num(held['stop'], 3), target=num(held['target'], 3), sessions=held['sessions'],
-                         ret=num(side * (f.close.iloc[-1] / entry - 1))))
+                         ret=num(side * (f.close.iloc[-1] / entry - 1)), **(dict(close_only=close_only) if close_only else {})))
     lost = tr.attrs['unsettled']
     if lost:                                    # its end is unknown: say so, as long as the rule could still have held it
         ended = lost['reason'] == 'UNKNOWN_EXIT_OPEN'
@@ -231,7 +239,7 @@ def stock_payload(f: pd.DataFrame, sig: pd.DataFrame) -> dict:
             bt[f'h{h}_r{int(rr)}'] = dict(
                 metrics={k: (num(v, 6) if isinstance(v, float) else v) for k, v in metrics(tr).items()},
                 # only what the phone UI shows; full detail: research/pooled_backtest.py or webapp.py
-                trades=[dict(entry_date=day(r.entry_date), exit_date=day(r.exit_date), side=r.side, reason=r.reason,
+                trades=[dict(entry_date=day(r.entry_date), exit_date=day(r.exit_date), side=r.side, reason=exit_reason(f, r),
                              net_r=num(r.net_r, 3)) for r in tr.itertuples()],
                 audit=[dict(signal=day(r.signal_date), status=r.status, reason=r.reason)
                        for r in audit.itertuples() if r.status != 'CLOSED'])

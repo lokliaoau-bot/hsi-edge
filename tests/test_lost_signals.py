@@ -186,4 +186,41 @@ def test_bytes_that_are_not_text_are_a_named_problem(tmp_path):
 def test_the_page_explains_a_lost_entry_day(live, phone):  # noqa: F811
     live['stocks']['1088.HK']['follow'] = [dict(status='NO_ENTRY', side='LONG', signal_date='2026-12-23', entry_date='2026-12-24', stop=22.2, target=26.9)]
     text = phone(live, "return seen('follow')")
-    assert '照规则该在12 月 24 日开盘买入，但那天的开盘价现在没法确认' in text and '止损价是 22.20' in text and '说不准' in text
+    assert '照规则要看12 月 24 日的开盘价才决定要不要买入，但那个开盘价现在没法确认' in text and '止损价是 22.20' in text and '说不准' in text
+
+
+# --- a half-day whose real range is gone the next morning
+def held_over_a_half_day(side, close):
+    """Entered at 100 on day 1; day 2 was a half-day of which only the close is left."""
+    f = pd.DataFrame({'open': 100., 'high': 100.5, 'low': 99.5, 'close': 100., 'volume': 1e6, 'est_bar': False, 'est_uncertain': False}, index=DAYS[:4])
+    f.loc[DAYS[2]] = [close, close + .5, close - .5, close, 5e5, True, False]
+    sig = pd.DataFrame([dict(date=DAYS[0], side=side, state='READY', score=90, close=100., stop=95. if side == 'LONG' else 105.,
+                             target=115., failed_gates='', break_date=DAYS[0], anchor=99.)])
+    return f, sig, build_site.follow_up(f, build_site.simulate(f, sig, build_site.Config(), build_site.PLAN_DAYS, **build_site.COSTS))
+
+
+def test_an_open_position_says_on_which_days_the_stop_could_not_be_seen(live, phone):  # noqa: F811
+    """The page of 24 December said "stopped out" from real prices, the next one "still held" without them."""
+    f, _, (row,) = held_over_a_half_day('LONG', 99.)
+    assert row['status'] == 'HELD' and row['close_only'] == [str(DAYS[2].date())]
+    f.est_bar = False
+    assert 'close_only' not in build_site.follow_up(f, build_site.simulate(f, held_over_a_half_day('LONG', 99.)[1], build_site.Config(), 20, **build_site.COSTS))[0]
+    live['stocks']['1088.HK']['follow'] = [dict(row, signal_date='2026-12-22', entry_date='2026-12-23', close_only=['2026-12-24'])]
+    for screen in ('follow', 'setup'):
+        text = phone(live, f"go('#stock-1088');return seen('{screen}')")
+        assert '12 月 24 日的行情现在只有收盘价，看不出盘中有没有碰到这两个价；要是那天的页面说过该卖出，以那天为准' in text
+    del live['stocks']['1088.HK']['follow'][0]['close_only']
+    assert '只有收盘价' not in phone(live, "return seen('follow')")
+
+
+@pytest.mark.parametrize('side, close', [('LONG', 94.), ('SHORT', 106.)])
+def test_a_stop_seen_only_at_the_close_is_not_called_a_gap_at_the_opening(live, phone, side, close):  # noqa: F811
+    f, sig, (row,) = held_over_a_half_day(side, close)
+    assert (row['status'], row['reason'], row['exit_date'], row['exit']) == ('CLOSED', 'STOP_CLOSE', str(DAYS[2].date()), close)
+    assert sum(t['reason'] == 'STOP_CLOSE' for t in build_site.stock_payload(f.assign(ma10=1., ma20=1., ma50=1.), sig)['bt']['h20_r3']['trades']) == 1
+    live['stocks']['1088.HK']['follow'] = [dict(row, signal_date='2026-12-21', entry_date='2026-12-22', exit_date='2026-12-23')]
+    follow, head = phone(live, "return[seen('follow'),seen('headline')]")
+    assert '12 月 23 日只有收盘价，已经过了止损价，按' in follow and '开盘直接跳过' not in follow + head
+    f.est_bar = False                                          # with a real opening it stays a gap
+    trades = build_site.simulate(f.assign(open=f.close), sig, build_site.Config(), 20, **build_site.COSTS)
+    assert [build_site.exit_reason(f, r) for r in trades.itertuples()] == ['STOP_GAP']
