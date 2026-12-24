@@ -111,9 +111,10 @@ def hsi_close(day, previous=None):
 
 
 QUOTES_LIMIT = 3_000_000  # bytes; the ordinary shares end well before 1 MB
-_ROW = re.compile(r'^[*#@%+ ]*(\d{1,5}) +(\S.*?) +(HKD|CNY|USD) +(\S+) +(\S+) +(\S+) +(\S+) *\n'
+# A name ends with a printed character: with a plain `.*?` a long run of spaces took quadratic time (hours for 3 MB).
+_ROW = re.compile(r'^[*#@%+ ]*(\d{1,5}) +(\S(?:.*?\S)?) +(HKD|CNY|USD) +(\S+) +(\S+) +(\S+) +(\S+) *\n'
                   r' +(\S+) +(\S+) +(\S+) +(\S+) *$', re.M)
-_HALTED = re.compile(r'^[*#@%+ ]*(\d{1,5}) +(\S.*?) +TRADING (?:SUSPENDED|HALTED) *$', re.M)
+_HALTED = re.compile(r'^[*#@%+ ]*(\d{1,5}) +(\S(?:.*?\S)?) +TRADING (?:SUSPENDED|HALTED) *$', re.M)
 
 
 def _value(text):
@@ -128,7 +129,7 @@ def _value(text):
 def _parse_quotes(text, day, codes):
     """{code: dict(previous, close, high, low, volume, turnover)}; None for a stock marked as suspended.
     A code that is not in the report is left out."""
-    text = html.unescape(re.sub(r'<[^>]*>', '', text.replace('\r', '')))
+    text = html.unescape(re.sub(r'<[^<>]*>', '', text.replace('\r', '')))
     dates = re.findall(r'\bDATE:\s+(\d{1,2}) ([A-Z]{3}) (\d{4})\b', text)
     if not dates or (int(dates[0][0]), dates[0][1], int(dates[0][2])) != (day.day, _MONTHS[day.month - 1], day.year):
         raise ReportUnavailable('日报日期无法确认')

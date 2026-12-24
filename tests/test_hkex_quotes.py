@@ -89,6 +89,14 @@ def test_the_download_stops_after_the_last_stock_wanted(monkeypatch):
         assert last in stock_quotes(DAY, [700, last])
 
 
+@pytest.mark.parametrize('junk', ['<' * 100_000, '1 x' + ' ' * 30_000 + 'y', '1 x' + ' HKD' * 25_000, '1 ' + 'x' * 100_000])
+def test_a_broken_report_is_refused_quickly(junk):
+    import time
+    start = time.monotonic()
+    assert _parse_quotes(REPORT[:REPORT.index('PRV.CLO./') + 9] + '\n' + junk + '\n', DAY, [1]) == {}
+    assert time.monotonic() - start < 1
+
+
 def test_a_server_that_trickles_does_not_stop_the_scan(monkeypatch):
     """No single wait is long, so the timeouts of `requests` never fire: the try as a whole must end."""
     import time
