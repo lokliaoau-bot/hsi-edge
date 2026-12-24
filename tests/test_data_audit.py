@@ -6,14 +6,17 @@ from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
+import pytest
 
-from edge import data
+from edge import data, scanner
 from edge.calendar import last_completed, sessions
 
 PATH = Path(__file__).resolve().parents[1] / 'qa' / 'data_audit.py'
 
 
-def test_the_audit_runs_and_reports_a_planted_difference(monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize('emptied', [(), ('9988.HK',), 'all'])
+def test_the_audit_runs_and_reports_a_planted_difference(monkeypatch, tmp_path, capsys, emptied):
+    """`emptied`: stocks whose newest close Yahoo has blanked, as it does after midnight."""
     spec = importlib.util.spec_from_file_location('data_audit', PATH)
     audit = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(audit)
@@ -28,8 +31,14 @@ def test_the_audit_runs_and_reports_a_planted_difference(monkeypatch, tmp_path, 
         if ticker == '0700.HK':
             f.iloc[-5, 0] = f.High.iloc[-5] + .1               # an open outside the range
         return f.loc[start:pd.Timestamp(end) - pd.Timedelta(days=1)]
+
+    def as_shown(ticker, **kw):
+        f = history(ticker, **kw)
+        if ticker != data.BENCHMARK and (emptied == 'all' or ticker in emptied):
+            f.loc[idx[-1], ['Close', 'Adj Close']] = np.nan
+        return f
     monkeypatch.setitem(sys.modules, 'yfinance', SimpleNamespace(
-        Ticker=lambda t: SimpleNamespace(history=lambda **kw: history(t, **kw))))
+        Ticker=lambda t: SimpleNamespace(history=lambda **kw: as_shown(t, **kw))))
     monkeypatch.setattr(data, 'DB', tmp_path / 'prices.sqlite')
     monkeypatch.setattr(audit, 'PAUSE', 0)
 
@@ -40,10 +49,16 @@ def test_the_audit_runs_and_reports_a_planted_difference(monkeypatch, tmp_path, 
             got[5]['close'] += .05
         return got
     monkeypatch.setattr(audit, 'stock_quotes', quotes)
+    if emptied:
+        monkeypatch.setattr(scanner, 'stock_quotes', quotes)
+        monkeypatch.setattr(scanner, 'hsi_close', lambda day: history(data.BENCHMARK, '2000-01-01', end + pd.Timedelta(days=1)).Close[day])
     monkeypatch.setattr(sys, 'argv', ['data_audit.py', '--recent', '3'])
     monkeypatch.setattr(audit, 'half_days', lambda: pd.DatetimeIndex([idx[-1]]))
     assert audit.main() == 0
     out = capsys.readouterr().out
+    assert '现在有成交量的 95 只；以后会消失的信号：' in out
+    assert ('最新一天是官方日报补的' in out) == bool(emptied)
+    if emptied == 'all':
+        return
     assert "{'开盘价不可信': 1}" in out and f'0700.HK {idx[-5].date()} 开盘' in out
     assert '不一致 1 处' in out and f'{idx[-2].date()} 0005.HK close' in out
-    assert '现在有成交量的 95 只；以后会消失的信号：' in out

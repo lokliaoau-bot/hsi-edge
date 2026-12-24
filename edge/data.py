@@ -239,7 +239,7 @@ def _index_closes(raw, validated, expected):
     return closes
 
 
-MIN_NIGHT_VOLUME = .5  # of the official volume; the emptied rows of 24 Dec 2026 had 84% or more
+NIGHT_VOLUME = [.5, 1.1]  # of the official volume: shows that both rows are one session. The rows of 24 Dec 2026 had 84% to 101.1%
 
 
 def _official_bars(raw, ticker, official):
@@ -267,7 +267,7 @@ def _official_bars(raw, ticker, official):
         return raw, [], f'{day.date()} 官方日报没有这只股票的成交，或读不到日报'
     high, low = quote['high'] * (1 + TOLERANCE['high']), quote['low'] * (1 - TOLERANCE['low'])
     if not (low <= bar.low <= bar.open <= bar.high <= high
-            and MIN_NIGHT_VOLUME * quote['volume'] <= bar.volume <= quote['volume'] * (1 + TOLERANCE['volume'])):
+            and NIGHT_VOLUME[0] * quote['volume'] <= bar.volume <= NIGHT_VOLUME[1] * quote['volume']):
         return raw, [], (f'{day.date()} Yahoo 剩下的开盘 {bar.open:,.6g}、最高 {bar.high:,.6g}、最低 {bar.low:,.6g}、成交量 {bar.volume:,.0f}，'
                          f'和官方的最高 {quote["high"]:,.10g}、最低 {quote["low"]:,.10g}、成交量 {quote["volume"]:,.0f} 对不上')
     close, high, low = (float(np.float32(quote[k])) for k in ('close', 'high', 'low'))

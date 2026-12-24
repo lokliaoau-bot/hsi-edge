@@ -44,7 +44,7 @@ def night(monkeypatch, tmp_path):
     def blank(*days, tickers=STOCKS):
         for t in tickers:
             state.now[t].loc[list(days), ['Close', 'Adj Close']] = np.nan
-            state.now[t].loc[list(days), 'Volume'] *= dict(zip(STOCKS, (.84, 1., .97)))[t]        # as seen on 24 Dec 2026
+            state.now[t].loc[list(days), 'Volume'] *= dict(zip(STOCKS, (.84, 1.011, .97)))[t]        # as seen on 24 Dec 2026
         f = state.now['9988.HK']
         for day in days:                                          # the last tick made the high
             f.loc[day, 'High'] = max(f.Open[day], f.High[day] * .9995)

@@ -217,8 +217,10 @@ def half_day_later(scan):
         return
     head(f'G. {scan.date.date()} 只开半天：以后行情变成一个价格，今天的信号还在不在')
     bench, gone, real = data.get_prices(data.BENCHMARK, 'live').close, [], 0
+    # A repaired row is not stored, so those stocks are read again and completed the same way.
+    quotes = stock_quotes(scan.date, [int(t[:-3]) for t in scan.requested]) if scan.bar_repairs else {}
     for t, s in scan.signals.items():
-        f = data.get_prices(t, 'live')
+        f = data.get_prices(t, 'live', official=lambda day: quotes)
         real += f.volume.iloc[-1] > 0
         today = s[s.date.eq(scan.date) & s.state.eq('READY')]
         f.loc[f.index[-1], ['open', 'high', 'low']] = f.close.iloc[-1]
@@ -297,8 +299,10 @@ def main() -> int:
     print('和官方核对', scan.official)
     for t in scan.stale:
         print('  最新行情不能用：', scan.errors[t])
+    if scan.bar_repairs:
+        print(f'{len(scan.bar_repairs)} 只的最新一天是官方日报补的，日线没有存下来，下面 A 到 F 跳过它们：', '、'.join(scan.bar_repairs))
     if not raw:
-        print('本地没有存下日线（最新一天是官方日报补的，不存），下面几项跳过')
+        half_day_later(scan)
         return 0
     coverage(raw, scan.date)
     oddities(raw)
@@ -306,7 +310,7 @@ def main() -> int:
     suspicious_dividends(raw)
     dropped_rows(scan.date)
     compare(raw, sessions(scan.date - pd.Timedelta(days=70), scan.date)[-a.recent:], codes)
-    signal_days(raw, scan.features, scan.signals)
+    signal_days(raw, scan.features, {t: s for t, s in scan.signals.items() if t in raw})
     half_day_later(scan)
     return 0
 
