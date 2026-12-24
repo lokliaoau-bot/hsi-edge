@@ -11,6 +11,7 @@ import argparse
 from collections import Counter
 from contextlib import closing
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import time
@@ -20,8 +21,8 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from edge import data, strategy  # noqa: E402
-from edge.calendar import half_days, sessions  # noqa: E402
-from edge.hkex import ReportUnavailable, _read, stock_quotes  # noqa: E402
+from edge.calendar import half_days, last_completed, sessions  # noqa: E402
+from edge.hkex import ReportUnavailable, _read, hsi_close, stock_quotes  # noqa: E402
 from edge.scanner import scan_market  # noqa: E402
 
 PAUSE = 1.0  # seconds between two reports: one reader, not a crawler
@@ -241,11 +242,28 @@ def layout(day):
             print(code, repr(text[i:i + 220]))
 
 
+def index_lines(day):
+    """The index part of the newest report as printed, and what the reader makes of it. First, because nothing else runs without it."""
+    head(f'官方日报 {day.date()} 的恒指栏')
+    try:
+        text = _read(day, lambda body: len(body) >= 16384)[:16384]
+    except ReportUnavailable as e:
+        return print('读不到：', e)
+    lines = text.splitlines()
+    for i in sorted({j for i, line in enumerate(lines) if re.search(r'DATE:|closing|HANG SENG INDEX', line, re.I) for j in (i - 1, i, i + 1) if 0 <= j < len(lines)}):
+        print(i, repr(lines[i][:160]))
+    try:
+        print('读出收盘', hsi_close(day))
+    except ValueError as e:
+        print('认不出：', type(e).__name__, e)
+
+
 def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument('--recent', type=int, default=20, help='latest sessions to compare; HKEX keeps about two months online')
     p.add_argument('--layout', action='store_true', help="also print a piece of the report's raw text")
     a = p.parse_args()
+    index_lines(last_completed(pd.Timestamp.now(tz='UTC')))
     scan = scan_market('live')
     print('行情日期', scan.date.date(), '可扫描', len(scan.features), '排除', scan.errors, '指数补数', scan.index_repairs)
     raw = raw_rows()
