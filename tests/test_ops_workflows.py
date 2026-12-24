@@ -55,6 +55,18 @@ def test_actions_are_pinned_to_a_commit():
                 assert re.search(r'uses: [\w./-]+@[0-9a-f]{40}  # v\d+\.\d+\.\d+$', line), f'{path.name}: {line.strip()}'
 
 
+def test_every_installed_package_is_checked_against_a_hash():
+    """With hashes pip also refuses a package that is not listed, so nothing is installed that nobody has seen."""
+    lines = [x for x in (ROOT / 'requirements-lock.txt').read_text(encoding='utf-8').splitlines() if x and not x.startswith('#')]
+    names = [i for i, x in enumerate(lines) if not x.startswith(' ')]
+    assert len(names) > 40 and all(re.fullmatch(r'[\w.-]+==[\w.]+ \\', lines[i]) for i in names)
+    assert all(re.fullmatch(r'    --hash=sha256:[0-9a-f]{64}( \\)?', x) for i, x in enumerate(lines) if i not in names)
+    for name, flow in FLOWS.items():
+        for step in (s for job in flow['jobs'].values() for s in job['steps']):
+            if 'pip install' in step.get('run', ''):
+                assert step['run'].strip() == 'pip install -r requirements-lock.txt', name
+
+
 def test_a_run_usually_starts_after_yahoo_refills_and_before_the_journal_cutoff():
     """On 23 Dec all 95 stocks were blank at 19:20 UTC and back by 23:38; the journal closes at 00:55 UTC."""
     delays = [4.7, 5.0, 5.8, 6.2, 6.3, 6.5, 7.0, 8.2, 8.2, 9.3, 9.4, 17.1, 18.2, 21.3, 21.3]    # hours, 14-23 Dec
