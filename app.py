@@ -17,7 +17,7 @@ with st.sidebar:
     selected=st.multiselect('自选',u.ticker.tolist(),default=['0700.HK','9988.HK','3690.HK','0981.HK']) if scope=='自选股票' else u.ticker.tolist()
     run=st.button('开始扫描',type='primary')
 if mode=='demo': st.warning('所有行情均为合成数据，不可用于投资判断。')
-else: st.warning('研究用未做股息复权日线；可能存在延迟、缺失与公司行动影响。当天日线不纳入；刷新后仍须核查日期。')
+else: st.warning('研究用日线，价格已按分红复权（和券商报价可能不同）；可能有延迟、缺失。收盘 30 分钟后才纳入当天日线；刷新后仍须核查日期。')
 if run:
     if not selected: st.error('请至少选择一只股票。'); st.stop()
     progress=st.progress(0)
