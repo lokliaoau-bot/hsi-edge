@@ -165,9 +165,9 @@ def lost_signals(scan, announced: list[dict]) -> dict:
     Yahoo changes past rows (a half-day has real prices on the day and one flat price later), and every build starts
     from its current history. Without this the page would silently forget a signal somebody may have acted on.
     REVISED: today's data has no such signal. NO_ENTRY: it has, but the opening price of the entry day is gone.
-    NO_DATA: nothing is known about the stock today."""
+    NO_DATA: nothing is known about the stock today. LEFT_INDEX: it is not on the stock list any more."""
     cfg, rows, known = replace(Config(), reward_r=PLAN_REWARD), {}, {}
-    said = {}
+    said, listed = {}, set(universe().ticker)
     for r in announced:
         said.setdefault(r['ticker'], []).append(r)
     for t in said:
@@ -176,7 +176,7 @@ def lost_signals(scan, announced: list[dict]) -> dict:
             known[t] = f, simulate(f, scan.signals[t] if t in scan.signals else signals(f), cfg, PLAN_DAYS, **COSTS)
     for t, found in said.items():
         for r in found:
-            date, side, status, more = pd.Timestamp(r['data_date']), r['side'], 'NO_DATA', {}
+            date, side, status, more = pd.Timestamp(r['data_date']), r['side'], 'NO_DATA' if t in listed else 'LEFT_INDEX', {}
             if t in known and date <= known[t][0].index[-1]:
                 f, tr = known[t]
                 last, audit = f.index[-1], tr.attrs['audit']

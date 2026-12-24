@@ -189,6 +189,18 @@ def test_the_page_explains_a_lost_entry_day(live, phone):  # noqa: F811
     assert '照规则要看12 月 24 日的开盘价才决定要不要买入，但那个开盘价现在没法确认' in text and '止损价是 22.20' in text and '说不准' in text
 
 
+def test_a_stock_that_left_the_index_is_said_to_have_left(phone, live):  # noqa: F811
+    """On the first evening of a new list the page said "no prices today" and showed the code twice as a name."""
+    scan = SimpleNamespace(date=DAYS[20], features={}, left_out={}, signals={})
+    said_before = dict(side='SHORT', data_date=str(DAYS[15].date()), stop='67.36', target='57.2')
+    rows = build_site.lost_signals(scan, [dict(said_before, ticker=t) for t in ('9876.HK', '0700.HK')])
+    assert [rows[t][0]['status'] for t in ('9876.HK', '0700.HK')] == ['LEFT_INDEX', 'NO_DATA']
+    live['left_out'] = {'9876.HK': rows['9876.HK']}
+    text = phone(live, "return seen('follow')")
+    assert '已经不在恒生指数的名单里' in text and '今天拿不到' not in text
+    assert text.count('9876') == 1 and '止损价是 67.36' in text and '请自己看行情' in text
+
+
 # --- a half-day whose real range is gone the next morning
 def held_over_a_half_day(side, close):
     """Entered at 100 on day 1; day 2 was a half-day of which only the close is left."""
