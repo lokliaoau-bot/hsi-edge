@@ -18,9 +18,8 @@ def report(day, close, previous):
 
 
 @pytest.fixture(autouse=True)
-def storm(feed, monkeypatch):  # noqa: F811
+def storm(feed):  # noqa: F811
     """No bar and no report for 16 December, and a normal session on the 17th."""
-    monkeypatch.setattr(calendar, 'cancelled', set())
     feed.raw.loc[LAST] = [22300, 22400, 22000, 22126.36, 1e6, 22126.36]
     feed.raw.loc[AFTER] = [22100, 22500, 21900, 22200, 1e6, 22200]
     feed.report = {'d261217': report(AFTER, 22200, 22126.36)}
