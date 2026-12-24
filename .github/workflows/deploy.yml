@@ -154,7 +154,8 @@ jobs:
 
           原因写在这次运行的页面上：$RUN
 
-          下一个时段会自动再试。想马上再试：Actions → 上线手机版 → Run workflow。恢复以后这条提醒会自动关闭。"
+          下一个时段会自动再试。想马上再试：Actions → 上线手机版 → Run workflow。恢复以后这条提醒会自动关闭。
+          其他情况怎么办、怎么回到上一版：$GITHUB_SERVER_URL/$GH_REPO/blob/main/docs/RUNBOOK.md"
           if [ -z "$number" ]; then
             gh issue create --title "$TITLE" --assignee "$OWNER" --body "$body"
           elif day=$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ); [[ "${found#* }" < "$day" ]]; then

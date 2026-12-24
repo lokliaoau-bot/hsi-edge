@@ -135,6 +135,7 @@ def test_failure_opens_one_issue_assigned_to_the_owner(tmp_path, site):
     (call,) = alert(tmp_path, site, 'skipped')
     assert call[:2] == ['issue', 'create'] and call[call.index('--assignee') + 1] == 'o'
     assert '没有更新' in call[-1] and 'https://run' in call[-1]
+    assert 'blob/main/docs/RUNBOOK.md' in call[-1] and (ROOT / 'docs' / 'RUNBOOK.md').is_file()
 
 
 @posix
