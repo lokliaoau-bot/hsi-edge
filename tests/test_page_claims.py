@@ -279,3 +279,21 @@ def test_a_damaged_journal_is_not_described_as_a_new_one(live, phone, summary, s
     live['meta']['journal'] = summary
     text = phone(live, "go('#about');return seen('v-about')")
     assert shown in text and hidden not in text
+
+
+def test_one_part_that_cannot_be_drawn_does_not_take_the_page_with_it(live, phone):
+    """An error in one card stopped the start-up: the other cards stayed empty, and neither the update button nor the
+    search was connected, so the phone could not even fetch a repaired page."""
+    live['stocks']['1088.HK']['follow'] = 5                     # nothing build_site.py writes; stands for any surprise in the data
+    steps = "return[seen('headline'),seen('follow'),seen('list'),seen('v-sector'),$('search').on&&!!$('search').on.input,$('reload').on&&!!$('reload').on.click]"
+    headline, follow, table, sectors, search, reload = phone(live, steps)
+    for text in (headline, follow):
+        assert '这一块显示不出来' in text and '请到个股页看' in text and '没有买入信号' not in text
+    assert len(table) > 100 and len(sectors) > 100 and search and reload
+
+
+def test_a_broken_stock_page_does_not_block_the_others(live, phone):
+    live['stocks']['1088.HK']['bars'] = None
+    broken, chart, fine = phone(live, "go('#stock-0700');go('#stock-1088');const a=[seen('v-stock'),$('chartCard').style.display];go('#stock-0700');return[...a,seen('v-stock')]")
+    assert '这一块显示不出来' in broken and '腾讯控股' not in broken and chart == 'none'         # nor the chart of the stock seen before
+    assert '这一块显示不出来' not in fine and '腾讯控股' in fine

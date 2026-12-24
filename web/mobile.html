@@ -165,6 +165,9 @@ details summary{cursor:pointer;color:var(--accent);margin:4px 0;padding:4px 0}
 const $=id=>document.getElementById(id);
 function h(tag,attrs,...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs||{})){if(v==null||v===false)continue;if(k==='class')e.className=v;else if(k.startsWith('on'))e.addEventListener(k.slice(2),v);else e.setAttribute(k,v===true?'':v)}for(const c of kids.flat()){if(c==null||c===false)continue;e.append(c instanceof Node?c:document.createTextNode(String(c)))}return e}
 const put=(el,...k)=>el.replaceChildren(...k.flat().filter(x=>x!=null&&x!==false));  // replaceChildren(null) would print "null"
+// Draws one part of the page. If that fails, the rest still works: above all the update button, which can fetch a repaired page.
+const part=(id,draw,more='',undo)=>{try{draw()}catch(e){console.error(e);if(undo)undo();$(id).style.display='';
+ put($(id),h('p',{class:'warn'},'这一块显示不出来（程序出错），页面的其他内容不受影响。'+more+'请告诉 Claude 或 Codex。'))}};
 const term=(label,tip)=>h('span',{class:'term','data-tip':tip},label);
 const fmt=(v,d=2)=>v==null||!isFinite(v)?'—':Number(v).toFixed(d);
 const pct=(v,d=1)=>v==null||!isFinite(v)?'—':(v*100).toFixed(d)+'%';
@@ -407,7 +410,9 @@ function list(){const q=S.q.trim(),hits=q?find(q):[],rows=q?hits.filter(r=>!r.wh
  put($('list'),out.length?out:h('div',{class:'empty'},q?'没找到。只收录恒生指数的 95 只成分股。':'没有符合条件的股票。'))}
 function chips(){const chip=(on,label,go)=>h('button',{class:'chip'+(on?' on':''),'aria-pressed':String(on),onclick:()=>{go();chips();list()}},label);
  put($('sideChips'),[['all','两个方向'],['LONG','▲ 看涨'],['SHORT','▼ 看跌']].map(([v,l])=>chip(S.side===v,l,()=>S.side=v)),chip(S.all,`全部 ${D.quality.covered} 只`,()=>S.all=!S.all))}
-function today(){headline();const ready=D.rank.filter(r=>r.state==='READY').sort((a,b)=>streak(a).days-streak(b).days||a.side.localeCompare(b.side));put($('ready'),ready.map(signalCard));follow();chips();list()}
+function today(){const look='有没有信号、旧信号该不该离场，请到个股页看那只股票。';part('headline',headline,look);
+ part('ready',()=>put($('ready'),D.rank.filter(r=>r.state==='READY').sort((a,b)=>streak(a).days-streak(b).days||a.side.localeCompare(b.side)).map(signalCard)),look);
+ part('follow',follow,look);part('list',()=>{chips();list()})}
 
 function sectors(){const rows=[...D.sectors].filter(r=>r.rs20_median!=null).sort((a,b)=>b.rs20_median-a.rs20_median),max=Math.max(.05,...rows.map(r=>Math.abs(r.rs20_median))),a=rows[0],z=rows[rows.length-1];
  put($('sectorSay'),rows.length?`近 20 天最强的是“${a.sector}”（比恒指${more(a.rs20_median)}），最弱的是“${z.sector}”（比恒指${more(z.rs20_median)}）。`:'没有行业数据。');
@@ -466,9 +471,10 @@ function story(r){const L=r.side==='LONG',w=waiting(r),miss=ks=>ks.filter(g=>r.g
   li(!w&&!rest.length,'大方向和风险',w?'等上面几步完成再检查。':rest.length?lack(rest):`20 日均线往${L?'上':'下'}走，近 20 天比恒指${more(r.rs20)}，止损距离 ${pct(toStop(r))}，合适。`))}
 function checks(r){const L=r.side==='LONG';return h('details',{class:'small'},h('summary',{},`逐条看 ${TOTAL} 项条件`),h('ul',{class:'checks'},Object.entries(CHECK).map(([g,t])=>r.gates.includes(g)?h('li',{class:'no'},t[L?2:3],h('span',{class:'muted'},'：'+(D.gates_zh[g]||g))):h('li',{},t[L?0:1]))),h('p',{class:'muted'},term('分数',TIP.score),` ${r.score}/100。新闻、财报和券商能不能做空，都没有检查。`))}
 
+const stockCards=on=>['chartCard','sizer','history','sigCard'].forEach(id=>$(id).style.display=on?'':'none');
 function stock(keep){const t=S.ticker||(D.rank.find(r=>r.state==='READY')||D.rank.find(r=>r.state==='WATCH')||D.rank[0]||{}).ticker;S.ticker=t;
  const rank={READY:0,WATCH:1,NO_SETUP:2},rows=D.rank.filter(x=>x.ticker===t).sort((a,b)=>rank[a.state]-rank[b.state]||b.score-a.score);
- const r=rows[0],st=D.stocks[t],show=on=>['chartCard','sizer','history','sigCard'].forEach(id=>$(id).style.display=on?'':'none');
+ const r=rows[0],st=D.stocks[t],show=stockCards;
  $('stockSearch').value='';put($('stockMiss'));
  if(!r||!st){const why=t&&D.quality.errors[t];put($('stockHead'),h('p',{class:'muted'},why?`${(D.quality.error_names||{})[t]||t}这次没法检查：${why}`:'没有这只股票的数据。只收录恒生指数的 95 只成分股。'));put($('setup'),pastCard(followOf(t)));show(false);return}
  show(true);
@@ -620,10 +626,10 @@ function route(){const hs=location.hash.slice(1)||'radar';let [v,arg]=hs.startsW
  if(!['radar','sector','stock','research','about'].includes(v))v='radar';
  if(v==='stock'&&arg){try{S.ticker=decodeURIComponent(arg)}catch(e){S.ticker=null}}
  document.querySelectorAll('section.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v));document.querySelectorAll('#tabs a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));
- if(v==='stock')stock();if(v==='research'){h07View();pooledView();stockBtView()}scrollTo(0,0)}
+ if(v==='stock'){put($('stockHead'));part('setup',stock,'',()=>stockCards(false))}if(v==='research'){part('h07',h07View);part('pooled',pooledView);part('stockBt',stockBtView)}scrollTo(0,0)}
 
 function init(){if(!D){put(document.querySelector('main'),h('div',{class:'card'},h('h2',{},'还没有数据'),h('p',{},'这是模板文件。运行 python build_site.py 生成带数据的 site/index.html。')));return}
- updateFreshness();today();sectors();stockOptions();about();tipSetup();chartSetup();
+ updateFreshness();today();part('sectors',sectors);part('stockMiss',()=>{stockOptions();tipSetup();chartSetup()});part('guide',about);
  $('search').addEventListener('input',e=>{S.q=e.target.value;list()});
  $('reload').addEventListener('click',()=>location.reload());
  $('stockSearch').addEventListener('change',e=>{const q=e.target.value.trim(),all=findTickers(q),known=certain(q),t=all.length===1&&known?all[0]:null;put($('stockMiss'),t||!q?null:all.length?[known?'不止一只，点一个：':'没有完全对上的，是不是找：',...all.slice(0,12).flatMap((x,i)=>[i?'　':'',h('a',{href:link(x)},nameAt(x))])]:`没找到“${q}”。只收录恒生指数的 95 只成分股。`);if(t){e.target.value='';location.hash=link(t)}});
