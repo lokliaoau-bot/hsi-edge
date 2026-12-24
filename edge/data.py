@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 from .hkex import hsi_close, ReportMismatch, ReportUnavailable
 from .strategy import by_session, clean, numeric_bars
-from .calendar import sessions,last_completed,half_days
+from .calendar import cancel,sessions,last_completed,half_days,unplanned
 ROOT=Path(__file__).resolve().parents[1]
 BENCHMARK='^HSI'
 DB=ROOT/'data'/'prices.sqlite'
@@ -160,6 +160,26 @@ def _hourly_close(day, known):
     return round(float(last[day]), 2)
 
 
+def _opened(raw):
+    """Without empty rows for days on which HKEX unexpectedly did not open."""
+    closed = raw.index.isin(unplanned())
+    return raw.loc[~closed | pd.to_numeric(raw.volume, errors='coerce').gt(0)] if closed.any() else raw
+
+
+def _did_not_open(day, previous, later):
+    """Whether HKEX cancelled the planned session `day` (a storm, a breakdown): its next report still calls
+    `previous`, the close before `day`, the last one. An index does not close on the same cent twice."""
+    for after in later:
+        try:
+            hsi_close(after, previous)
+        except ReportUnavailable:
+            continue                                  # cancelled as well, or not published yet
+        except ReportMismatch:
+            return False
+        return True
+    return False
+
+
 def _index_closes(raw, validated, expected):
     """Close-only HSI series when Yahoo left recent daily rows blank; None when nothing is missing.
 
@@ -167,6 +187,7 @@ def _index_closes(raw, validated, expected):
     day later, so a late run can lack two sessions or more. Gaps are filled oldest first, each for that
     exact session: from the HKEX daily report, or from Yahoo's hourly bars when the report cannot be read.
     Every value is checked against the closes around it; a report that contradicts them stops the scan.
+    A planned session that never took place leaves the calendar as soon as the next report proves it.
     """
     if raw.empty or validated.empty:
         raise StaleDataError(f'^HSI：没有可用行情，预期 {expected.date()}')
@@ -193,7 +214,12 @@ def _index_closes(raw, validated, expected):
             try:
                 closes.at[day, 'close'], source = _hourly_close(day, closes.close), 'YAHOO_1H'
             except Exception as hourly:
-                raise StaleDataError(f'HKEX 无法核实 {day.date()} 的恒指收盘：{exc}；备用来源也不行：{str(hourly) or type(hourly).__name__}') from exc
+                if _did_not_open(day, previous, planned[planned > day]):
+                    cancel(day)
+                    logging.getLogger(__name__).warning('港交所 %s 临时没有开市，按休市处理', day.date())
+                    return _index_closes(_opened(raw), validated, expected)
+                raise StaleDataError(f'HKEX 无法核实 {day.date()} 的恒指收盘：{exc}；备用来源也不行：{str(hourly) or type(hourly).__name__}'
+                                     '。如果那天临时休市，等下一个交易日的官方日报出来就能确认，会自动恢复') from exc
         repairs[str(day.date())] = source
     closes.attrs.update(source='yfinance+index repair', index_repairs=repairs)
     return closes
@@ -233,10 +259,10 @@ def _retry_stock_daily(history, raw, validated, expected):
     overlap_required = planned[planned <= previous][-DAILY_RETRY_OVERLAP:]
     if len(overlap_required) != DAILY_RETRY_OVERLAP or not overlap_required.isin(validated.index).all():
         raise ValueError('原日线近邻不足，无法核对复权口径')
-    recent = by_session(history(start=start.date().isoformat(),
-                                end=(expected + pd.Timedelta(days=1)).date().isoformat(),
-                                interval='1d', auto_adjust=False, actions=False,
-                                raise_errors=True, timeout=15))
+    recent = _opened(by_session(history(start=start.date().isoformat(),
+                                        end=(expected + pd.Timedelta(days=1)).date().isoformat(),
+                                        interval='1d', auto_adjust=False, actions=False,
+                                        raise_errors=True, timeout=15)))
     if not recent.index.isin(planned).all():
         raise ValueError('短区间日线返回范围外或非交易日数据')
     checked = _validated(recent)
@@ -356,7 +382,7 @@ def _live_prices(ticker, refresh, expected, db):
         import yfinance as yf
         end=(expected+pd.Timedelta(days=1)).date().isoformat()
         history = yf.Ticker(ticker).history
-        raw=by_session(history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15))
+        raw=_opened(by_session(history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15)))
         if len(raw) and raw.index[-1]>expected:
             raise ValueError(f'{ticker}：数据源返回晚于 {expected.date()} 的行情，拒绝混用不同时点快照')
         f=_validated(raw)

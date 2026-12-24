@@ -323,6 +323,7 @@ function headline(){const rk=D.rank,ready=rk.filter(r=>r.state==='READY'),q=D.qu
   h('div',{class:'trust lvl-'+(v.level||'none')},h('b',{},'这套规则靠得住吗？'+v.title+'。'),h('p',{},v.plain),
    h('p',{},'所以信号只代表“值得点开研究”，不是叫你下单。'),h('p',{},h('a',{href:'#research'},'看完整战绩'),'　',h('a',{href:'#about'},'第一次用？先看说明'))),
   bad.length?h('p',{class:'small muted'},`${bad.length} 只股票这次没法检查（缺行情、停牌、上市太短，或半日市没有成交数据）：${bad.map(t=>(q.error_names||{})[t]||t).join('、')}。`):null,
+  q.cancelled&&q.cancelled.length?h('p',{class:'small warn'},`${q.cancelled.map(d=>zhDay(d)).join('、')}港交所临时没有开市，已经按休市算。请让 Claude 或 Codex 在两个月内把这天写进 edge/calendar.py 的 UNPLANNED，不然以后会更新不了。`):null,
   D.meta.universe_due?h('p',{class:'small warn'},`股票名单可能旧了：恒生指数 ${zhDay(D.meta.universe_due)}有过季检，成分股可能换了，这里用的还是 ${D.meta.universe_asof} 的名单。请让 Claude 或 Codex 核对。`):null)}
 
 // The rule sells at the close of the last allowed day, and this page is only renewed after that close: say it the evening before.

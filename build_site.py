@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 from edge.backtest import entry_range, metrics, simulate
-from edge.calendar import calendar, half_days, journal_window, sessions, snapshot_window
+from edge.calendar import calendar, cancelled, half_days, journal_window, sessions, snapshot_window
 from edge.data import BASIS, ROOT, StaleDataError, next_review, universe, universe_warning
 from edge.research import CAVEATS, COSTS, pooled, verdict
 from edge import h07, journal
@@ -360,7 +360,8 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
         quality=dict(index_repairs=scan.index_repairs, requested=len(scan.requested), covered=len(scan.features), errors=scan.errors,
                      error_names={t: simple(names.name_zh[t[:-3].zfill(5)]) for t in scan.errors if t[:-3].zfill(5) in names.index},
                      error_names_hk={t: names.name_zh[t[:-3].zfill(5)] for t in scan.errors if t[:-3].zfill(5) in names.index},
-                     stale=list(scan.stale), failed=list(scan.failed), no_volume=list(scan.no_volume), official=scan.official, upcoming_half_days=upcoming),
+                     stale=list(scan.stale), failed=list(scan.failed), no_volume=list(scan.no_volume), official=scan.official, upcoming_half_days=upcoming,
+                     cancelled=[day(d) for d in sorted(cancelled)]),
         rank=rows,
         sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
         stocks={t: stock_payload(f, scan.signals[t]) for t, f in scan.features.items()},
