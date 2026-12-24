@@ -119,3 +119,75 @@ def test_schema_version_is_recorded_and_rows_survive_the_upgrade(feed):
     execute(feed.db, 'PRAGMA user_version=0')               # a cache written before the version existed
     prices(feed)
     assert len(feed.calls) == 1 and execute(feed.db, 'PRAGMA user_version') == [(data.SCHEMA_VERSION,)]
+
+
+def cut_short(path):
+    raw = path.read_bytes()
+    path.write_bytes(raw[:len(raw) * 6 // 10])
+
+
+def lose_pages(path):
+    raw = bytearray(path.read_bytes())
+    raw[4096 * 3:4096 * 6] = bytes(4096 * 3)
+    path.write_bytes(raw)
+
+
+def not_a_database(path):
+    path.write_bytes(b'not a database' * 500)
+
+
+@pytest.mark.parametrize('refresh', [False, True])
+@pytest.mark.parametrize('damage', [cut_short, lose_pages, not_a_database])
+def test_a_damaged_cache_file_is_set_aside_and_refetched(feed, caplog, damage, refresh):
+    first = prices(feed)
+    damage(feed.db)
+    (feed.db.parent / 'prices.sqlite-journal').write_bytes(b'left over')
+    second = prices(feed, refresh=refresh)
+    assert len(feed.calls) == 2
+    pd.testing.assert_frame_equal(first, second)
+    assert (feed.db.parent / 'prices.damaged.sqlite').is_file() and '已损坏' in caplog.text
+    assert not (feed.db.parent / 'prices.sqlite-journal').exists()
+    assert execute(feed.db, 'PRAGMA integrity_check') == [('ok',)]
+    prices(feed)
+    assert len(feed.calls) == 2                             # the new cache works
+
+
+def test_a_damaged_cache_file_never_hides_a_failed_download(feed):
+    prices(feed)
+    cut_short(feed.db)
+    feed.frame = TimeoutError('offline')
+    with pytest.raises(TimeoutError):
+        prices(feed)
+
+
+def test_a_locked_cache_is_not_treated_as_damaged(feed, monkeypatch):
+    prices(feed)
+    connect = sqlite3.connect
+    monkeypatch.setattr(data.sqlite3, 'connect', lambda path, timeout: connect(path, timeout=.05))
+    holder = connect(feed.db)
+    holder.execute('BEGIN EXCLUSIVE')
+    try:
+        with pytest.raises(sqlite3.OperationalError, match='locked'):
+            prices(feed, refresh=True)
+    finally:
+        holder.close()
+    monkeypatch.undo()
+    assert not (feed.db.parent / 'prices.damaged.sqlite').exists()
+    assert len(execute(feed.db, 'SELECT date FROM bars')) == len(feed.frame)
+
+
+def test_a_damaged_cache_that_cannot_be_moved_says_what_to_do(feed, monkeypatch):
+    not_a_database(feed.db)
+    monkeypatch.setattr(data.os, 'replace', lambda *a: (_ for _ in ()).throw(PermissionError('in use')))
+    with pytest.raises(ValueError, match='已损坏.*关闭其他正在运行的扫描'):
+        prices(feed)
+    assert not feed.calls
+
+
+def test_a_cache_already_replaced_by_another_scan_is_kept(feed):
+    prices(feed)
+    not_a_database(feed.db)
+    damaged = data._file_id(feed.db)
+    prices(feed)                                            # the other scan: moved it and built a new one
+    data._set_aside(feed.db, damaged, sqlite3.DatabaseError('file is not a database'))
+    assert len(execute(feed.db, 'SELECT date FROM bars')) == len(feed.frame)

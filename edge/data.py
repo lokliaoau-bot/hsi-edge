@@ -3,6 +3,7 @@ import sqlite3
 from contextlib import closing
 import hashlib
 import logging
+import os
 import numpy as np
 import pandas as pd
 from .hkex import hsi_close, ReportMismatch, ReportUnavailable
@@ -219,15 +220,59 @@ def _check_concurrent_snapshot(conn, ticker, expected):
         raise ValueError(f'{ticker}：下载期间已有更新快照，拒绝覆盖较新缓存')
 
 
+def _is_damaged(exc):
+    """True only when SQLite says the file itself is broken, not when it is locked, full or read-only."""
+    cause = exc if isinstance(exc, sqlite3.Error) else exc.__cause__  # pandas wraps SQLite errors
+    return getattr(cause, 'sqlite_errorcode', 0) & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
+def _file_id(path):
+    try:
+        found = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return found.st_dev, found.st_ino
+
+
+def _set_aside(db, opened, exc):
+    """Rename a damaged cache so that a new one can be built. It only holds rows Yahoo serves again.
+
+    `opened` identifies the file that was read: another scan may have replaced it since, and that one is good.
+    """
+    db = Path(db)
+    kept = db.with_name(f'{db.stem}.damaged.sqlite')
+    if _file_id(db) != opened:
+        return
+    try:
+        Path(f'{db}-journal').unlink(missing_ok=True)  # must never be replayed into the new file
+        os.replace(db, kept)
+    except FileNotFoundError:
+        return  # another scan has just moved it
+    except OSError as problem:
+        raise ValueError(f'行情缓存文件已损坏，又无法改名（{problem}）。请关闭其他正在运行的扫描，删除 {db} 后再试') from exc
+    logging.getLogger(__name__).warning('行情缓存文件已损坏（%s），已改名为 %s，重新下载行情', exc, kept.name)
+
+
 def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None):
     """Validated bars. For ^HSI only, a repaired gap (_index_closes) returns a close-only frame.
 
     Such a frame is never stored as Yahoo OHLCV or reused in get_history.
+    A damaged cache file is set aside once and the prices are downloaded again.
     """
     if mode=='demo': return demo(ticker)
     if mode!='live': raise ValueError('Unknown data mode')
     if ticker not in set(universe().ticker)|{BENCHMARK}: raise ValueError('Ticker outside universe')
     expected=last_completed(now); db=DB if db_path is None else db_path
+    opened = _file_id(db)
+    try:
+        return _live_prices(ticker, refresh, expected, db)
+    except (sqlite3.Error, pd.errors.DatabaseError) as exc:
+        if not _is_damaged(exc): raise
+        _set_aside(db, opened, exc)
+    return _live_prices(ticker, refresh, expected, db)
+
+
+def _live_prices(ticker, refresh, expected, db):
     with closing(sqlite3.connect(db,timeout=15)) as conn, conn:
         _ensure_schema(conn)
         # A later snapshot can contain revised adjustment factors even in older rows.
