@@ -12,11 +12,12 @@ import pytest
 
 from edge.calendar import half_days, sessions
 from edge.data import demo
-from edge.strategy import Config, features, signals
+from edge.strategy import Config, clean, features, features_from_closes, signals
 
 HALF = frozenset(d.date() for d in half_days())
 
 
+@functools.cache                                   # the same prices come back thousands of times
 def exact(x):
     return F(repr(float(x)))
 
@@ -252,12 +253,13 @@ def path(rng, n=200, level=None, grid=True, start='2024-05-02', defects=True):
 
 
 BENCH = demo('^HSI').round(2)
+CLOSES = clean(BENCH).close
 # Wide limits: many more READY rows and other window lengths than the registered defaults give.
 WIDE = Config(breakout_window=10, volume_multiple=1.1, pullback_volume_ratio=1., zone_atr=1.5, max_age=20, min_stop_pct=.005, max_stop_pct=.12)
 
 
 def compare(f, cfg):
-    got, ref = signals(features(f, BENCH, cfg), cfg), Reference(f, BENCH.close, cfg)
+    got, ref = signals(features_from_closes(f, CLOSES, cfg), cfg), Reference(f, BENCH.close, cfg)
     return got, ref, differences(got, ref)
 
 

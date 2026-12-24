@@ -285,10 +285,14 @@ function record(side){const s=(D.research[planKey()]||{})[{LONG:'long',SHORT:'sh
 const caution=(side,text='不是买卖建议。')=>h('div',{class:'small',style:'margin-top:8px'},h('span',{class:'warn'},record(side)),' '+text);
 // The rule sets the target from the price really paid: 3 times the distance to the stop, up for a buy and down for a short.
 const aim=(paid,stop)=>paid+D.meta.plan.reward*(paid-stop);
+// Distance to the stop as a share of the close. One formula: from the rounded stop_pct, 5.048% came out as 5.1% in one sentence.
+const toStop=r=>Math.abs(r.stop-r.close)/r.close;
 
+// left_out: stocks that could not be scanned today. A position in one of them is still open.
+const followOf=t=>((D.stocks[t]||{}).follow||(D.left_out||{})[t]||[]).map(x=>({ticker:t,...x}));
 // Earlier signals of every stock: exits on the data date first, then missed entries, open positions, older exits.
-function earlier(){const rank=x=>x.exit_date===D.meta.data_date?0:x.status==='SKIPPED'?1:x.status==='HELD'?2:3;
- return Object.entries(D.stocks).flatMap(([t,s])=>(s.follow||[]).map(x=>({ticker:t,...x}))).sort((a,b)=>rank(a)-rank(b)||(b.entry_date||'').localeCompare(a.entry_date||''))}
+function earlier(){const rank=x=>x.exit_date===D.meta.data_date||overdue(x)?0:x.status==='SKIPPED'?1:x.status==='HELD'?2:3;
+ return [...Object.keys(D.stocks),...Object.keys(D.left_out||{})].flatMap(followOf).sort((a,b)=>rank(a)-rank(b)||(b.entry_date||'').localeCompare(a.entry_date||''))}
 // Old results still say "holding": what happened after the data date is not known here.
 const seenUntil=()=>planIsDated()?null:h('p',{class:'small warn'},`只算到 ${zhDay(D.meta.data_date)}收盘。之后有没有该离场的，这里还看不到。`);
 const nameAt=t=>nameOf([...D.rank,...noData()].find(r=>r.ticker===t)||{code:t});
@@ -301,14 +305,16 @@ function headline(){const rk=D.rank,ready=rk.filter(r=>r.state==='READY'),q=D.qu
  const readySet=new Set(ready.map(r=>r.ticker)),watchN=new Set(rk.filter(r=>r.state==='WATCH'&&!readySet.has(r.ticker)).map(r=>r.ticker)).size;
  const buy=ready.filter(r=>r.side==='LONG').length,sell=ready.length-buy;
  const v=(D.research[planKey()]||{}).verdict||{level:'none',title:'还没有成绩',plain:'暂无回测结论。'},bad=Object.keys(q.errors);
- const old=earlier(),exits=old.filter(x=>x.exit_date===D.meta.data_date),ending=old.filter(lastDay);
+ const old=earlier(),exits=old.filter(x=>x.exit_date===D.meta.data_date),ending=old.filter(lastDay),late=old.filter(overdue);
  const tile=(n,label,c)=>h('div',{class:'tile'},h('b',{class:n?c:'muted'},n),h('span',{},label));
  put($('headline'),
   D.meta.mode!=='live'?h('p',{class:'warn'},'⚠ 现在显示的是合成的假数据，不是真实行情，不能用来判断买卖。'):null,
   h('div',{class:'answer'},planIsDated()?'':zhDay(D.meta.data_date)+'：',ready.length?`${readySet.size} 只股票出现${buy&&sell?'买入或卖出':buy?'买入':'卖出'}信号`:'没有买入信号，也没有卖出信号'),
-  ready.length?null:h('p',{class:'muted'},noOpens()?`${zhDay(D.meta.data_date)}只开半天，数据源没有真实的开盘价，规则的最后一个条件没法判断，所以这天不会有新信号。下个交易日再看。`:'没有信号很正常，不用硬找。'),
+  ready.length?null:h('p',{class:'muted'},noOpens()?`${zhDay(D.meta.data_date)}只开半天，数据源没有真实的开盘价，规则的最后一个条件没法判断，所以这天不会有新信号。下个交易日再看。`:bad.length>=10?null:'没有信号很正常，不用硬找。'),
+  bad.length>=10?h('p',{},h('b',{class:'warn'},`今天只检查了 ${q.covered} 只，另外 ${bad.length} 只没法检查。`),'它们有没有信号，这里看不出来。原因在说明页。'):null,
   h('div',{class:'tiles'},tile(buy,'▲ 买入信号','up'),tile(sell,'▼ 卖出信号','down'),tile(watchN,'还在等','')),
   exits.length?h('p',{},h('b',{class:'warn'},'旧信号该离场了：'),exits.map(x=>`${nameAt(x.ticker)}（${EXIT[x.reason]||x.reason}）`).join('、')+'，看下面。'):null,
+  late.length?h('p',{},h('b',{class:'warn'},'下次有成交时，一开盘就该离场：'),late.map(x=>nameAt(x.ticker)).join('、')+`（已经拿满 ${D.meta.plan.days} 个交易日），看下面。`):null,
   ending.length?h('p',{},h('b',{class:'warn'},`${zhDay(nextDay())}${nextIsHalf()?'（只开半天）':''}收盘前该离场：`),ending.map(x=>nameAt(x.ticker)).join('、')+`（到时拿满 ${D.meta.plan.days} 个交易日），看下面。`):null,
   h('div',{class:'trust lvl-'+(v.level||'none')},h('b',{},'这套规则靠得住吗？'+v.title+'。'),h('p',{},v.plain),
    h('p',{},'所以信号只代表“值得点开研究”，不是叫你下单。'),h('p',{},h('a',{href:'#research'},'看完整战绩'),'　',h('a',{href:'#about'},'第一次用？先看说明'))),
@@ -317,9 +323,11 @@ function headline(){const rk=D.rank,ready=rk.filter(r=>r.state==='READY'),q=D.qu
 
 // The rule sells at the close of the last allowed day, and this page is only renewed after that close: say it the evening before.
 const lastDay=x=>x.status==='HELD'&&x.sessions===D.meta.plan.days-1;
+// Still open after the last allowed day: that day showed no trade, so the rule sells at the next real open.
+const overdue=x=>x.status==='HELD'&&x.sessions>=D.meta.plan.days;
 
 // Loss on the left and profit on the right for both directions.
-function ladder(stop,now,target){const at=Math.min(1,Math.max(0,(now-stop)/(target-stop)))*100,end=(name,v)=>h('div',{},name,h('br'),h('b',{},fmt(v)),' '+change(v/now-1));
+function ladder(stop,now,target){const at=Math.min(1,Math.max(0,(now-stop)/(target-stop)))*100,end=(name,v)=>h('div',{},name,h('br'),h('b',{},fmt(v)),' '+change((v-now)/now));
  return h('div',{class:'ladder',role:'img','aria-label':`止损 ${fmt(stop)}，现价 ${fmt(now)}，目标 ${fmt(target)}`},
   h('div',{class:'now'},h('span',{style:`left:clamp(3.4em,${at}%,calc(100% - 3.4em))`},'现价 ',h('b',{},fmt(now)))),
   h('div',{class:'rail'},h('i',{class:'lose',style:`width:calc(${at}% - 1px)`}),h('i',{class:'win'}),h('b',{style:`left:${at}%`})),
@@ -339,7 +347,7 @@ function planView(r){const L=r.side==='LONG',did=L?'买':'做空',at=L?'买入':
   h('dl',{class:'do'},
    row((planIsDated()?'什么时候':'原定何时')+did,`${zhDay(nextDay())}开盘。开盘价在 ${fmt(lo)} 到 ${fmt(hi)} 之间才${did}，超出就放弃。`,nextIsHalf()?h('div',{class:'muted small'},'那天只开半天，软件拿不到真实开盘价，战绩不算那天进场的。'):null),
    row(L?'什么时候卖':'什么时候买回',h('ol',{},
-    h('li',{},`${go} ${fmt(r.stop)}：`,term('止损',TIP.stop),`，约亏 ${pct(risk/c)}`),
+    h('li',{},`${go} ${fmt(r.stop)}：`,term('止损',TIP.stop),`，约亏 ${pct(toStop(r))}`),
     h('li',{},`${win} ${fmt(r.target)}：到`,term('目标',TIP.target),`，约赚 ${pct(gain/c)}（按 ${fmt(c)} ${at}算）`),
     h('li',{},`拿满 ${P.days} 个交易日：不管赚亏都离场`)),h('span',{class:'muted small'},`先碰到哪个算哪个。目标跟着你的${at}价变：${fmt(lo)} ${at}，目标是 ${fmt(aim(lo,r.stop))}；${fmt(hi)} ${at}，目标是 ${fmt(aim(hi,r.stop))}。`)),
    lot?row(did+'一手多少钱',`${lot.toLocaleString()} 股约 ${money(c*lot)}。止损约亏 ${money(risk*lot)}，到目标约赚 ${money(gain*lot)}（没算手续费）。`):null,
@@ -356,12 +364,13 @@ function signalCard(r){const k=streak(r),L=r.side==='LONG';
 // Earlier signals, as if every one had been followed by the rule (same simulation as the track record).
 function followRow(x,named){const L=x.side==='LONG',P=D.meta.plan,did=L?'买入':'做空',undo=L?'卖出':'买回',isNew=x.exit_date===D.meta.data_date;
  const title=x.status==='HELD'?'还拿着':x.status==='SKIPPED'?`没${did}`:isNew?`该${undo}了`:`${zhDay(x.exit_date)}已${undo}`;
- const text=x.status==='HELD'?`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}，已经第 ${x.sessions} 天（最多 ${P.days} 天）。${L?'跌到':'涨到'} ${fmt(x.stop)} 或${L?'涨到':'跌到'} ${fmt(x.target)} 就${undo}。`+(lastDay(x)?`都没碰到，${zhDay(nextDay())}${nextIsHalf()?'（只开半天）':''}收盘前也要${undo}，不管赚亏。`:'')
+ const text=x.status==='HELD'?`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}，已经第 ${x.sessions} 天（最多 ${P.days} 天）。`+(overdue(x)?`${zhDay(D.meta.data_date)}看不出有没有成交（停牌，或者只开半天），所以改成下次有成交时一开盘就${undo}，不管赚亏。`:`${L?'跌到':'涨到'} ${fmt(x.stop)} 或${L?'涨到':'跌到'} ${fmt(x.target)} 就${undo}。`)+(lastDay(x)?`都没碰到，${zhDay(nextDay())}${nextIsHalf()?'（只开半天）':''}收盘前也要${undo}，不管赚亏。`:'')
   :x.status==='SKIPPED'?`${zhDay(x.signal_date)}的${SIDE[x.side]}信号，${zhDay(x.entry_date)}没${did}：${AUDIT[x.reason]||x.reason}。`
   :`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}，${zhDay(x.exit_date)}${EXIT[x.reason]||x.reason}，按 ${fmt(x.exit)} ${undo}。`;
  return h('div',{class:'past'},h('div',{class:'line'},h('div',{},h('span',{class:L?'up':'down'},L?'▲ ':'▼ '),named?h('a',{href:link(x.ticker),style:'color:inherit'},h('b',{},nameAt(x.ticker)),h('span',{class:'cd'},x.ticker.replace('.HK',''))):h('b',{},SIDE[x.side]+'信号')),
    h('span',{},h('b',{class:isNew?'warn':''},title),x.ret==null?null:h('b',{class:x.ret>=0?'up':'down'},' '+change(x.ret)))),
   h('div',{class:'small muted',style:'margin-top:3px'},text))}
+const pastCard=rows=>rows.length?h('div',{class:'card'},h('h2',{},'之前的信号，现在怎么样了？'),seenUntil(),rows.map(x=>followRow(x,false)),caution(null,'这是规则的记录，不是买卖建议。')):null;
 function follow(){const all=earlier();$('follow').style.display=all.length?'':'none';
  put($('follow'),h('h2',{},'之前的信号，现在怎么样了？'),h('p',{class:'small muted'},'假设每次都照规则做：信号出现后，下个交易日开盘进场。已离场的扣了手续费，只留最近 5 个交易日的。'),seenUntil(),all.map(x=>followRow(x,true)),caution(null,'这是规则的记录，不是买卖建议。'))}
 
@@ -445,16 +454,16 @@ function story(r){const L=r.side==='LONG',w=waiting(r),miss=ks=>ks.filter(g=>r.g
   li(true,L?'放量突破':'放量跌破',`${zhDay(r.break_date)}成交量是平时的 ${fmt(r.rvol,1)} 倍，收盘${L?'涨破':'跌破'} ${fmt(r.anchor)}（之前 20 天的最${L?'高':'低'}价）。通常说明${L?'买':'卖'}的人突然变多。`),
   li(!w&&!back.length,L?'缩量回落':'缩量反弹',w?`还早：规则要先等 3 天，看${L?'回落':'反弹'}后站不站得住。`:back.length?lack(back):`价格回到${L?'突破':'跌破'}价和均线附近，最近 3 天的成交量平均只有${L?'突破':'跌破'}那天的 ${pct(r.quiet,0)}。通常说明${L?'急着卖':'抢着买'}的人不多。`),
   li(!w&&!turn.length,L?'重新转强':'重新转弱',w?'等上一步完成再看。':turn.length?(lastEst(D.stocks[r.ticker])?`${zhDay(D.meta.data_date)}只开半天，没有真实的开盘价，没法判断。`:'还没有。')+`要等一天${L?'收涨，而且收盘高于开盘':'收跌，而且收盘低于开盘'}。`:`${zhDay(D.meta.data_date)}收${L?'涨':'跌'}，收盘${L?'高':'低'}于开盘。`),
-  li(!w&&!rest.length,'大方向和风险',w?'等上面几步完成再检查。':rest.length?lack(rest):`20 日均线往${L?'上':'下'}走，近 20 天比恒指${more(r.rs20)}，止损距离 ${pct(r.stop_pct)}，合适。`))}
+  li(!w&&!rest.length,'大方向和风险',w?'等上面几步完成再检查。':rest.length?lack(rest):`20 日均线往${L?'上':'下'}走，近 20 天比恒指${more(r.rs20)}，止损距离 ${pct(toStop(r))}，合适。`))}
 function checks(r){const L=r.side==='LONG';return h('details',{class:'small'},h('summary',{},`逐条看 ${TOTAL} 项条件`),h('ul',{class:'checks'},Object.entries(CHECK).map(([g,t])=>r.gates.includes(g)?h('li',{class:'no'},t[L?2:3],h('span',{class:'muted'},'：'+(D.gates_zh[g]||g))):h('li',{},t[L?0:1]))),h('p',{class:'muted'},term('分数',TIP.score),` ${r.score}/100。新闻、财报和券商能不能做空，都没有检查。`))}
 
 function stock(keep){const t=S.ticker||(D.rank.find(r=>r.state==='READY')||D.rank.find(r=>r.state==='WATCH')||D.rank[0]||{}).ticker;S.ticker=t;
  const rank={READY:0,WATCH:1,NO_SETUP:2},rows=D.rank.filter(x=>x.ticker===t).sort((a,b)=>rank[a.state]-rank[b.state]||b.score-a.score);
  const r=rows[0],st=D.stocks[t],show=on=>['chartCard','sizer','history','sigCard'].forEach(id=>$(id).style.display=on?'':'none');
  $('stockSearch').value='';put($('stockMiss'));
- if(!r||!st){const why=t&&D.quality.errors[t];put($('stockHead'),h('p',{class:'muted'},why?`${(D.quality.error_names||{})[t]||t}这次没法检查：${why}`:'没有这只股票的数据。只收录恒生指数的 95 只成分股。'));put($('setup'));show(false);return}
+ if(!r||!st){const why=t&&D.quality.errors[t];put($('stockHead'),h('p',{class:'muted'},why?`${(D.quality.error_names||{})[t]||t}这次没法检查：${why}`:'没有这只股票的数据。只收录恒生指数的 95 只成分股。'));put($('setup'),pastCard(followOf(t)));show(false);return}
  show(true);
- const b=st.bars,i=b.c.length-1,held=(st.follow||[]).map(x=>({ticker:t,...x})),open=held.find(x=>x.status==='HELD');
+ const b=st.bars,i=b.c.length-1,held=followOf(t),open=held.find(x=>x.status==='HELD');
  put($('stockHead'),h('div',{class:'line'},h('div',{},h('span',{class:'nm'},nameOf(r)),h('span',{class:'cd'},r.code+' · '+r.sector)),h('span',{class:'px'},fmt(b.raw[i]),i?h('span',{class:'small '+(b.c[i]>=b.c[i-1]?'up':'down')},' '+change(b.c[i]/b.c[i-1]-1)):null)),
   h('div',{class:'small muted'},`近 20 天比恒指${more(r.rs20)} · 一手 ${r.board_lot??'—'} 股`,r.name_hk&&r.name_hk!==r.name?` · 港交所名称 ${r.name_hk}`:null,r.short_designated==='Y'?[' · ',term('可以做空',TIP.short)]:null));
  put($('setup'),rows.map(r=>{const L=r.side==='LONG';
@@ -463,7 +472,7 @@ function stock(keep){const t=S.ticker||(D.rank.find(r=>r.state==='READY')||D.ran
   return h('div',{class:'card lvl-'+(r.state==='READY'?(L?'good':'bad'):'mixed')},h('div',{class:'line'},sigBadge(r),h('span',{class:'small muted'},waiting(r)?`刚${L?'突破':'跌破'}`:r.gates.length?`满足 ${TOTAL-r.gates.length} / ${TOTAL} 项`:`${TOTAL} 项全部满足`)),
    r.state==='READY'?planView(r):h('p',{class:'plain'},`还没有${SIDE[r.side]}信号，先不用动。`,need(r)+'。'),
    h('h3',{},r.state==='READY'?'为什么有信号？':'走到哪一步了？'),story(r),waiting(r)?null:checks(r))}),
-  held.length?h('div',{class:'card'},h('h2',{},'之前的信号，现在怎么样了？'),seenUntil(),held.map(x=>followRow(x,false)),caution(null,'这是规则的记录，不是买卖建议。')):null);
+  pastCard(held));
  const mark=r.side==='LONG'?'突破价':'跌破价';
  spanChips();drawChart(st,r.state==='READY'?[['参考目标',r.target],[mark,r.anchor],['止损',r.stop]]:open?[['目标',open.target],['进场价',open.entry],['止损',open.stop]]:r.state==='WATCH'?[[mark,r.anchor]]:[]);
  priceTable(b);if(!(keep&&typed))sizer(r,st);pastTrades(st);rawRecords(st)}
@@ -491,14 +500,16 @@ function positionEstimate(E,R,P,X,L,feeBps,slipBps){
  return {units:Math.max(0,units),per,entryFill,side};
 }
 let typed=false;   // the reader has put own prices into the calculator: the market opening must not wipe them (it is when they are typed)
-function sizer(r,st){typed=false;const box=$('sizer');const entry0=planIsDated()?st.bars.raw[st.bars.raw.length-1]:null;const stop0=planIsDated()&&r.state==='READY'&&r.stop&&r.close&&entry0>0? r.stop*entry0/r.close:null;
- const eq=h('input',{type:'number',inputmode:'decimal',value:S.equity||100000,min:1}),rk=h('input',{type:'number',inputmode:'decimal',value:S.risk||0.3,step:0.05,min:0.01,max:5}),en=h('input',{type:'number',inputmode:'decimal',value:entry0??'',step:'any'}),sp=h('input',{type:'number',inputmode:'decimal',value:stop0==null?'':+stop0.toFixed(3),step:'any',placeholder:'先定一个止损价'}),lot=h('input',{type:'number',inputmode:'numeric',value:r.board_lot??'',min:1,step:1}),out=h('div',{class:'plain',style:'margin-top:10px'});
+function sizer(r,st){typed=false;const box=$('sizer');const n=st.bars.c.length-1,same=st.bars.raw[n]===st.bars.c[n];   // no dividend since: these are the prices of the plan
+ const entry0=planIsDated()?same?r.close:st.bars.raw[n]:null;
+ const stop0=planIsDated()&&r.state==='READY'&&r.stop&&r.close&&entry0>0?+(r.stop*entry0/r.close).toFixed(3):null;
+ const eq=h('input',{type:'number',inputmode:'decimal',value:S.equity||100000,min:1}),rk=h('input',{type:'number',inputmode:'decimal',value:S.risk||0.3,step:0.05,min:0.01,max:5}),en=h('input',{type:'number',inputmode:'decimal',value:entry0??'',step:'any'}),sp=h('input',{type:'number',inputmode:'decimal',value:stop0??'',step:'any',placeholder:'先定一个止损价'}),lot=h('input',{type:'number',inputmode:'numeric',value:r.board_lot??'',min:1,step:1}),out=h('div',{class:'plain',style:'margin-top:10px'});
  const calc=()=>{const E=+eq.value,R=+rk.value/100,P=+en.value,X=+sp.value,L=+lot.value;
   if(E>0&&R>=.0001&&R<=.05){S.equity=E;S.risk=+rk.value;save()}   // also before a stop is filled in: a new version may reload the page
   if(!sp.value){put(out,h('span',{class:'muted'},'填上止损价，就能算出最多买几手。'));return}
   const z=R>=.0001&&R<=.05?positionEstimate(E,R,P,X,L,D.meta.costs.fee_bps,D.meta.costs.slippage_bps):null;
   if(!z){put(out,h('span',{class:'warn'},'数字不对：价格和本金要大于 0，最多亏填 0.01–5，进场价不能等于止损价，每手股数要是整数。'));return}
-  const {units,per,entryFill,side}=z,cap=E*R,one=per*L,goal=aim(P,X);
+  const {units,per,entryFill,side}=z,cap=E*R,one=per*L,goal=same&&P===entry0&&X===stop0?r.target:aim(P,X);   // the plan's own trade keeps its target to the cent
   put(out,units>0?h('span',{},side===1?'最多买 ':'最多做空 ',h('b',{},`${units/L} 手（${units.toLocaleString()} 股）`),`，约 ${money(units*entryFill)}。打到止损约亏 ${money(units*per)}（含手续费），不超过你定的 ${money(cap)}。`)
    :h('span',{class:'warn'},one>cap?`一手打到止损就约亏 ${money(one)}，超过你定的 ${money(cap)}。买不了就放过，不要为了买而多冒险。`:`本金不够买一手（一手约 ${money(entryFill*L)}）。`),
    goal>0?h('div',{class:'small muted',style:'margin-top:6px'},`照规则，${fmt(P)} ${side===1?'买入':'做空'}的目标价是 ${fmt(goal)}。把实际成交价填进“进场价”，目标会跟着变。`):null)};

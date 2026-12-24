@@ -23,6 +23,7 @@ class Scan:
     index_repairs:dict=field(default_factory=dict)  # session -> source of an HSI close Yahoo left blank
     no_volume:list=field(default_factory=list)  # latest bar shows no trade (volume 0; on a half-day also an unchanged close)
     official:dict=field(default_factory=dict)  # latest bars against HKEX's daily report: checked, differ, unread
+    left_out:dict=field(default_factory=dict)  # features of stocks with a reason in errors: not scanned, but a position in them stays open
 
     @property
     def source(self):
@@ -114,7 +115,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
         raise StaleDataError(f'^HSI：{date.date()} 的收盘和前一个交易日完全相同，像是占位数据，不当作最新行情')
     quotes,unread=official_quotes(date,bench.close,u) if default_loader and mode=='live' else ({},None)
     official=dict(checked=0,differ={},unread=unread) if default_loader and mode=='live' else {}
-    fs={}; ss={}; errors={}; stale=[]; failed=[]; rows=[]; no_volume=[]; full_day=date not in half_days()
+    fs={}; ss={}; errors={}; stale=[]; failed=[]; rows=[]; no_volume=[]; left_out={}; full_day=date not in half_days()
     for i,t in enumerate(selected):
         try:
             # Missing data and ordinary exclusions are different release conditions.
@@ -140,7 +141,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
                 raise StaleDataError(f'{t}：清洗后无可用行情')
             reason=exclusion_reason(f,date,bench.index)
             if reason:
-                errors[t]=reason
+                errors[t]=reason; left_out[t]=f
                 continue
             s=signals(f,cfg)
             latest=s.loc[s.date.eq(date)]
@@ -160,4 +161,4 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
             if progress: progress((i+1)/len(selected))
     rank=pd.DataFrame(rows) if rows else pd.DataFrame(columns=['ticker','date','side','score','state','close','catalyst','failed_gates'])
     rank=rank.merge(u,on='ticker').assign(data_mode=mode,short_availability='UNVERIFIED').sort_values(['score','ticker','side'],ascending=[False,True,True]).reset_index(drop=True)
-    return Scan(mode,date,selected,fs,ss,errors,rank,sector_context(fs,u,date),stale,failed,repairs,no_volume,official)
+    return Scan(mode,date,selected,fs,ss,errors,rank,sector_context(fs,u,date),stale,failed,repairs,no_volume,official,left_out)

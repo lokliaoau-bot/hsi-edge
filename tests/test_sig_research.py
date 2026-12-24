@@ -42,13 +42,19 @@ def scan():
 
 @pytest.mark.parametrize('horizon,reward', [(5, 3.), (20, 5.)])
 def test_pooled_equals_a_calculation_by_hand(scan, horizon, reward, monkeypatch):
-    real, calls, reps = research.simulate, [], 4
+    real, bars, frames, calls, reps = research.run_order, research.session_bars, {}, [], 4
 
-    def spy(f, sig, cfg, h, **kw):
-        out = real(f, sig, cfg, h, **kw)
-        calls.append((f, sig, cfg, h, kw, out))
+    def spy(bar_at, cal, j, side, close, stop, cfg, h, **kw):
+        out = real(bar_at, cal, j, side, close, stop, cfg, h, **kw)
+        calls.append((frames[bar_at], cal[j - 1], side, close, stop, cfg, h, kw, out))
         return out
-    monkeypatch.setattr(research, 'simulate', spy)
+
+    def remember(f, cal):
+        bar_at = bars(f, cal)
+        frames[bar_at] = f
+        return bar_at
+    monkeypatch.setattr(research, 'session_bars', remember)
+    monkeypatch.setattr(research, 'run_order', spy)
     res, cfg = research.pooled(scan, horizon, reward, reps), replace(Config(), reward_r=reward)
     trades = []
     for t, f in scan.features.items():
@@ -59,14 +65,16 @@ def test_pooled_equals_a_calculation_by_hand(scan, horizon, reward, monkeypatch)
     assert res['all']['win_rate'] == pytest.approx(sum(w['r'] > 0 for w in trades) / len(trades))
 
     # Every random entry belongs to one trade: same stock, side, stop % at the fill, target, horizon and costs.
-    draws, pairs = iter(calls[2 * len(scan.features):]), []
+    draws, pairs = iter(calls), []
     for w in trades:
         got, side = [], 1 if w['side'] == 'LONG' else -1
         while len(got) < reps:
-            f, sig, used, h, kw, out = next(draws)
-            assert f is w['f'] and sig.side.item() == w['side'] and used == cfg and h == horizon
-            assert {k: kw[k] for k in research.COSTS} == research.COSTS
-            done, audit = replay(f, orders(sig), cfg, horizon, **COSTS)
+            f, day, way, close, stop, used, h, kw, (status, reason, trade) = next(draws)
+            assert f is w['f'] and way == side and used == cfg and h == horizon and kw == research.COSTS
+            done, audit = replay(f, [(day, w['side'], close, stop)], cfg, horizon, **COSTS)
+            known = dict(signal_date=day, side=w['side'])
+            out = pd.DataFrame([dict(known, **trade)] if status == 'CLOSED' else [])
+            out.attrs['audit'] = pd.DataFrame([dict(known, status=status, reason=reason)])
             assert not replay_differences(out, done, audit)
             if done:
                 c = done[0]

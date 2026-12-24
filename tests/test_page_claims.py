@@ -1,12 +1,18 @@
 """Sentences on the phone page checked against what the rule really did, on synthetic prices."""
+import json
+import re
 from dataclasses import replace
 
+import numpy as np
+import pandas as pd
 import pytest
 
 import build_site
+from edge import calendar, scanner
 from edge.backtest import simulate
-from edge.data import universe
-from edge.research import COSTS
+from edge.calendar import sessions
+from edge.data import get_prices, universe
+from edge.research import COSTS, verdict
 from edge.scanner import scan_market as real_scan
 from edge.strategy import Config
 from test_phone_page import candidate, demo, live, phone  # noqa: F401  (fixtures)
@@ -105,3 +111,87 @@ def test_last_day_of_a_position_is_announced_the_evening_before(live, phone):
         assert (when + '该离场：腾讯控股（到时拿满 20 个交易日）' in head) is (n == 20)
         assert all((f'都没碰到，{when}也要卖出，不管赚亏' in t) is (n == 20) for t in lists)
         assert rows[0]['status'] == ('HELD' if n <= 20 else 'CLOSED') and (n != 21 or (rows[0]['reason'], rows[0]['exit_date']) == ('TIME', today))
+
+
+def test_win_rate_and_money_are_the_same_whole_numbers_in_every_sentence(live, phone):
+    """90 wins in 400 trades were 22 of 100 in the verdict and 23 of 100 in the record below it."""
+    cases = [(n, k / n, mean) for n in (40, 200, 360, 400, 1000) for k in range(1, n)
+             for mean in (-.2225, .0625, -1.0005, -.22249996) if k * 200 % n == 0 and k * 100 % n]
+    assert len(cases) > 1000
+    shown = []
+    for n, win, mean in cases:
+        stat = dict(n=n, mean=mean, t=-3. if mean < 0 else 1., win_rate=win)
+        plain = verdict({'all': stat, 'signal_minus_random': dict(n=n, mean=-.07, t=-1.)})['plain']
+        shown.append([build_site.clean_json(stat), [int(x.replace(',', '')) for x in re.search(r'约有 (\d+) 次.*每次. ([\d,]+) 港元', plain).groups()]])
+    got = phone(live, f"""return {json.dumps([s for s, _ in shown])}.map(s=>{{D.research.h20_r3.all=s;pooledView();
+        return[record(null).match(/约 (\\d+) 次.*每次. ([\\d,]+) 港元/).slice(1).map(x=>+x.replace(',','')),withClass('pooled','tile').slice(1).map(x=>Math.abs(parseInt(x.kids[0].textContent.replace('−','-'))))]}})""")
+    assert got == [[whole, whole] for _, whole in shown]
+
+
+def test_one_signal_has_one_loss_and_one_target(live, phone):
+    """The same trade read "约亏 5.0%" and "止损距离 5.1%", and its target was a cent off in the calculator and in the raw records."""
+    rng, f, cases = np.random.default_rng(1), get_prices('0700.HK'), []
+    f = f.assign(ma10=f.close, ma20=f.close, ma50=f.close, est_bar=False, est_uncertain=False).tail(200)
+    for _ in range(12):
+        side, close = np.where(rng.random(30) < .5, 1, -1), np.exp(rng.uniform(np.log(2), np.log(600), 30)).round(2)
+        stop = close * (1 - side * rng.uniform(.015, .06, 30))
+        sig = pd.DataFrame(dict(date=f.index[-30:], side=np.where(side == 1, 'LONG', 'SHORT'), state='WATCH', score=90, close=close, stop=stop,
+                                target=close + side * 3 * abs(close - stop), stop_pct=side * (close - stop) / close, failed_gates=''))
+        for r, record in zip(sig.itertuples(), build_site.stock_payload(f, sig)['signals'], strict=True):
+            row = {k: build_site.num(getattr(r, k)) for k in ('close', 'stop', 'target', 'stop_pct')}      # as in build()
+            cases.append([dict(row, side=r.side, open_range=build_site.open_range(r.close, r.stop, r.side)), record])
+    got = phone(live, f"""go('#stock-0700');const st=D.stocks['0700.HK'],b=st.bars,n=b.c.length-1,find=(id,x)=>[...seen(id).matchAll(x)].map(m=>m[1]);
+        return {json.dumps(cases)}.map(([row,record])=>{{Object.assign(D.rank[0],row);b.raw[n]=b.c[n]=row.close;st.signals=[record];stock();
+         const cells=$('sigTable').all(e=>e.tag==='td').map(e=>e.textContent),ends=withClass('setup','ends')[0].kids.map(e=>e.kids);
+         return[find('setup',/(?:约亏|止损距离) ([\\d.]+%)/g).concat(ends[0][3].textContent.slice(2)),[ends[0][2].textContent,cells[4]],
+          find('setup',/[跌涨]到 ([\\d.]+)：到目标/g).concat(find('sizer',/目标价是 ([\\d.]+)/g),ends[1][2].textContent,cells[5])]}})""")
+    for (row, _), (losses, stops, targets) in zip(cases, got, strict=True):
+        assert len(losses) == 3 and len(set(losses)) == 1, (row, losses)
+        assert len(set(stops)) == 1, (row, stops)
+        assert len(targets) == 4 and len(set(targets)) == 1, (row, targets)
+
+
+@pytest.mark.parametrize('half_day', [True, False])         # no trade that day: a half-day at the old price, or a suspension
+def test_open_position_stays_when_its_last_day_showed_no_trade(phone, monkeypatch, half_day):
+    """A stock without a confirmed trade is left out of the scan, and on that evening the page forgot the open position,
+    although the evening before it had promised an exit. The rule sells at the next real open."""
+    ticker, before, day, after = '9901.HK', *sessions('2026-01-09', '2026-01-13')      # day: 20th session of a real position
+    for module in (calendar, scanner, build_site):
+        monkeypatch.setattr(module, 'half_days', lambda: pd.DatetimeIndex([day] if half_day else []))
+
+    def page(today):
+        def bars_until(t, mode, refresh):
+            f = get_prices(t).loc[:today]
+            if t == ticker:
+                f.loc[day:day, ['open', 'high', 'low', 'close']] = f.close[before]
+                f.loc[day:day, 'volume'] = 0
+            return f
+        monkeypatch.setattr(build_site, 'scan_market', lambda mode, refresh=False: real_scan(mode, [ticker, '0700.HK'], loader=bars_until))
+        payload = build_site.build('live', False, 0)
+        assert (ticker in payload['stocks']) is (today == before or half_day and today == after)
+        got = phone(payload, f"go('#stock-{ticker[:4]}');return[seen('headline'),seen('follow'),seen('setup')]", now=str(today.date()) + 'T12:00:00Z')
+        rows = {**{t: s['follow'] for t, s in payload['stocks'].items()}, **payload.get('left_out', {})}
+        return rows.get(ticker, [{}])[0], *got
+
+    row, headline, first_page, stock_page = page(before)
+    assert row['sessions'] == 19 and '收盘前该离场：' in headline
+    row, headline, first_page, stock_page = page(day)
+    assert (row.get('status'), row.get('sessions')) == ('HELD', 20)
+    assert '下次有成交时，一开盘就该离场：' in headline and '收盘前该离场：' not in headline
+    for text in (first_page, stock_page):
+        assert '还拿着' in text and '所以改成下次有成交时一开盘就' in text and '不是买卖建议' in text and '照这套规则' in text
+    row, headline, first_page, stock_page = page(after)     # what the rule then does; a suspension keeps the stock out for 61 sessions
+    assert (row['status'], row['reason'], row['exit_date']) == ('CLOSED', 'DEFERRED_TIME', str(after.date()))
+    assert row['exit'] == build_site.num(get_prices(ticker).open[after], 3)
+    assert '旧信号该离场了：' in headline and '拿满天数（停牌后）' in first_page and '拿满天数（停牌后）' in stock_page
+
+
+@pytest.mark.parametrize('missing, warned', [(9, False), (10, True)])
+def test_many_unchecked_stocks_are_said_before_no_signal_is_normal(live, phone, missing, warned):
+    """60 stocks without yesterday's bar: the page said "no signals, that is normal", with the 60 in small grey print."""
+    for r in live['rank']:
+        r.update(state='NO_SETUP')
+    live['quality'].update(covered=95 - missing, errors={f'{i:04d}.HK': '近 61 个交易日缺 1 天行情' for i in range(1, missing + 1)})
+    text = phone(live, "return seen('headline')")
+    assert (f'今天只检查了 {95 - missing} 只，另外 {missing} 只没法检查' in text) == warned
+    assert ('没有信号很正常' in text) != warned

@@ -9,6 +9,7 @@ from .calendar import sessions
 
 COLS=['signal_date','entry_date','exit_date','side','score','entry','stop','target','exit','reason','net_r','net_return','days']
 AUDIT=['signal_date','side','status','reason','entry_date']
+MAX_GAP_PCT=.03   # an open further than this from the signal close is not filled
 
 def _number(v):
     return isinstance(v, Real) and not isinstance(v, (bool, np.bool_))
@@ -30,8 +31,8 @@ def _valid_bar(bar):
                 and h>=max(o,l,c) and l<=min(o,h,c))
 
 
-def _bars(f, cal, trail):
-    """bar(k) = the fields of session cal[k] that simulate() reads, or None without a bar that day.
+def session_bars(f, cal, trail=None):
+    """bar(k) = the fields of session cal[k] that run_order() reads, or None without a bar that day.
 
     Plain arrays instead of f.loc[day]: building a pandas row for every bar took most of the run time."""
     fields=[(c,f[c].to_numpy()) for c in ('open','high','low','close','volume','est_bar','est_uncertain',trail) if c in f.columns]
@@ -39,7 +40,7 @@ def _bars(f, cal, trail):
     return lambda k: {c:v[at[k]] for c,v in fields} if at[k]>=0 else None
 
 
-def entry_range(close, stop, side, cfg=Config(), slippage_bps=10., max_gap_pct=.03):
+def entry_range(close, stop, side, cfg=Config(), slippage_bps=10., max_gap_pct=MAX_GAP_PCT):
     """(low, high): the next opens that simulate() fills after a signal; it skips any other open.
 
     The gap from the signal close and the stop distance from the fill both limit it. side: 1 long, -1 short."""
@@ -50,7 +51,71 @@ def entry_range(close, stop, side, cfg=Config(), slippage_bps=10., max_gap_pct=.
 
 EXIT_RULES=('fixed','ma10','ma20')
 
-def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., annual_carry=0.05, max_gap_pct=.03, start=None, session_index=None, exit_rule='fixed'):
+def run_order(bar_at, cal, j, side, close, stop, cfg, horizon, *, fee_bps, slippage_bps, annual_carry, max_gap_pct=MAX_GAP_PCT, trail=None):
+    """One order for session cal[j], from the fill to the exit: (status, reason, trade). side: 1 long, -1 short.
+
+    trade: the finished trade (CLOSED), the position still held on the last bar (END_OF_DATA), otherwise None.
+    The rules are in the docstring of simulate(). No tables here, so that thousands of random entries stay cheap."""
+    bar=bar_at(j)
+    if bar is None: return 'SKIPPED','MISSING_ENTRY_BAR',None
+    if not _valid_bar(bar): return 'SKIPPED','INVALID_ENTRY_BAR',None
+    raw=float(bar['open']); slip=slippage_bps/10000
+    if bar['volume']<=0: return 'SKIPPED','SUSPENDED_ENTRY',None
+    # Repaired half-day placeholder: the real open is unknown, so no fill is assumed.
+    if bar.get('est_bar',False) or bar.get('est_uncertain',False):
+        return 'SKIPPED','ESTIMATED_ENTRY_BAR',None
+    try:
+        if any(isinstance(p, (bool, np.bool_)) for p in (close, stop)):
+            raise ValueError('boolean price')
+        close, stop = float(close), float(stop)
+    except (TypeError, ValueError, OverflowError):
+        return 'SKIPPED','INVALID_PRICE',None
+    if not np.isfinite([raw,close,stop]).all() or min(raw,close,stop)<=0: return 'SKIPPED','INVALID_PRICE',None
+    if not inside_band(abs(raw/close-1),0,max_gap_pct): return 'SKIPPED','ENTRY_GAP',None
+    entry=raw*(1+side*slip); risk=side*(entry-stop)
+    if not inside_band(risk/entry,cfg.min_stop_pct,cfg.max_stop_pct): return 'SKIPPED','STOP_DISTANCE',None
+    target=entry+side*cfg.reward_r*risk if trail is None else np.nan   # trend exits have no target
+    if trail is None and (not np.isfinite(target) or target<=0): return 'SKIPPED','INVALID_TARGET',None
+    expiry=j+horizon-1; exit_raw=None; reason='END_OF_DATA'; trend_exit=False
+    for k in range(j,len(cal)):
+        bar=bar_at(k)
+        if bar is None: reason='MISSING_HELD_BAR'; break
+        if not _valid_bar(bar): reason='INVALID_HELD_BAR'; break
+        if bar['volume']<=0: continue
+        # Unchanged half-day bar may be a suspension: assume no exit that day (as for volume 0).
+        if bool(bar.get('est_uncertain',False)): continue
+        # Estimated half-day bar: only the close is real; never trade on the estimated range.
+        # H07 (same convention as Codex PR #14): a queued trend exit, or a deferred time exit, needs a real
+        # opening print; an estimated half-day bar has none, so the trade stays unresolved instead of
+        # assuming a price.
+        if trail is not None and bool(bar.get('est_bar',False)) and (trend_exit or k>expiry): reason='UNKNOWN_TREND_EXIT_OPEN'; break
+        o,h,l,c=(bar[x] for x in ('open','high','low','close'))
+        if bool(bar.get('est_bar',False)): o=h=l=c
+        if side*(o-stop)<=0: exit_raw=o; reason='STOP_GAP'; break
+        if trend_exit: exit_raw=o; reason='TREND'; break
+        if side*(o-target)>=0: exit_raw=target; reason='TARGET'; break
+        if k>expiry: exit_raw=o; reason='DEFERRED_TIME'; break
+        stop_hit=l<=stop if side==1 else h>=stop
+        target_hit=h>=target if side==1 else l<=target
+        if stop_hit: exit_raw=stop; reason='STOP'; break
+        if target_hit: exit_raw=target; reason='TARGET'; break
+        if k==expiry: exit_raw=c; reason='TIME'; break
+        if trail is not None:
+            try: ma=float(bar[trail])
+            except (TypeError, ValueError, OverflowError): ma=np.nan   # pd.NA, text: not a usable MA
+            if not np.isfinite(ma) or ma<=0: reason='INVALID_TREND_MA'; break
+            if side*(c-ma)<0: trend_exit=True
+    if exit_raw is None:
+        held=dict(entry=entry,stop=stop,target=target,sessions=len(cal)-j) if reason=='END_OF_DATA' else None
+        return 'UNRESOLVED',reason,held
+    exit_price=exit_raw*(1-side*slip); entry_date=cal[j]; exit_date=cal[k]
+    days=(exit_date-entry_date).days+1
+    cost=(entry+exit_price)*fee_bps/10000+entry*annual_carry*days/365
+    pnl=side*(exit_price-entry)-cost
+    return 'CLOSED',reason,dict(entry_date=entry_date,exit_date=exit_date,entry=entry,stop=stop,target=target,exit=exit_price,reason=reason,net_r=pnl/risk,net_return=pnl/entry,days=days)
+
+
+def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., annual_carry=0.05, max_gap_pct=MAX_GAP_PCT, start=None, session_index=None, exit_rule='fixed'):
     """T+1 scheduled session; audit every READY. Missing in-position bar blocks subsequent trades.
     Known zero volume is suspension: do not fill; expiry queues next tradable open.
     Unresolved trades are not counted as completed, never silently discarded.
@@ -63,7 +128,7 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
     A queued trend exit falling on an estimated half-day bar (no real open), or a missing/invalid MA,
     leaves the trade UNRESOLVED (UNKNOWN_TREND_EXIT_OPEN / INVALID_TREND_MA) rather than assuming a price.
     """
-    vals=[fee_bps,slippage_bps,annual_carry,max_gap_pct]
+    execution=dict(fee_bps=fee_bps,slippage_bps=slippage_bps,annual_carry=annual_carry,max_gap_pct=max_gap_pct); vals=list(execution.values())
     if exit_rule not in EXIT_RULES: raise ValueError(f'Unknown exit rule: {exit_rule}')
     trail=None if exit_rule=='fixed' else exit_rule
     if trail and trail not in f.columns: raise ValueError(f'{trail} column required for exit rule {exit_rule}')
@@ -78,7 +143,7 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
         if ready.duplicated(['date','side']).any():
             raise ValueError('duplicate READY within one instrument')
         ready = ready.sort_values(['date','score'], ascending=[True,False])
-    bar_at=_bars(f,cal,trail)
+    bar_at=session_bars(f,cal,trail)
     for d,label,score,close,stop in zip(ready.date,ready.side,ready.score,ready.close,ready.stop):
         d=pd.Timestamp(d); side={'LONG':1,'SHORT':-1}.get(label)
         def record(status,reason,entry_date=pd.NaT):
@@ -90,67 +155,12 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
         if j>=len(cal): record('PENDING','AWAITING_NEXT_SESSION'); continue
         entry_date=cal[j]
         if entry_date<=free_at: record('SKIPPED','OVERLAP',entry_date); continue
-        bar=bar_at(j)
-        if bar is None: record('SKIPPED','MISSING_ENTRY_BAR',entry_date); continue
-        if not _valid_bar(bar): record('SKIPPED','INVALID_ENTRY_BAR',entry_date); continue
-        raw=float(bar['open']); slip=slippage_bps/10000
-        if bar['volume']<=0: record('SKIPPED','SUSPENDED_ENTRY',entry_date); continue
-        # Repaired half-day placeholder: the real open is unknown, so no fill is assumed.
-        if bar.get('est_bar',False) or bar.get('est_uncertain',False):
-            record('SKIPPED','ESTIMATED_ENTRY_BAR',entry_date)
-            continue
-        try:
-            if any(isinstance(p, (bool, np.bool_)) for p in (close, stop)):
-                raise ValueError('boolean price')
-            close, stop = float(close), float(stop)
-        except (TypeError, ValueError, OverflowError):
-            record('SKIPPED','INVALID_PRICE',entry_date)
-            continue
-        if not np.isfinite([raw,close,stop]).all() or min(raw,close,stop)<=0: record('SKIPPED','INVALID_PRICE',entry_date); continue
-        if not inside_band(abs(raw/close-1),0,max_gap_pct): record('SKIPPED','ENTRY_GAP',entry_date); continue
-        entry=raw*(1+side*slip); risk=side*(entry-stop)
-        if not inside_band(risk/entry,cfg.min_stop_pct,cfg.max_stop_pct): record('SKIPPED','STOP_DISTANCE',entry_date); continue
-        target=entry+side*cfg.reward_r*risk if trail is None else np.nan   # trend exits have no target
-        if trail is None and (not np.isfinite(target) or target<=0): record('SKIPPED','INVALID_TARGET',entry_date); continue
-        expiry=j+horizon-1; exit_raw=None; reason='END_OF_DATA'; trend_exit=False
-        for k in range(j,len(cal)):
-            bar=bar_at(k)
-            if bar is None: reason='MISSING_HELD_BAR'; break
-            if not _valid_bar(bar): reason='INVALID_HELD_BAR'; break
-            if bar['volume']<=0: continue
-            # Unchanged half-day bar may be a suspension: assume no exit that day (as for volume 0).
-            if bool(bar.get('est_uncertain',False)): continue
-            # Estimated half-day bar: only the close is real; never trade on the estimated range.
-            # H07 (same convention as Codex PR #14): a queued trend exit, or a deferred time exit, needs a real
-            # opening print; an estimated half-day bar has none, so the trade stays unresolved instead of
-            # assuming a price.
-            if trail is not None and bool(bar.get('est_bar',False)) and (trend_exit or k>expiry): reason='UNKNOWN_TREND_EXIT_OPEN'; break
-            o,h,l,c=(bar[x] for x in ('open','high','low','close'))
-            if bool(bar.get('est_bar',False)): o=h=l=c
-            if side*(o-stop)<=0: exit_raw=o; reason='STOP_GAP'; break
-            if trend_exit: exit_raw=o; reason='TREND'; break
-            if side*(o-target)>=0: exit_raw=target; reason='TARGET'; break
-            if k>expiry: exit_raw=o; reason='DEFERRED_TIME'; break
-            stop_hit=l<=stop if side==1 else h>=stop
-            target_hit=h>=target if side==1 else l<=target
-            if stop_hit: exit_raw=stop; reason='STOP'; break
-            if target_hit: exit_raw=target; reason='TARGET'; break
-            if k==expiry: exit_raw=c; reason='TIME'; break
-            if trail is not None:
-                try: ma=float(bar[trail])
-                except (TypeError, ValueError, OverflowError): ma=np.nan   # pd.NA, text: not a usable MA
-                if not np.isfinite(ma) or ma<=0: reason='INVALID_TREND_MA'; break
-                if side*(c-ma)<0: trend_exit=True
-        if exit_raw is None:
-            record('UNRESOLVED',reason,entry_date); blocked=True
-            if reason=='END_OF_DATA': held=dict(signal_date=d,entry_date=entry_date,side=label,entry=entry,stop=stop,target=target,sessions=len(cal)-j)
-            continue
-        exit_price=exit_raw*(1-side*slip); exit_date=cal[k]
-        days=(exit_date-entry_date).days+1
-        cost=(entry+exit_price)*fee_bps/10000+entry*annual_carry*days/365
-        pnl=side*(exit_price-entry)-cost
-        rows.append(dict(signal_date=d,entry_date=entry_date,exit_date=exit_date,side=label,score=score,entry=entry,stop=stop,target=target,exit=exit_price,reason=reason,net_r=pnl/risk,net_return=pnl/entry,days=days))
-        free_at=exit_date; record('CLOSED',reason,entry_date)
+        status,reason,trade=run_order(bar_at,cal,j,side,close,stop,cfg,horizon,trail=trail,**execution)
+        record(status,reason,entry_date)
+        if status=='CLOSED': rows.append(dict(trade,signal_date=d,side=label,score=score)); free_at=trade['exit_date']
+        elif status=='UNRESOLVED':
+            blocked=True
+            if reason=='END_OF_DATA': held=dict(signal_date=d,entry_date=entry_date,side=label,**trade)
     out=pd.DataFrame(rows,columns=COLS); out.attrs.update(audit=pd.DataFrame(audit,columns=AUDIT),open=held); return out
 
 def metrics(trades):
