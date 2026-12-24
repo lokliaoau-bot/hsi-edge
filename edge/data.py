@@ -240,7 +240,9 @@ def _index_closes(raw, validated, expected):
 
 
 def _official_closes(raw, ticker, official):
-    """Complete the newest rows of a stock where Yahoo has emptied the close and nothing else; and the days filled.
+    """Complete the newest rows of a stock where Yahoo has emptied the close and nothing else.
+
+    Returns the rows, the days filled and, when a row had to stay empty, why.
 
     After midnight in Hong Kong Yahoo blanks Close and Adj Close of the finished session for every stock and brings
     them back in the morning; the open, high, low and volume stay. The close comes from HKEX's report of that very
@@ -248,21 +250,22 @@ def _official_closes(raw, ticker, official):
     dividend, so both closes are the same number, rounded the way Yahoo's are.
     `official(day)` gives {stock code: quote}, or {} when the report cannot be read: then nothing is filled."""
     if official is None or not set(DAILY_FIELDS) <= set(raw) or raw.empty:
-        return raw, []
+        return raw, [], None
     empty = raw[['close', 'adj close']].isna().all(axis=1)
     days = raw.index[~(~empty)[::-1].cummax()[::-1]]              # the unbroken run of such rows at the end
     if not len(days) or len(days) > MAX_INDEX_GAPS or len(days) == len(raw):
-        return raw, []
+        return raw, [], None
     filled = raw.copy()
     for day in days:
         quote = official(day).get(int(ticker[:-3]))
-        if not quote or not quote['volume'] or not filled.at[day, 'volume'] > 0:
-            return raw, []                                        # not in the report, or no trade: nothing proves the row
+        if not quote or not quote['volume'] or not filled.at[day, 'volume'] > 0:      # nothing proves the row
+            return raw, [], f'{day.date()} 官方日报没有这只股票的成交，或读不到日报'
         close = float(np.float32(quote['close']))
-        if disagreement(dict(filled.loc[day], close=close), quote):
-            return raw, []
+        wrong = disagreement(dict(filled.loc[day], close=close), quote)
+        if wrong:
+            return raw, [], f'{day.date()} ' + '、'.join(f'{k} 官方 {quote[k]:,.10g}、Yahoo {filled.at[day, k]:,.6g}' for k in wrong)
         filled.loc[day, ['close', 'adj close']] = close
-    return filled, [str(day.date()) for day in days]
+    return filled, [str(day.date()) for day in days], None
 
 
 # Yahoo sometimes drops the most recent finished daily row from long-range requests.
@@ -426,8 +429,8 @@ def _live_prices(ticker, refresh, expected, db, official=None):
         raw=_opened(by_session(history(start='2020-01-01',end=end,interval='1d',auto_adjust=False,actions=False,raise_errors=True,timeout=15)))
         if len(raw) and raw.index[-1]>expected:
             raise ValueError(f'{ticker}：数据源返回晚于 {expected.date()} 的行情，拒绝混用不同时点快照')
-        repaired = []
-        if ticker != BENCHMARK: raw, repaired = _official_closes(raw, ticker, official)
+        repaired, unrepaired = [], None
+        if ticker != BENCHMARK: raw, repaired, unrepaired = _official_closes(raw, ticker, official)
         f=_validated(raw)
         if ticker == BENCHMARK:
             closes = _index_closes(raw, f, expected)
@@ -443,6 +446,7 @@ def _live_prices(ticker, refresh, expected, db, official=None):
                 raw, f, daily_retry = _retry_stock_daily(history, raw, f, expected)
             except Exception as exc:
                 if no_answer(exc): raise  # scan_market retries it
+                if unrepaired: reason += f'；用官方日报补不上：{unrepaired}'
                 raise StaleDataError(f'{reason}；短区间重取未通过：{str(exc) or type(exc).__name__}') from exc
         if not f.index.isin(sessions(f.index[0],expected)).all(): raise ValueError('Unexpected non-session bar')
         fetched=pd.Timestamp.now(tz='UTC').isoformat()
