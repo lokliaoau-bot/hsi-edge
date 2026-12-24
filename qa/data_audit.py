@@ -156,7 +156,7 @@ def dropped_rows(end):
     head('C. 开盘价被改过、或整行没有采用的日线')
     counts, lines = Counter(), []
     for ticker in data.universe().ticker:
-        raw = data._normalize(yf.Ticker(ticker).history(start='2020-01-01', end=(end + pd.Timedelta(days=1)).date().isoformat(),
+        raw = strategy.by_session(yf.Ticker(ticker).history(start='2020-01-01', end=(end + pd.Timedelta(days=1)).date().isoformat(),
                               interval='1d', auto_adjust=False, actions=False, raise_errors=True, timeout=15))
         used, opened = data._validated(raw).index, data.repair_opens(raw).open
         for day in raw.index[(raw.open != opened) & raw.open.notna()]:
