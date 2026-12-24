@@ -59,6 +59,15 @@ def test_a_run_usually_starts_after_yahoo_refills_and_before_the_journal_cutoff(
     assert all(int(m) for m, *_ in crons)                    # the start of an hour is GitHub's busiest minute
 
 
+def test_claude_never_runs_code_from_a_fork_with_write_access():
+    jobs = FLOWS['claude']['jobs']
+    assert "author_association == 'OWNER'" in jobs['mention']['if']
+    assert 'head.repo.full_name == github.repository' in jobs['review']['if']
+    first = jobs['mention']['steps'][0]                      # a comment event does not say where the PR comes from
+    assert first['if'] == 'github.event.issue.pull_request' and '.head.repo.full_name' in first['run']
+    assert not any(ON in f and 'pull_request_target' in f[ON] for f in FLOWS.values())
+
+
 # ---------- a failed build must reach the owner (12 failures from 16 to 22 December did not) ----------
 
 FAKE_GH = """import json, os, sys
