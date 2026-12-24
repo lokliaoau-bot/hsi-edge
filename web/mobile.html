@@ -636,7 +636,7 @@ function about(){const m=D.meta,v=(D.research[planKey()]||{}).verdict||{title:'�
    q.upcoming_half_days&&q.upcoming_half_days.length?row('快到的半日市',q.upcoming_half_days.join('、')):null,
    row('版本',`v${m.app} · 代码 ${m.code} · 规则 ${m.strategy?m.strategy.version:'—'} · 生成于香港时间 ${m.built_hkt}`))),
   errs.length?h('div',{},h('h3',{},'这次没法检查的股票'),h('ul',{class:'small'},errs.map(([t,e])=>h('li',{},`${(q.error_names||{})[t]||''} ${t}：${e}`)))):h('p',{class:'small muted'},'所有股票都检查成功。'));
- put($('caveats'),...D.caveats.map(c=>h('li',{},c)),h('li',{},'没有接入新闻、行业主题和券商的实际做空/借券数据，这些都显示为“未核实”。'),h('li',{},'Yahoo 行情是非官方接口，可能延迟、缺失或被修正；缺数据时宁可不扫描，也不拿旧数据凑。'))}
+ put($('caveats'),...D.caveats.map(c=>h('li',{},c)),h('li',{},'没有接入新闻、行业主题和券商的实际做空/借券数据，这些都显示为“未核实”。'),h('li',{},'做空的战绩假设每只股票随时借得到、一开盘就能沽出。港交所规定做空的委托价不能低于当时的最低卖出价，所以真实的做空可能成交不了，或者价格不一样。'),h('li',{},'Yahoo 行情是非官方接口，可能延迟、缺失或被修正；缺数据时宁可不扫描，也不拿旧数据凑。'))}
 
 /** The latest bars against HKEX's own daily report; null when nothing was compared (demo, older data). */
 function officialText(o){if(!o||o.checked===undefined)return null;

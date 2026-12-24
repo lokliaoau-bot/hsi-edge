@@ -51,3 +51,11 @@ def test_the_direction_of_the_survivorship_bias_is_said(live, phone):  # noqa: F
     """No-edge prices, today's 95 against the real list: buys read 0.075R too good, shorts 0.077R too bad, together about 0."""
     said = phone(live, "go('#about');return seen('caveats')")
     assert '做多的成绩会偏好看，做空的会偏难看' in said
+
+
+def test_what_the_record_assumes_about_short_sales_is_said(live, phone):  # noqa: F811
+    """simulate() fills every short at the open less 10bp; the exchange takes no short order below the best ask."""
+    f = bars([100, 98, 98])                                                # opens below the last close, and is still sold short there
+    tr = simulate(f, ready(f, (0, 'SHORT', 100., 102.)), replace(Config(), reward_r=3.), 1, session_index=f.index, **COSTS)
+    assert tr.entry.iloc[0] < 98
+    assert '做空的战绩假设每只股票随时借得到、一开盘就能沽出' in phone(live, "go('#about');return seen('caveats')")
