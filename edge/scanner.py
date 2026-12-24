@@ -23,7 +23,7 @@ class Scan:
     index_repairs:dict=field(default_factory=dict)  # session -> source of an HSI close Yahoo left blank
     no_volume:list=field(default_factory=list)  # latest bar shows no trade (volume 0; on a half-day also an unchanged close)
     official:dict=field(default_factory=dict)  # latest bars against HKEX's daily report: checked, close_only, unread, filled
-    bar_repairs:dict=field(default_factory=dict)  # stock -> the session completed from HKEX's report because Yahoo had emptied the close
+    bar_repairs:dict=field(default_factory=dict)  # stock -> what HKEX's report completed in the latest bar (edge/data.py _official_bars)
     left_out:dict=field(default_factory=dict)  # features of stocks with a reason in errors: not scanned, but a position in them stays open
 
     @property
@@ -32,7 +32,7 @@ class Scan:
             return '合成模拟行情（非真实）'
         return 'Yahoo Finance（yfinance，非官方接口）' + ''.join(
             f'；{d} 恒指收盘取自{INDEX_SOURCES[s]}' for d, s in self.index_repairs.items()) + (
-            f'；{len(self.bar_repairs)} 只股票最新一天的收盘、最高、最低、成交量取自港交所日报（Yahoo 半夜会先清空收盘价）' if self.bar_repairs else '')
+            f'；{len(self.bar_repairs)} 只股票最新一天的收盘、最高、最低、成交量取自港交所日报（Yahoo 当时的数据不完整）' if self.bar_repairs else '')
 
 
 def exclusion_reason(f, date, bench_index):
@@ -130,7 +130,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
         try:
             # Missing data and ordinary exclusions are different release conditions.
             try:
-                bars=loader(t,mode,refresh); repaired=bars.attrs.get('bar_repairs')
+                bars=loader(t,mode,refresh); repaired=bars.attrs.get('bar_repair')
                 if mode=='live' and len(bars) and bars.index[-1]>date:
                     raise StaleDataError(f'{t}：行情快照晚于基准 {date.date()}，拒绝混用')
                 bars=bars.loc[:date]
