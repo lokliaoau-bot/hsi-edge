@@ -1,6 +1,6 @@
-"""X01: rank every stock each 20 sessions and see whether the front of the queue does better later.
+"""Rank every stock each 20 sessions and see whether the front of the queue does better later (X01, and X02 on short positions).
 
-The rules are in research/PREREGISTRATION.md, section X01; numbers here must match that text and nothing else.
+The rules are in research/PREREGISTRATION.md, sections X01 and X02; numbers here must match that text and nothing else.
 Pure calculation: no download, no file, no clock. The runner is research/x01_rank.py."""
 from __future__ import annotations
 
@@ -9,16 +9,24 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-HYPOTHESIS = 'X01'
-VARIANTS = {'V1': '接近一年新高', 'V2': '放量', 'V3': '强势里的回调'}
 START, DEV_END, TEST_START = '2010-01-04', '2023-12-29', '2024-01-02'
 FIRST, STEP, HOLD, WAIT = 251, 20, 20, 20         # first ranking session; sessions between two; held; waited for a late exit
 HALVES, SPLIT = ('2011–2017', '2018–2023'), '2018-01-01'
 MIN_STOCKS, MIN_TURNOVER = 30, 2e7
 COST = .0050                                      # 15bp fee + 10bp slippage, bought and sold
-MIN_PERIODS = dict(dev=140, half=60, test=30)
 T_MIN, T_ROBUST, T_TEST, LAG = 2.4, 2.0, 1.5, 3
 WORTH = .008                                      # per 20 sessions: about what +0.10R per trade means
+
+
+@dataclass(frozen=True)
+class Study:
+    """What differs between two registered experiments; everything else in this module is common to both."""
+    name: str
+    title: str
+    variants: dict                # in the order that settles a tie
+    queue: object                 # (panel, t, who qualifies) -> {variant: (stocks taking part, percentiles)}
+    minimum: dict                 # periods needed: dev, half, test
+    since: str = START            # ranking days before this are left out
 
 
 @dataclass(frozen=True)
@@ -79,7 +87,7 @@ def eligible(p: Panel, t: int) -> tuple[np.ndarray, np.ndarray]:
         steps = np.where(pair, np.log(p.close[t - 59:t + 1]) - np.log(p.close[t - 60:t]), np.nan)
     sigma = np.full(len(p.tickers), np.nan)
     for i in np.flatnonzero(ok):
-        if np.median(turnover[:, i][p.valid[t - 19:t + 1, i]]) < MIN_TURNOVER or pair[:, i].sum() < 54:
+        if not np.median(turnover[:, i][p.valid[t - 19:t + 1, i]]) >= MIN_TURNOVER or pair[:, i].sum() < 54:
             ok[i] = False
             continue
         sigma[i] = np.nanstd(steps[:, i], ddof=1)
@@ -97,8 +105,8 @@ def percentile(values: np.ndarray) -> np.ndarray:
     return (pd.Series(values).rank().to_numpy() - 1) / (len(values) - 1)
 
 
-def scores(p: Panel, t: int, ok: np.ndarray) -> dict:
-    """{variant: (stocks taking part, percentile of each)}, fixed at the close of t."""
+def price_queues(p: Panel, t: int, ok: np.ndarray) -> dict:
+    """X01: {variant: (stocks taking part, percentile of each)}, fixed at the close of t."""
     v1 = nearness(p, t)
     recent, before = slice(t - 4, t + 1), slice(t - 64, t - 4)
     many = (p.valid[recent].sum(0) >= 4) & (p.valid[before].sum(0) >= 54)
@@ -154,30 +162,37 @@ def measure(pct: np.ndarray, r: np.ndarray, sigma: np.ndarray, bought: np.ndarra
     return dict(b=slope(pct, y), x=x, net=x - COST * share, net15=x - 1.5 * COST * share)
 
 
-def coverage(p: Panel, half_days, period: str) -> dict:
+def coverage(study: Study, p: Panel, half_days, period: str) -> dict:
     """How many stocks take part on each ranking day. Reads nothing after the ranking day and computes no return."""
-    days = [dict(day=str(p.days[t].date()), stocks=int(eligible(p, t)[0].sum())) for t, _ in ranking_days(p.days, half_days, first_day(p, period))]
-    usable, stocks = [d for d in days if d['stocks'] >= MIN_STOCKS], [d['stocks'] for d in days]
+    days = []
+    for t, _ in calendar_of(study, p, half_days, period):
+        ok = eligible(p, t)[0]
+        days.append(dict(day=str(p.days[t].date()), stocks=int(ok.sum()), **{v: len(who) for v, (who, _) in study.queue(p, t, ok).items()}))
+    usable = [d for d in days if d['stocks'] >= MIN_STOCKS and max(d[v] for v in study.variants) >= MIN_STOCKS]
+    stocks = [d['stocks'] for d in days]
     return dict(planned=len(days), usable=len(usable), before_2018=sum(d['day'] < SPLIT for d in usable),
+                by_variant={v: sum(d[v] >= MIN_STOCKS for d in usable) for v in study.variants},
                 fewest=min(stocks, default=0), most=max(stocks, default=0), days=days)
 
 
-def first_day(p: Panel, period: str) -> int:
+def calendar_of(study: Study, p: Panel, half_days, period: str) -> list[tuple[int, int]]:
+    """The ranking days of one period. Both studies share them; X02 leaves out those before its data begin."""
     if p.days[0] != pd.Timestamp(START):
         raise ValueError(f'时间轴必须从 {START} 开始')
-    return FIRST if period == 'dev' else int(p.days.searchsorted(pd.Timestamp(TEST_START)))
+    first = FIRST if period == 'dev' else int(p.days.searchsorted(pd.Timestamp(TEST_START)))
+    return [(t, exit) for t, exit in ranking_days(p.days, half_days, first) if p.days[t] >= pd.Timestamp(study.since)]
 
 
-def periods(p: Panel, half_days, period: str) -> tuple[dict, dict]:
+def periods(study: Study, p: Panel, half_days, period: str) -> tuple[dict, dict]:
     """({variant: one record per ranking day that counts}, {variant: days with too little to compare})."""
-    out, skipped, before = {v: [] for v in VARIANTS}, dict.fromkeys(VARIANTS, 0), {v: set() for v in VARIANTS}
-    for t, exit in ranking_days(p.days, half_days, first_day(p, period)):
+    out, skipped, before = {v: [] for v in study.variants}, dict.fromkeys(study.variants, 0), {v: set() for v in study.variants}
+    for t, exit in calendar_of(study, p, half_days, period):
         ok, sigma = eligible(p, t)
         if ok.sum() < MIN_STOCKS:
             continue
         r, how = outcomes(p, t, exit)
         early = {h: outcomes_at(p, t, t + h) for h in (5, 10)}
-        for name, (who, pct) in scores(p, t, ok).items():
+        for name, (who, pct) in study.queue(p, t, ok).items():
             mine, sold = r[who], how[who]
             row = measure(pct, mine, sigma[who], sold != 'cash')
             if row is None:
@@ -251,12 +266,12 @@ def _above(stat: dict, least: float, key: str = 't') -> bool:
     return stat['mean'] is not None and stat[key] is not None and stat['mean'] > 0 and stat[key] >= least
 
 
-def informative(s: dict, period: str) -> dict:
+def informative(s: dict, period: str, least: dict) -> dict:
     """Gate "has information" for one period: {check: passed}."""
     if period == 'test':
-        return dict(periods=s['plain']['b']['n'] >= MIN_PERIODS['test'],
+        return dict(periods=s['plain']['b']['n'] >= least['test'],
                     **{f'b{tag}': _above(s[k]['b'], T_TEST) for k, tag in (('plain', ''), ('cautious', '_cautious'))})
-    checks = dict(periods=s['plain']['b']['n'] >= MIN_PERIODS['dev'] and all(h['n'] >= MIN_PERIODS['half'] for h in s['halves'].values()))
+    checks = dict(periods=s['plain']['b']['n'] >= least['dev'] and all(h['n'] >= least['half'] for h in s['halves'].values()))
     for k, tag in (('plain', ''), ('cautious', '_cautious')):
         checks.update({f'b{tag}': _above(s[k]['b'], T_MIN), f'b_robust{tag}': _above(s[k]['b'], T_ROBUST, 't_robust'),
                        f'x{tag}': (s[k]['x']['mean'] or 0) > 0,
@@ -270,31 +285,33 @@ def pays(s: dict, period: str) -> bool:
     return all(_above(s[k]['net'], least) and (s[k]['net15']['mean'] or 0) > 0 for k in ('plain', 'cautious'))
 
 
-def judge(rows: dict, skipped: dict, period: str) -> dict:
+def judge(study: Study, rows: dict, skipped: dict, period: str) -> dict:
     """Gates and selection from the per-period records alone, so a stored result can be checked again later."""
-    res = dict(hypothesis=HYPOTHESIS, period=period, variants={})
+    res = dict(hypothesis=study.name, period=period, variants={})
     for name, mine in rows.items():
         s = summarize(mine, period)
-        checks = informative(s, period)
+        checks = informative(s, period, study.minimum)
         res['variants'][name] = dict(s, checks=checks, informative=all(checks.values()), pays=pays(s, period),
                                      skipped=skipped[name], secondary=secondary(mine), periods=mine)
     if period == 'dev':
-        passed = [(-v['plain']['b']['t'], name) for name, v in res['variants'].items() if v['informative']]
-        res['selected'] = min(passed)[1] if passed else None        # highest plain t of b; costs play no part
+        passed = [name for name, v in res['variants'].items() if v['informative']]
+        res['selected'] = max(passed, key=lambda name: res['variants'][name]['plain']['b']['t'], default=None)     # costs play no part
     return res
 
 
-class TooFewPeriods(ValueError):
-    """The coverage check failed: no return was computed."""
+def enough(study: Study, cover: dict, period: str) -> bool:
+    """Whether the coverage check allows any return to be computed."""
+    halves = (cover['before_2018'], cover['usable'] - cover['before_2018']) if period == 'dev' else (study.minimum['half'],)
+    return cover['usable'] >= study.minimum[period] and min(halves) >= study.minimum['half']
 
 
-def evaluate(p: Panel, half_days, period: str, names=None) -> dict:
-    """The whole calculation for one period; the coverage check comes before any return."""
-    cover = coverage(p, half_days, period)
-    if cover['usable'] < MIN_PERIODS[period]:
-        raise TooFewPeriods(f'只有 {cover["usable"]} 期达到 {MIN_STOCKS} 只合格股票，少于登记的 {MIN_PERIODS[period]} 期，不计算收益')
-    rows, skipped = periods(p, half_days, period)
-    return dict(judge({v: rows[v] for v in names or VARIANTS}, skipped, period), coverage=cover)
+def evaluate(study: Study, p: Panel, half_days, period: str, names=None) -> dict:
+    """The whole calculation for one period. The runner reserves it first; the coverage check has to allow it."""
+    cover = coverage(study, p, half_days, period)
+    if not enough(study, cover, period):
+        raise ValueError(f'只有 {cover["usable"]} 期达到 {MIN_STOCKS} 只合格股票，不计算收益')
+    rows, skipped = periods(study, p, half_days, period)
+    return dict(judge(study, {v: rows[v] for v in names or study.variants}, skipped, period), coverage=cover)
 
 
 def secondary(rows: list[dict]) -> dict:
@@ -314,25 +331,66 @@ def final_verdict(dev: dict, test: dict) -> dict:
     return dict(variant=name, informative=known, pays=known and d['pays'] and t['pays'])
 
 
-def plain_summary(res: dict, final: dict | None = None) -> str:
-    """For the owner: what was tried and what it means, in plain Chinese."""
-    title = '开发期（2011–2023）' if res['period'] == 'dev' else '锁定检验期（2024 年起）'
-    c, lines = res['coverage'], []
-    lines.append(f'X01 全部股票排队比较 · {title}：{c["usable"]} 期可用，每期 {c["fewest"]}–{c["most"]} 只股票。')
+def plain_summary(study: Study, res: dict, final: dict | None = None) -> str:
+    """For the owner: what was tried and what it means, in plain Chinese. Never more than the registered conclusions."""
+    dev, c = res['period'] == 'dev', res['coverage']
+    lines = [f'{study.name} {study.title} · {"开发期" if dev else "锁定检验期"}：{c["usable"]} 期可用，每期 {c["fewest"]}–{c["most"]} 只股票合格。']
     for name, v in res['variants'].items():
         x, b, net = v['plain']['x'], v['plain']['b'], v['plain']['net']
-        if x['mean'] is None or b['t'] is None:
-            lines.append(f'- {name}（{VARIANTS[name]}）：没法检验。')
+        if not v['checks']['periods'] or b['t'] is None:
+            lines.append(f'- {name}（{study.variants[name]}）：只有 {b["n"]} 期能算，没法检验，按没通过处理。')
             continue
-        lines.append(f'- {name}（{VARIANTS[name]}）：排在前五分之一的股票，20 天里平均比全池多涨 {100 * x["mean"]:+.2f}%，'
-                     f'扣掉买卖成本 {100 * net["mean"]:+.2f}%；整条队伍的检验值 t {b["t"]:.1f}；'
-                     + ('达到“有信息”的门槛' if v['informative'] else '没有达到门槛，没有足够证据')
-                     + ('，也够付成本。' if v['informative'] and v['pays'] else '。'))
-        if not v['informative'] and v.get('x_upper') is not None and v['x_upper'] < WORTH and res['period'] == 'dev':
+        lines.append(f'- {name}（{study.variants[name]}）：排在前五分之一的股票，20 天里平均比全池多涨 {100 * x["mean"]:+.2f}%，'
+                     f'扣掉买卖成本后 {100 * net["mean"]:+.2f}%；整条队伍的检验值 t = {b["t"]:.1f}；'
+                     + ('过了这一期的门槛。' if v['informative'] else '没有过这一期的门槛，没有足够证据。'))
+        if dev and not v['informative'] and v.get('x_upper') is not None and v['x_upper'] < WORTH:
             lines.append(f'  在这份样本里，每 20 天 {100 * WORTH:.1f}% 以上的优势不太可能。')
-    if res['period'] == 'dev':
-        lines.append(f'结论：{res["selected"]} 进入锁定检验期。' if res['selected'] else '结论：三个指标都没有通过，按规则不跑锁定检验期，也不再往旧规则上加同类条件。')
+    if dev:
+        lines.append(f'只过一期还不是结论：{res["selected"]} 可以进锁定检验期，要先问用户，而且只能跑一次。' if res['selected']
+                     else '没有指标过门槛：没有足够证据，按规则不跑锁定检验期。')
     elif final:
-        lines.append('结论：两期都通过，' + ('也够付成本；但名单是今天的成分股，还要用当时的成分股重做，才能考虑改手机版。' if final['pays']
-                                          else '有信息，但不够付成本，不能当买入提示。') if final['informative'] else '结论：锁定检验期没有通过，假设不成立。')
+        lines.append('两期都过了：过去排在前面的股票确实跑赢全池，' + ('也够付成本；但名单是今天的成分股，要用当时的成分股重做，才能考虑改手机版。' if final['pays']
+                     else '但不够付成本，不能当买入提示。') if final['informative'] else '锁定检验期没有通过：没有足够证据。')
     return '\n'.join(lines)
+
+
+X01 = Study('X01', '全部股票排队比较', {'V1': '接近一年新高', 'V2': '放量', 'V3': '强势里的回调'}, price_queues, dict(dev=140, half=60, test=30))
+
+
+def short_queues(positions: dict, days: pd.DatetimeIndex, reported: pd.DatetimeIndex, known_after: int, too_old: int):
+    """X02: the queue function for the SFC files. `positions`: {position date: HK$ by ticker}; `reported`: all reporting days."""
+    at = {day: int(days.searchsorted(day)) for day in reported}
+
+    def newest(t: int):
+        """The latest usable file that had been public for some time at the close of t; None when it is too old."""
+        for k in range(len(reported) - 1, -1, -1):
+            if reported[k] in positions and at[reported[k]] + known_after <= t:
+                return k if t - at[reported[k]] <= too_old else None
+        return None
+
+    def queue(p: Panel, t: int, ok: np.ndarray) -> dict:
+        w1, w2 = np.full(len(ok), np.nan), np.full(len(ok), np.nan)
+        k = newest(t)
+        if k is not None:
+            d, e = at[reported[k]], at[reported[k - 4]] if k >= 4 and reported[k - 4] in positions else None
+            now = positions[reported[k]].reindex(p.tickers).to_numpy(float)
+            before = None if e is None else positions[reported[k - 4]].reindex(p.tickers).to_numpy(float)
+            window = slice(d - 59, d + 1)
+            for i in np.flatnonzero(ok & p.valid[d] & (p.valid[window].sum(0) >= 54)):
+                traded = p.valid[window, i]
+                w1[i] = -now[i] / np.median(p.turnover[window, i][traded])
+                if e is not None and p.valid[e, i]:
+                    # Shares on today's split basis: value over that day's quoted close.
+                    raw = lambda s: p.turnover[s, i] / p.volume[s, i]
+                    w2[i] = -(now[i] / raw(d) - before[i] / raw(e)) / np.median(p.volume[window, i][traded])
+        out = {}
+        for name, value in (('W1', w1), ('W2', w2)):
+            who = np.flatnonzero(np.isfinite(value))
+            out[name] = who, percentile(value[who]) if len(who) > 1 else np.zeros(len(who))
+        return out
+    return queue
+
+
+def x02(positions: dict, days: pd.DatetimeIndex, reported: pd.DatetimeIndex, known_after: int, too_old: int) -> Study:
+    return Study('X02', '空头仓位', {'W1': '空头少', 'W2': '空头在撤'}, short_queues(positions, days, reported, known_after, too_old),
+                 dict(dev=115, half=50, test=30), since='2012-11-01')

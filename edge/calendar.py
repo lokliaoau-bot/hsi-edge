@@ -12,8 +12,9 @@ def sessions(start,end):
     return calendar().sessions_in_range(pd.Timestamp(start).normalize(),pd.Timestamp(end).normalize())
 
 def half_days():
-    """Scheduled HKEX half-day sessions (Christmas Eve, New Year's Eve, Lunar New Year's Eve)."""
-    return calendar().early_closes
+    """Scheduled HKEX half-day sessions (Christmas Eve, New Year's Eve, Lunar New Year's Eve).
+    exchange_calendars lacks the Lunar New Year's Eve of 2011; it has every other one from 2010 to 2028."""
+    return calendar().early_closes.union([pd.Timestamp('2011-02-02')])
 
 SETTLE=pd.Timedelta(minutes=30)
 

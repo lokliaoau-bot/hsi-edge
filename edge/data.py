@@ -20,8 +20,22 @@ class StaleDataError(ValueError):
 
 def no_answer(exc):
     """A timeout, a rate limit, a dropped connection, or an error page where JSON was expected: asking again may help.
-    Any other ValueError is about the data itself, and asking again does not change it."""
-    return not isinstance(exc, ValueError) or isinstance(exc, json.JSONDecodeError)
+    Any other ValueError is about the data itself, and so is Yahoo's reply for a stock that was not listed yet in
+    the period asked for: asking again does not change them."""
+    return not not_listed_yet(exc) and (not isinstance(exc, ValueError) or isinstance(exc, json.JSONDecodeError))
+
+
+def not_listed_yet(exc):
+    return "Data doesn't exist for startDate" in str(exc)
+
+
+def forget_answers():
+    """Before asking Yahoo again. yfinance keeps every answer about past dates, error pages included, so after
+    midnight in Hong Kong a second request would never leave this machine."""
+    try:
+        from yfinance.data import YfData
+        YfData.cache_get.cache_clear()
+    except (ImportError, AttributeError): pass
 
 
 def universe():
