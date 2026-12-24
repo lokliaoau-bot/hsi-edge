@@ -88,6 +88,15 @@ def test_claude_never_runs_code_from_a_fork_with_write_access():
     assert not any(ON in f and 'pull_request_target' in f[ON] for f in FLOWS.values())
 
 
+def test_claude_with_write_access_never_reads_what_a_stranger_wrote():
+    """Everybody can comment on a public issue. The action's own filter passes every author when the list is empty."""
+    job = FLOWS['claude']['jobs']['mention']
+    assert "github.event.issue.author_association == 'OWNER' || github.event.issue.user.login == 'github-actions[bot]'" in job['if']
+    action = next(s for s in job['steps'] if s.get('uses', '').startswith('anthropics/'))
+    readers = action['with']['include_comments_by_actor'].split(',')
+    assert readers == ['${{ github.repository_owner }}', 'chatgpt-codex-connector[bot]', 'github-actions[bot]', 'claude[bot]']
+
+
 # ---------- a failed build must reach the owner (12 failures from 16 to 22 December did not) ----------
 
 FAKE_GH = """import json, os, sys

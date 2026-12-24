@@ -51,7 +51,8 @@ jobs:
   mention:
     if: >-
       vars.CLAUDE_REVIEW == 'on' && github.event_name == 'issue_comment' &&
-      github.event.comment.author_association == 'OWNER' && contains(github.event.comment.body, '@claude')
+      github.event.comment.author_association == 'OWNER' && contains(github.event.comment.body, '@claude') &&
+      (github.event.issue.author_association == 'OWNER' || github.event.issue.user.login == 'github-actions[bot]')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -79,6 +80,9 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           additional_permissions: |
             actions: read
+          # 仓库是公开的，谁都能留言；Claude 在这里能写仓库、能运行代码，所以只给它看主人、Codex 和自动程序写的内容。
+          # 别人开的 Issue 不在上面处理（if 里挡住）：想让 Claude 做，主人自己写成一个新 Issue。
+          include_comments_by_actor: "${{ github.repository_owner }},chatgpt-codex-connector[bot],github-actions[bot],claude[bot]"
           claude_args: >-
             --max-turns 60
             --allowedTools "Bash(python -m pytest:*),Bash(python build_site.py --mode demo:*)"
