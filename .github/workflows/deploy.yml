@@ -1,6 +1,7 @@
 # 上线手机版：合并到 main（= 你在 PR 页面按 Merge）后自动运行；每个港股交易日收盘后自动刷新行情；
 # 也可以在 Actions 页面按 “Run workflow” 立即刷新。测试不过或真实行情缺最新交易日 -> 不上线，旧版本继续可用。
 # 上线后再把当天的候选追加到 journal 分支（前瞻记录，只追加；记录失败不影响上线）。
+# 没上线或没记下时，alert 会开一个 Issue 指派给仓库主人；恢复后自动关闭。
 name: 上线手机版
 on:
   push:
@@ -25,6 +26,8 @@ jobs:
     if: github.ref == 'refs/heads/main'    # Run workflow 可以选别的分支：没合并的代码不能上线，也不能写前瞻记录
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      overdue: ${{ steps.overdue.outputs.overdue }}
     steps:
       - uses: actions/checkout@v5
       - name: 读取前瞻记录（只读，用来在手机版显示记录了多少天）
@@ -43,6 +46,10 @@ jobs:
         run: python -m pytest -q
       - name: 下载真实行情并生成手机版
         run: python build_site.py --mode live --refresh --reps 5
+      - name: 定时任务没成功，要不要提醒（这个交易日已经上线过，或刚收盘不久、后面还有时段，就不用）
+        id: overdue
+        if: failure() && github.event_name == 'schedule'
+        run: python -m edge.journal overdue journal >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
@@ -78,6 +85,7 @@ jobs:
         with:
           ref: journal
           path: journal
+          fetch-depth: 0             # 最后一步要核对全部提交历史
       - uses: actions/download-artifact@v4
         with:
           name: journal-input
@@ -96,3 +104,50 @@ jobs:
           if git diff --cached --quiet; then echo "没有变化"; exit 0; fi
           git commit -q -m "journal: $(tail -n 1 runs.csv | cut -d, -f2) $(tail -n 1 runs.csv | awk -F, '{print $NF}')"
           git push origin HEAD:journal
+      - name: 核对全部旧记录有没有被改过（今天的已经记好，这里不过只是让人知道）
+        run: python -m edge.journal verify journal
+  alert:
+    # 出问题时开一个 Issue 指派给仓库主人（被指派的人会收到 GitHub 通知），最多每天提醒一次；恢复后自动关闭。
+    # 12 月 16–22 日连续 12 次失败，只在 Actions 页面留下红叉，没有人知道。
+    # overdue 只在定时任务失败时才算（edge/journal.py）；算不出来时照样提醒。合并后上线失败一律提醒。
+    needs: [build, deploy, journal]
+    if: always() && github.ref == 'refs/heads/main' && needs.build.outputs.overdue != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: 提醒仓库主人，或在恢复后关闭提醒
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: 手机版自动更新出了问题
+          SITE: ${{ needs.build.result }} ${{ needs.deploy.result }}
+          JOURNAL: ${{ needs.journal.result }}
+        run: |
+          if [ "$SITE" != "success success" ]; then
+            text="手机版这次没有更新，打开看到的还是上一版（行情日期写在页面上），不要按旧页面里的信号操作。"
+          elif [ "$JOURNAL" != success ]; then
+            text="手机版已经更新，但前瞻记录这一步出了问题：当天的信号可能没有记下来，或者旧记录核对不通过。"
+          else
+            text=""
+          fi
+          found=$(gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D" \
+            --jq 'map(select(.title == env.TITLE)) | .[0] // empty | "\(.number) \(.updated_at)"')
+          number=${found% *}
+          if [ -z "$text" ]; then
+            if [ -n "$number" ]; then gh issue close "$number" --comment "已经恢复正常：$RUN"; fi
+            exit 0
+          fi
+          body="$text
+
+          原因写在这次运行的页面上：$RUN
+
+          下一个时段会自动再试。想马上再试：Actions → 上线手机版 → Run workflow。恢复以后这条提醒会自动关闭。"
+          if [ -z "$number" ]; then
+            gh issue create --title "$TITLE" --assignee "$OWNER" --body "$body"
+          elif [[ "${found#* }" < "$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)" ]]; then
+            gh issue comment "$number" --body "$body"
+          fi

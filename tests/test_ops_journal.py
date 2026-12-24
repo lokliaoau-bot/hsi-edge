@@ -133,11 +133,17 @@ def test_christmas_and_new_year_dates(tmp_path, start, date, status):
     assert add(tmp_path, date, built=start.isoformat()) == status
 
 
-def test_behind_means_no_build_has_succeeded_for_the_latest_session(tmp_path, monkeypatch, capsys):
-    from edge import calendar
-    monkeypatch.setattr(calendar, 'last_completed', lambda: pd.Timestamp('2026-12-24'))
-    add(tmp_path, '2026-12-23')
-    assert journal.main(['behind', str(tmp_path)]) == 0
-    add(tmp_path, '2026-12-24')
-    assert journal.main(['behind', str(tmp_path)]) == 0
-    assert capsys.readouterr().out.split() == ['behind=true', 'behind=false']
+@pytest.mark.parametrize('built, now, expected', [
+    (['2026-12-14', '2026-12-15'], '2026-12-16T04:51', False),   # already online: a later failure changes nothing
+    (['2026-12-14'], '2026-12-15T17:30', False),                 # 9.5 h after the close, later runs still to come
+    (['2026-12-14'], '2026-12-16T04:51', True),                  # the first failure of the December outage
+    (['2026-12-14', '2026-12-15'], '2026-12-17T16:54', True),    # two sessions missing: no need to wait
+    (['2026-12-23', '2026-12-24'], '2026-12-26T20:00', False),   # weekend after the half-day
+    ([], '2026-12-15T09:17', True),
+])
+def test_overdue_tells_the_owner_once_a_session_is_really_missing(tmp_path, monkeypatch, capsys, built, now, expected):
+    monkeypatch.setattr(journal, '_now_utc', lambda: datetime.fromisoformat(now + ':00+00:00'))
+    for date in built:
+        add(tmp_path, date)
+    assert journal.main(['overdue', str(tmp_path)]) == 0
+    assert capsys.readouterr().out == f'overdue={str(expected).lower()}\n'

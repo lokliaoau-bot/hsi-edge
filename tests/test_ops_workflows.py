@@ -1,7 +1,13 @@
 """GitHub workflows: who may write what, when the daily build runs, and whether the owner hears about a failure."""
+import json
+import os
 import re
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +34,7 @@ def test_each_deploy_job_has_only_the_write_access_it_uses():
     assert access.pop('build') == set()                      # runs every installed package and the tests
     assert access.pop('deploy') == {'pages', 'id-token'}
     assert access.pop('journal') == {'contents'}
+    assert all(granted <= {'issues'} for granted in access.values())
     assert write_access(FLOWS['tests'], FLOWS['tests']['jobs']['test']) == set()
 
 
@@ -50,3 +57,73 @@ def test_a_run_usually_starts_after_yahoo_refills_and_before_the_journal_cutoff(
     # A Friday that failed has a last chance on Saturday, whatever the delay, before Monday's cutoff.
     assert max(hours('6')) + max(delays) < 48
     assert all(int(m) for m, *_ in crons)                    # the start of an hour is GitHub's busiest minute
+
+
+# ---------- a failed build must reach the owner (12 failures from 16 to 22 December did not) ----------
+
+FAKE_GH = """import json, os, sys
+with open(os.environ['GH_LOG'], 'a', encoding='utf-8') as log:
+    log.write(json.dumps(sys.argv[1:]) + chr(10))
+if sys.argv[1] == 'api' and os.environ['OPEN_ISSUE']:
+    print(os.environ['OPEN_ISSUE'])
+"""
+HOURS_AGO = lambda n: (datetime.now(timezone.utc) - timedelta(hours=n)).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def alert(tmp_path, site, journal, open_issue=''):
+    """Run the workflow's own shell step with a stand-in for `gh`; returns the calls that change something."""
+    (tmp_path / 'fake_gh.py').write_text(FAKE_GH, encoding='utf-8')
+    gh = tmp_path / 'gh'
+    gh.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{tmp_path / "fake_gh.py"}" "$@"\n', encoding='utf-8')
+    gh.chmod(0o755)
+    step = DEPLOY['jobs']['alert']['steps'][0]
+    env = dict(os.environ, PATH=f'{tmp_path}{os.pathsep}{os.environ["PATH"]}', GH_LOG=str(tmp_path / 'log'), OPEN_ISSUE=open_issue,
+               GH_REPO='o/r', OWNER='o', RUN='https://run', TITLE=step['env']['TITLE'], SITE=site, JOURNAL=journal)
+    subprocess.run(['bash', '-e', '-c', step['run']], env=env, check=True, capture_output=True)
+    calls = [json.loads(line) for line in (tmp_path / 'log').read_text(encoding='utf-8').splitlines()]
+    return [c for c in calls if c[0] != 'api']
+
+
+posix = pytest.mark.skipif(os.name == 'nt', reason='the step runs on GitHub\'s Linux machines')
+
+
+@posix
+@pytest.mark.parametrize('site', ['failure skipped', 'cancelled skipped', 'success failure'])   # a timeout is "cancelled"
+def test_failure_opens_one_issue_assigned_to_the_owner(tmp_path, site):
+    (call,) = alert(tmp_path, site, 'skipped')
+    assert call[:2] == ['issue', 'create'] and call[call.index('--assignee') + 1] == 'o'
+    assert '没有更新' in call[-1] and 'https://run' in call[-1]
+
+
+@posix
+def test_open_issue_is_repeated_at_most_daily_and_closed_on_recovery(tmp_path):
+    assert alert(tmp_path, 'failure skipped', 'skipped', f'7 {HOURS_AGO(6)}') == []
+    (call,) = alert(tmp_path, 'failure skipped', 'skipped', f'7 {HOURS_AGO(21)}')
+    assert call[:3] == ['issue', 'comment', '7']
+    call = alert(tmp_path, 'success success', 'success', f'7 {HOURS_AGO(1)}')[-1]
+    assert call[:3] == ['issue', 'close', '7']
+
+
+@posix
+def test_healthy_run_is_silent_and_a_journal_failure_is_not(tmp_path):
+    assert alert(tmp_path, 'success success', 'success') == []
+    (call,) = alert(tmp_path, 'success success', 'failure')
+    assert '前瞻记录' in call[-1] and '手机版已经更新' in call[-1]
+
+
+def test_alert_runs_after_any_failure_unless_the_session_is_already_online():
+    job = DEPLOY['jobs']['alert']
+    assert set(job['needs']) == {'build', 'deploy', 'journal'} and job['if'].startswith('always()')
+    assert "needs.build.outputs.overdue != 'false'" in job['if']
+    steps = DEPLOY['jobs']['build']['steps']
+    overdue = next(s for s in steps if s.get('id') == 'overdue')
+    assert overdue['if'] == "failure() && github.event_name == 'schedule'"   # a failed merge always alerts
+    assert 'build_site.py' in steps[steps.index(overdue) - 1]['run']
+
+
+def test_old_journal_lines_are_checked_after_todays_record_is_safe():
+    steps = DEPLOY['jobs']['journal']['steps']
+    run = [s.get('run', '') for s in steps]
+    push = next(i for i, r in enumerate(run) if 'git push' in r)
+    assert 'edge.journal append' in run[push - 1] and 'edge.journal verify' in run[push + 1]
+    assert next(s for s in steps if (s.get('with') or {}).get('ref') == 'journal')['with']['fetch-depth'] == 0

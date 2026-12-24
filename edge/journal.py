@@ -126,9 +126,21 @@ def history_problems(journal_dir) -> list[str]:
     return found
 
 
-def has_run(journal_dir, date: str) -> bool:
-    """Whether a live build for this trading day has already succeeded (whatever its journal status)."""
-    return any(r.get('data_date') == date for r in _read(Path(journal_dir) / 'runs.csv'))
+OVERDUE = timedelta(hours=12)   # after the close: later than Yahoo's gap after midnight, before the last daily run
+
+
+def overdue(journal_dir, *, now=None) -> bool:
+    """Whether a failed run is worth telling the owner: no live build has succeeded for the latest session, and
+    either 12 hours have passed since its close or the session before is missing too. An early attempt that a
+    later one normally repairs stays quiet. Needs exchange_calendars, unlike the rest of this module."""
+    from .calendar import calendar, last_completed
+    now = _now_utc() if now is None else now
+    built = {r.get('data_date') for r in _read(Path(journal_dir) / 'runs.csv')}      # whatever its journal status
+    latest = last_completed(now)
+    if str(latest.date()) in built:
+        return False
+    return (now - calendar().session_close(latest) >= OVERDUE
+            or str(calendar().previous_session(latest).date()) not in built)
 
 
 def _now_utc():
@@ -228,9 +240,8 @@ def main(argv: list[str]) -> int:
         found = problems(argv[1]) + history_problems(argv[1])
         print('\n'.join(found) or '前瞻记录前后一致，每次提交都只增加、没有改动旧记录')
         return 1 if found else 0
-    if len(argv) == 2 and argv[0] == 'behind':              # for the workflow's alert; needs exchange_calendars
-        from .calendar import last_completed
-        print(f"behind={'false' if has_run(argv[1], str(last_completed().date())) else 'true'}")
+    if len(argv) == 2 and argv[0] == 'overdue':             # for the workflow's alert
+        print(f'overdue={str(overdue(argv[1])).lower()}')
         return 0
     if len(argv) == 2 and argv[0] == 'summary':
         print(json.dumps(summary(argv[1]), ensure_ascii=False))
