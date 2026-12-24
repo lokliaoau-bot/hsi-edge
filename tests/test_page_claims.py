@@ -1,18 +1,15 @@
 """Sentences on the phone page checked against what the rule really did, on synthetic prices."""
-import copy
 from dataclasses import replace
 
-import numpy as np
-import pandas as pd
 import pytest
 
 import build_site
 from edge.backtest import simulate
-from edge.data import get_prices, universe
+from edge.data import universe
 from edge.research import COSTS
 from edge.scanner import scan_market as real_scan
 from edge.strategy import Config
-from test_phone_page import DAY, EVENING, candidate, demo, live, phone  # noqa: F401  (fixtures)
+from test_phone_page import candidate, demo, live, phone  # noqa: F401  (fixtures)
 from test_signal_plan import bars, ready
 
 
@@ -43,3 +40,32 @@ def test_no_breakout_is_only_said_when_there_was_none(demo, live, phone):
     assert '12 月 17 日放量涨破过 140.07，但后来跌回这个价以下太多，这一次不算了' in up and '没有“放量突破”' not in up
     assert '12 月 18 日放量跌破过 30.50，但后来涨回这个价以上太多，这一次不算了' in down
     assert all(('dropped' in r) and (r['state'] == 'NO_SETUP' or r['dropped'] is None) for r in demo['rank'])
+
+
+GAP = bars([100, 104])                                                  # opens 4% higher: over the limit of 3%, not bought
+STOPPED = bars([100, 100], low=[99, 96])                                # bought and stopped out on the same day
+HOLE = bars([100, 100, 100, 100, 100]).drop(bars([100] * 3).index[2])   # a held day without prices: never settled
+
+
+@pytest.mark.parametrize('f,days,says,not_says', [
+    (GAP, (0, 1), ('那次没成交：开盘价跳得太多（超过 3%）。', '战绩会按这次算'), '不会算'),
+    (STOPPED, (0, 1), ('规则手上没有这只股票，战绩会按这次算',), '没成交'),
+    (HOLE, (0, 3, 4), ('规则有一笔旧的因为缺行情没法结算，战绩不会算这一次',), '会按这次算')])
+def test_repeated_signal_says_whether_the_record_takes_it(live, phone, f, days, says, not_says):
+    """The page said "战绩按第一次出现算" on every second day, also when the rule holds nothing and enters tomorrow."""
+    cal = bars([100] * (days[-1] + 1)).index
+    sig = ready(bars([100] * len(cal)), *((i, 'LONG', 100., 97.) for i in days))
+    sig['close'] = f.close.reindex(sig.date).to_numpy()
+    sig['stop'] = sig.close * .97
+    tr = simulate(f, sig, replace(Config(), reward_r=build_site.PLAN_REWARD), build_site.PLAN_DAYS, session_index=cal, **COSTS)
+    audit, dates = tr.attrs['audit'], [str(d.date()) for d in sig.date]
+    assert tr.attrs['open'] is None and (audit.iloc[-1].status == 'PENDING') is ('会按这次算' in says[-1])   # what the rule really does
+    st, today = live['stocks']['0700.HK'], dates[-1]
+    live['meta'].update(data_date=today, built_utc=today + 'T10:00:00+00:00', snapshot=build_site.snapshot_window(today),
+                        closes=build_site.next_closes(today))
+    st['signals'] = [dict(st['signals'][0], date=x) for x in dates[-2:]]
+    st['bt']['h20_r3']['audit'] = [dict(signal=str(r.signal_date.date()), status=r.status, reason=r.reason) for r in audit.itertuples() if r.status != 'CLOSED']
+    card = phone(live, "return $('ready').kids.map(c=>c.seen).find(t=>t.includes(nameAt('0700.HK')))", now=today + 'T12:00:00Z')
+    assert '第 2 天（' in card and '战绩按第一次出现算' not in card and not_says not in card
+    for text in says:
+        assert text in card

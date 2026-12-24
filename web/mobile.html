@@ -319,7 +319,9 @@ function ladder(stop,now,target){const at=Math.min(1,Math.max(0,(now-stop)/(targ
 // When to get in and out, straight from the rule. The same sentences on the first page and on the stock page.
 function planView(r){const L=r.side==='LONG',did=L?'买':'做空',at=L?'买入':'做空',[lo,hi]=r.open_range,P=D.meta.plan,c=r.close,lot=r.board_lot,risk=Math.abs(c-r.stop),gain=Math.abs(r.target-c),k=streak(r),go=L?'跌到':'涨到',win=L?'涨到':'跌到';
  const row=(t,...v)=>[h('dt',{},t),h('dd',{},...v)],held=(D.stocks[r.ticker].follow||[]).find(x=>x.status==='HELD');
- const late=(k.days>1?`第 ${k.days} 天（${zhDay(k.since)}第一次出现）。`:'')+(!held?(k.days>1?`战绩按第一次出现算，现在才${did}，结果会不一样。`:'')
+ // Without an open position the record takes this very signal (PENDING), however long it has been there: the first day was not filled, or already over.
+ const log=(D.stocks[r.ticker].bt[planKey()]||{}).audit||[],counted=log.some(a=>a.signal===D.meta.data_date&&a.status==='PENDING'),first=log.find(a=>a.signal===k.since&&a.status==='SKIPPED');
+ const late=(k.days>1?`第 ${k.days} 天（${zhDay(k.since)}第一次出现）。`:'')+(!held?(!counted?'规则有一笔旧的因为缺行情没法结算，战绩不会算这一次。':k.days>1?(first?`那次没成交：${AUDIT[first.reason]||first.reason}。`:'')+(nextIsHalf()?'':'规则手上没有这只股票，战绩会按这次算。'):'')
   :held.side===r.side?`规则 ${zhDay(held.entry_date)}开盘已经${did}了，止损 ${fmt(held.stop)}、目标 ${fmt(held.target)}，战绩按那次算。现在才${did}，结果会不一样。`:'规则手上还有一笔反方向的没离场，战绩不会算这一次。');
  return h('div',{},
   planIsDated()?null:h('p',{class:'warn'},'历史参考计划：原定的进场时间已经过了，或者没法确认数据是不是最新。只能当历史看，不是现在的机会。'),
