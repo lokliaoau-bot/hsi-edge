@@ -19,4 +19,5 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-lock.txt
       - run: pip install -r requirements-lock.txt
+      - run: python scratch/look.py
       - run: python -W ignore build_site.py --mode live --refresh --reps 2
