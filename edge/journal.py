@@ -6,6 +6,7 @@ deploy workflow appends it to the `journal` branch:
 
     python -m edge.journal append build/journal_input.json journal/
     python -m edge.journal summary journal/
+    python -m edge.journal verify journal/     # is the record consistent, and did every commit only add lines?
 
 Append-only by construction: the first record of a trading day wins, later runs of the same day are
 logged as duplicates, older days are logged as stale, and no existing line is ever rewritten.
@@ -16,7 +17,10 @@ from __future__ import annotations
 
 import csv
 import json
+import os
+import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from zoneinfo import ZoneInfo
@@ -57,6 +61,74 @@ def _append(path: Path, cols: list[str], rows: list[dict]) -> None:
         if new:
             w.writeheader()
         w.writerows({k: ('' if v is None else v) for k, v in r.items()} for r in rows)
+
+
+def problems(journal_dir) -> list[str]:
+    """Why the two files cannot be trusted or safely extended; empty when they are consistent.
+
+    signals.csv is written before runs.csv, so an interrupted append leaves signals without a run. Appending
+    again would store that day twice, and appending under another header would shift every later column."""
+    d, found = Path(journal_dir), []
+    for name, cols in (('signals.csv', SIGNAL_COLS), ('runs.csv', RUN_COLS)):
+        path = d / name
+        data = path.read_bytes() if path.exists() else b''
+        if not data:
+            continue
+        if data.splitlines()[0] != ','.join(cols).encode():
+            found.append(f'{name}：表头和程序的字段不一致')
+        if not data.endswith(b'\n'):
+            found.append(f'{name}：最后一行不完整')
+        if any(None in r or None in r.values() for r in _read(path)):
+            found.append(f'{name}：有的行字段数不对')
+    if found:
+        return found                                        # the columns cannot be read by name
+    signals = _read(d / 'signals.csv')
+    recorded = [r for r in _read(d / 'runs.csv') if r['status'] == 'recorded']
+    runs = {r['data_date']: r for r in recorded}
+    if [r['data_date'] for r in recorded] != sorted(runs):
+        found.append('runs.csv：同一交易日记了两次，或日期顺序不对')
+    if len({(s['data_date'], s['ticker'], s['side']) for s in signals}) != len(signals):
+        found.append('signals.csv：同一天同一只股票同一方向有重复')
+    states = Counter((s['data_date'], s['state']) for s in signals)
+    for day in sorted({s['data_date'] for s in signals} | set(runs)):
+        run = runs.get(day)
+        if run is None:
+            found.append(f'{day}：有信号，但没有对应的运行记录')
+        elif [str(states[day, 'READY']), str(states[day, 'WATCH'])] != [run['n_ready'], run['n_watch']]:
+            found.append(f'{day}：信号条数和运行记录不一致')
+        elif any((s['recorded_utc'], s['code_sha']) != (run['run_utc'], run['code_sha'])
+                 for s in signals if s['data_date'] == day):
+            found.append(f'{day}：信号的记录时间或程序版本和运行记录不一致')
+    return found
+
+
+def history_problems(journal_dir) -> list[str]:
+    """Commits of the checked-out branch, then the working files, that changed or removed an earlier line.
+
+    Needs the whole history (fetch-depth: 0). A force-push that replaces the history cannot be seen from
+    inside it; only a branch rule on GitHub prevents that."""
+    def git(*args):
+        return subprocess.run(['git', *args], cwd=journal_dir, capture_output=True)
+    commits = git('rev-list', '--reverse', '--topo-order', 'HEAD').stdout.decode().split()
+    shallow = Path(journal_dir) / git('rev-parse', '--git-path', 'shallow').stdout.decode().strip()
+    if not commits or (shallow.is_file() and set(shallow.read_text().split()) & set(commits)):
+        return ['没有完整的提交历史，无法核对']
+    found = []
+    for name in ('signals.csv', 'runs.csv'):
+        before = b''
+        for commit in [*commits, None]:
+            path = Path(journal_dir) / name
+            now = git('show', f'{commit}:{name}').stdout if commit else path.read_bytes() if path.exists() else b''
+            now = now.replace(b'\r\n', b'\n')               # a Windows checkout may rewrite line endings
+            if not now.startswith(before):
+                found.append(f"{name}：{commit[:7] if commit else '还没提交的文件'} 改动或删除了旧记录")
+            before = now
+    return found
+
+
+def has_run(journal_dir, date: str) -> bool:
+    """Whether a live build for this trading day has already succeeded (whatever its journal status)."""
+    return any(r.get('data_date') == date for r in _read(Path(journal_dir) / 'runs.csv'))
 
 
 def _now_utc():
@@ -114,6 +186,9 @@ def append(inp: dict, journal_dir, *, now=None) -> str:
         seen.add(key)
     d = Path(journal_dir)
     d.mkdir(parents=True, exist_ok=True)
+    found = problems(d)
+    if found:                                               # before anything is written
+        raise ValueError('journal is inconsistent, nothing appended: ' + '；'.join(found))
     done = {r['data_date'] for r in _read(d / 'runs.csv') if r.get('status') == 'recorded'}
     # Reserve five minutes for the subsequent git commit/push. The remote
     # receipt time still needs auditing; this is not cryptographic proof.
@@ -146,6 +221,16 @@ def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[0] == 'append':
         status = append(json.loads(Path(argv[1]).read_text(encoding='utf-8')), argv[2])
         print(f'journal: {status}')
+        if status == 'late' and os.environ.get('GITHUB_ACTIONS') == 'true':
+            print('::warning title=这一天的信号没有计入前瞻记录::开始得太晚，离下次开盘不到 35 分钟或已经开盘，按规则不能算事前记录')
+        return 0
+    if len(argv) == 2 and argv[0] == 'verify':
+        found = problems(argv[1]) + history_problems(argv[1])
+        print('\n'.join(found) or '前瞻记录前后一致，每次提交都只增加、没有改动旧记录')
+        return 1 if found else 0
+    if len(argv) == 2 and argv[0] == 'behind':              # for the workflow's alert; needs exchange_calendars
+        from .calendar import last_completed
+        print(f"behind={'false' if has_run(argv[1], str(last_completed().date())) else 'true'}")
         return 0
     if len(argv) == 2 and argv[0] == 'summary':
         print(json.dumps(summary(argv[1]), ensure_ascii=False))
