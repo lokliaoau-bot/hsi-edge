@@ -1,0 +1,25 @@
+# 行情体检：拿 Yahoo 的日线和港交所官方日报逐只核对，只打印结果，不改任何数据、规则或页面。
+# 在 Actions 里手动点 Run workflow，或改动体检脚本时自动跑。
+name: 行情体检
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths: ['qa/data_audit.py', '.github/workflows/data-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+      - run: pip install -r requirements-lock.txt
+      - run: python -W ignore qa/data_audit.py --layout
