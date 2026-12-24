@@ -1,5 +1,6 @@
 """Price cache (data/prices.sqlite): exact values, damaged content, concurrent first runs, crash safety."""
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -191,3 +192,29 @@ def test_a_cache_already_replaced_by_another_scan_is_kept(feed):
     prices(feed)                                            # the other scan: moved it and built a new one
     data._set_aside(feed.db, damaged, sqlite3.DatabaseError('file is not a database'))
     assert len(execute(feed.db, 'SELECT date FROM bars')) == len(feed.frame)
+
+
+def test_a_crash_in_the_middle_of_a_write_keeps_the_previous_snapshot(feed):
+    """The process dies after the old rows were deleted and half of the new ones written to disk."""
+    prices(feed)
+    before = execute(feed.db, 'SELECT * FROM bars ORDER BY date')
+    code = f'''
+import os, sqlite3, sys, types
+sys.path[:0] = [{str(data.ROOT)!r}, {str(data.ROOT / 'tests')!r}]
+from edge import data
+import test_db_cache as t
+connect, rows = sqlite3.connect, data._rows
+def small_memory(*a, **k):
+    conn = connect(*a, **k); conn.execute('PRAGMA cache_size=1'); return conn   # spill to the file at once
+def dies(*a):
+    whole = rows(*a); yield from whole[:len(whole) // 2]; os._exit(9)
+sqlite3.connect, data._rows = small_memory, dies
+frame = t.daily().assign(Volume=1)
+sys.modules['yfinance'] = types.SimpleNamespace(Ticker=lambda s: types.SimpleNamespace(history=lambda **k: frame))
+data.get_prices(t.T, 'live', True, now=t.NOW, db_path={str(feed.db)!r})
+'''
+    assert subprocess.run([sys.executable, '-W', 'ignore', '-c', code], timeout=120).returncode == 9
+    assert (feed.db.parent / 'prices.sqlite-journal').is_file()      # the write really was interrupted
+    assert execute(feed.db, 'SELECT * FROM bars ORDER BY date') == before
+    prices(feed)
+    assert len(feed.calls) == 1                                       # and it is still served
