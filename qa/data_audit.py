@@ -152,6 +152,63 @@ def compare(raw, days, codes):
         print('当天中位数偏离 5% 以上的日子：', {str(d.date()): round(v, 3) for d, v in by_day.items() if abs(v - 1) > .05} or '没有')
 
 
+def refetch(raw, end):
+    """Do missing or zero-volume rows come back when Yahoo is asked for a short range around them?"""
+    import yfinance as yf
+    head('F. 缺的日线，换个短区间能不能取回')
+    asks, latest = [], sessions('2020-01-02', end)[-61:]
+    for ticker, f in raw.items():
+        gone = [(d, '缺') for d in sessions(f.index[0], end).difference(f.index)]
+        flat = [(d, '零成交') for d in f.index[f.volume.le(0)].difference(half_days())]
+        half = [(d, '半日市') for d in f.index[f.volume.le(0)].intersection(half_days())[-1:]]
+        asks += [(ticker, d, why) for d, why in gone + flat + half
+                 if d in latest or (why != '半日市' and int(d.strftime('%j')) % 6 == 0) or (why == '半日市' and ticker < '0100')]
+    counts = Counter()
+    for ticker, day, why in asks:
+        f, out = raw[ticker], []
+        for before, after in ((6, 4), (20, 15), (0, 1)):
+            try:
+                h = data._normalize(yf.Ticker(ticker).history(
+                    start=(day - pd.Timedelta(days=before)).date().isoformat(),
+                    end=(day + pd.Timedelta(days=after)).date().isoformat(),
+                    interval='1d', auto_adjust=False, actions=False, raise_errors=True, timeout=15))
+                row = h.loc[day] if day in h.index else None
+                both = h.index.intersection(f.index).difference([day])
+                same = np.allclose(h.loc[both, 'close'], f.loc[both, 'close'], rtol=1e-6) if len(both) else None
+                out.append(None if row is None else (*(round(float(row[c]), 4) for c in ('open', 'high', 'low', 'close', 'adj close', 'volume')), same))
+            except Exception as exc:
+                out.append(type(exc).__name__)
+        good = [isinstance(o, tuple) and np.isfinite(o[:6]).all() and o[5] > 0 for o in out]
+        counts[why, any(good)] += 1
+        print(ticker, day.date(), why, '取回' if any(good) else '取不回', out)
+    print({f'{k[0]} {"取回" if k[1] else "取不回"}': v for k, v in counts.items()})
+    probe = {}
+    for back in (9, 12, 15, 20, 25, 30, 40, 60, 90, 120, 250):
+        day = sessions('2020-01-02', end)[-back]
+        try:
+            probe[str(day.date())] = len(stock_quotes(day, [5, 700, 9999]))
+        except ReportUnavailable as exc:
+            probe[str(day.date())] = str(exc)
+        time.sleep(PAUSE)
+    print('旧日报还读得到吗：', probe)
+
+
+def suspicious_dividends(raw):
+    """On an ex-date the quoted price falls by about the dividend. A step in the factor without a fall is suspect."""
+    head('G. 分红调整和当天跌幅对不对得上')
+    for ticker, f in raw.items():
+        factor = f['adj_close'] / f.close
+        step, move = factor / factor.shift() - 1, f.close.pct_change(fill_method=None)
+        opened = f.open / f.close.shift() - 1
+        for day in f.index[step.abs() > .05]:
+            print(f'{ticker} {day.date()} 分红约 {step[day]:.1%} 开盘 {opened[day]:+.1%} 收盘 {move[day]:+.1%} 复权后 {(1 + move[day]) * (1 + step[day]) - 1:+.1%}')
+        back = f.index[(step < -1e-4)]
+        if len(back):
+            print(f'{ticker} 复权因子倒退：', '、'.join(str(d.date()) for d in back[:5]))
+    f = raw['0300.HK']
+    print(f.loc['2024-07-01':'2024-10-15', ['open', 'high', 'low', 'close', 'volume', 'adj_close']].to_string())
+
+
 def rule_versions(scan):
     """What the r5 change (repairs compare the quoted close) did to the real sample. Counts only."""
     head('D. r4 与 r5 在真实数据上差多少')
@@ -242,7 +299,9 @@ def main() -> int:
     picks = {planned[int(i)] for i in np.linspace(0, len(planned) - 1, a.days)} | set(planned[-a.recent:])
     picks |= set(shared[:12]) | {d for d in half_days() if planned[0] <= d <= scan.date}
     codes = {int(c): t for c, t in zip(data.universe().code, data.universe().ticker)}
-    compare(raw, sorted(picks), codes)
+    suspicious_dividends(raw)
+    refetch(raw, scan.date)
+    compare(raw, sorted(d for d in picks if d > scan.date - pd.Timedelta(days=60)), codes)
     features, signals = rule_versions(scan)
     signal_days(raw, features, signals)
     return 0
