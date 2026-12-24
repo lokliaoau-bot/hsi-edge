@@ -164,7 +164,7 @@ def stock_payload(f: pd.DataFrame, sig: pd.DataFrame) -> dict:
                 est=[int(bool(x)) for x in t.get('est_bar', pd.Series(False, index=t.index))],
                 raw=p3(t.close_raw if 'close_raw' in t else t.close))
     signals = [dict(date=day(r.date), side=r.side, state=r.state, score=int(r.score),
-                    stop=num(r.stop, 3), target=num(r.target, 3), gates=r.failed_gates or '')
+                    stop=num(r.stop), target=num(r.target), gates=r.failed_gates or '')   # rounded like the rank rows
                for r in sig.tail(30).itertuples()]
     bt = {}
     for h in HORIZONS:

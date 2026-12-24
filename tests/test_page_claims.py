@@ -3,11 +3,13 @@ import json
 import re
 from dataclasses import replace
 
+import numpy as np
+import pandas as pd
 import pytest
 
 import build_site
 from edge.backtest import simulate
-from edge.data import universe
+from edge.data import get_prices, universe
 from edge.research import COSTS, verdict
 from edge.scanner import scan_market as real_scan
 from edge.strategy import Config
@@ -122,3 +124,26 @@ def test_win_rate_and_money_are_the_same_whole_numbers_in_every_sentence(live, p
     got = phone(live, f"""return {json.dumps([s for s, _ in shown])}.map(s=>{{D.research.h20_r3.all=s;pooledView();
         return[record(null).match(/约 (\\d+) 次.*每次. ([\\d,]+) 港元/).slice(1).map(x=>+x.replace(',','')),withClass('pooled','tile').slice(1).map(x=>Math.abs(parseInt(x.kids[0].textContent.replace('−','-'))))]}})""")
     assert got == [[whole, whole] for _, whole in shown]
+
+
+def test_one_signal_has_one_loss_and_one_target(live, phone):
+    """The same trade read "约亏 5.0%" and "止损距离 5.1%", and its target was a cent off in the calculator and in the raw records."""
+    rng, f, cases = np.random.default_rng(1), get_prices('0700.HK'), []
+    f = f.assign(ma10=f.close, ma20=f.close, ma50=f.close, est_bar=False, est_uncertain=False).tail(200)
+    for _ in range(12):
+        side, close = np.where(rng.random(30) < .5, 1, -1), np.exp(rng.uniform(np.log(2), np.log(600), 30)).round(2)
+        stop = close * (1 - side * rng.uniform(.015, .06, 30))
+        sig = pd.DataFrame(dict(date=f.index[-30:], side=np.where(side == 1, 'LONG', 'SHORT'), state='WATCH', score=90, close=close, stop=stop,
+                                target=close + side * 3 * abs(close - stop), stop_pct=side * (close - stop) / close, failed_gates=''))
+        for r, record in zip(sig.itertuples(), build_site.stock_payload(f, sig)['signals'], strict=True):
+            row = {k: build_site.num(getattr(r, k)) for k in ('close', 'stop', 'target', 'stop_pct')}      # as in build()
+            cases.append([dict(row, side=r.side, open_range=build_site.open_range(r.close, r.stop, r.side)), record])
+    got = phone(live, f"""go('#stock-0700');const st=D.stocks['0700.HK'],b=st.bars,n=b.c.length-1,find=(id,x)=>[...seen(id).matchAll(x)].map(m=>m[1]);
+        return {json.dumps(cases)}.map(([row,record])=>{{Object.assign(D.rank[0],row);b.raw[n]=b.c[n]=row.close;st.signals=[record];stock();
+         const cells=$('sigTable').all(e=>e.tag==='td').map(e=>e.textContent),ends=withClass('setup','ends')[0].kids.map(e=>e.kids);
+         return[find('setup',/(?:约亏|止损距离) ([\\d.]+%)/g).concat(ends[0][3].textContent.slice(2)),[ends[0][2].textContent,cells[4]],
+          find('setup',/[跌涨]到 ([\\d.]+)：到目标/g).concat(find('sizer',/目标价是 ([\\d.]+)/g),ends[1][2].textContent,cells[5])]}})""")
+    for (row, _), (losses, stops, targets) in zip(cases, got, strict=True):
+        assert len(losses) == 3 and len(set(losses)) == 1, (row, losses)
+        assert len(set(stops)) == 1, (row, stops)
+        assert len(targets) == 4 and len(set(targets)) == 1, (row, targets)
