@@ -126,7 +126,7 @@ def test_research_download_is_unchanged(feed):
 def test_live_scan_release_gate_requires_real_latest_bars(feed, monkeypatch, upstream_recovers):
     # Exercise scanner's real default loader for four stocks; benchmark is real-shaped fixture.
     original = scanner.get_prices
-    def get_prices(t, mode, refresh, *, now):
+    def get_prices(t, mode, refresh, *, now, **_):
         if t == data.BENCHMARK:
             return data.clean(data.adjust_dividends(daily()))
         return original(t, mode, refresh, now=NOW, db_path=feed.db)
@@ -231,7 +231,7 @@ def test_a_dropped_connection_in_the_second_request_uses_the_scan_retries(feed, 
         assert conn.execute('SELECT COUNT(*) FROM bars').fetchone()[0] == 0
     original, waits = scanner.get_prices, []
 
-    def get_prices(t, mode, refresh, *, now):
+    def get_prices(t, mode, refresh, *, now, **_):
         if t == data.BENCHMARK:
             return data.clean(data.adjust_dividends(daily()))
         return original(t, mode, refresh, now=NOW, db_path=feed.db)

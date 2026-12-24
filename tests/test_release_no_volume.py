@@ -62,7 +62,7 @@ def test_an_error_page_is_retried_like_a_dropped_connection(monkeypatch):
     """A 502 page raises JSONDecodeError, which is a ValueError; it used to end the whole build."""
     broken, waits = {BENCHMARK, '0005.HK'}, []
 
-    def get_prices(ticker, mode, refresh, *, now):
+    def get_prices(ticker, mode, refresh, *, now, **_):
         if ticker in broken:
             broken.remove(ticker)
             raise json.JSONDecodeError('Expecting value', '<html>502</html>', 0)

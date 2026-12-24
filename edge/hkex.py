@@ -1,7 +1,7 @@
 """Read HKEX's official daily report: the HSI *price index* close, and what each stock closed at and traded.
 
-The index close can fill a session Yahoo left blank (edge/data.py). Stock quotes are only compared with Yahoo's
-rows, never written into the price history."""
+The index close can fill a session Yahoo left blank (edge/data.py). Stock quotes are compared with Yahoo's
+rows; they complete a newest row whose close Yahoo has emptied, in memory only, never in the stored price history."""
 import html
 import re
 from decimal import Decimal
@@ -13,7 +13,7 @@ _HEADER = re.compile(
     r'Morning\s+Afternoon\s+Prev\s+Change\s+%change\s+Closing\s+Closing\s+'
     r'HANG SENG INDEX[ \t]+([0-9]+\.\d{2})[ \t]+([0-9]+\.\d{2}|-)[ \t]+'
     r'([0-9]+\.\d{2})[ \t]+'
-    r'([+-]?\d+\.\d{2})[ \t]+([+-]?\d+\.\d{3})[ \t]*$', re.M)
+    r'([+-]?\d+\.\d{2})[ \t]+([+-]?\d+\.\d{2,3})[ \t]*$', re.M)
 
 
 class ReportUnavailable(ValueError):
@@ -38,8 +38,9 @@ def _parse_close(text, day, previous=None):
     if afternoon == '-' and day not in half_days():
         raise ReportUnavailable('不是半日市，但日报没有午后收市')
     close, prev, delta, pct = map(Decimal, [morning if afternoon == '-' else afternoon, *rest])
+    unit = Decimal(1).scaleb(pct.as_tuple().exponent)       # last printed digit: three decimals, but two on a half-day
     if (min(close, prev) <= 0 or previous is not None and abs(Decimal(str(previous)) - prev) >= Decimal('0.005')
-            or close - prev != delta or abs(100 * delta / prev - pct) > Decimal('0.0005')):
+            or close - prev != delta or abs(100 * delta / prev - pct) > unit / 2):
         raise ReportMismatch('日报前收、涨跌点数或涨跌幅不一致')
     return float(close)
 

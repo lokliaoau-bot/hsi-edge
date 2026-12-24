@@ -43,14 +43,17 @@ class World:
         if interval == '1h':
             f = f[~f.index.isin(half)]
             return f[['Close']].set_index((f.index + pd.Timedelta(hours=15.5)).tz_localize('Asia/Hong_Kong'))
-        if ticker != '^HSI':                                 # overnight a half-day becomes one price without a volume
-            old = f.index.isin(half) & (f.index < today)
-            for c in ('Open', 'High', 'Low'):
-                f.loc[old, c] = f.Close[old]
+        last, hours = f.index[-1], 49 if ticker == '^HSI' else 29.5 if f.index[-1] in half else 31.6
+        if last < today and self.now < last + pd.Timedelta(hours=hours):      # after midnight the close is empty for a while
+            f.loc[last, ['Close', 'Adj Close']] = np.nan                      # and the rest unfinished
+            f['Volume'] = f.Volume.astype(float)
+            f.loc[last, 'Volume'] *= 0 if ticker == '^HSI' else .97
+        if ticker != '^HSI':                                 # then a half-day is one price, from before the closing auction
+            old = f.index.isin(half) & (f.index + pd.Timedelta(hours=29.5) <= self.now)
+            price = (f.Close * 1.002).round(2).clip(f.Low, f.High)[old]
+            for c in ('Open', 'High', 'Low', 'Close', 'Adj Close'):
+                f.loc[old, c] = price
             f.loc[old, 'Volume'] = 0
-        last = f.index[-1]                                   # after midnight the latest row is empty for a while
-        if last < today and self.now < last + pd.Timedelta(hours=49 if ticker == '^HSI' else 31.6):
-            f.loc[last] = np.nan
         return f
 
     def report(self, day, enough):
@@ -60,7 +63,7 @@ class World:
         close, before = index[day], index[index.index < day].iloc[-1]
         afternoon = '-' if day in calendar.half_days() else f'{close:.2f}'
         text = (f'DATE: {day.day} {hkex._MONTHS[day.month - 1]} {day.year}\n Morning  Afternoon  Prev  Change  %change\n Closing  Closing\n'
-                f'HANG SENG INDEX {close:.2f} {afternoon} {before:.2f} {close - before:+.2f} {100 * (close - before) / before:+.3f}\nPRV.CLO./\n')
+                f'HANG SENG INDEX {close:.2f} {afternoon} {before:.2f} {close - before:+.2f} {100 * (close - before) / before:+.{2 if day in calendar.half_days() else 3}f}\nPRV.CLO./\n')
         for t in list(SEEDS)[1:]:
             r = self.bars[t].loc[day]
             text += (f'{int(t[:-3]):>6} STOCK            HKD {1:8.2f} {r.Close:8.2f} {r.High:8.2f} {r.Volume:20,.0f}\n'
@@ -109,7 +112,7 @@ def test_christmas_new_year_and_a_cancelled_session(evening, phone):  # noqa: F8
     due, seen, recorded = {}, {}, []
     for at, expected in [('2026-12-22 19:30', 'recorded'), ('2026-12-23 19:30', 'recorded'),
                          ('2026-12-24 12:35', 'recorded'), ('2026-12-24 23:17', 'duplicate'),
-                         ('2026-12-25 05:30', None),                       # Yahoo has emptied the rows
+                         ('2026-12-25 03:15', 'duplicate'), ('2026-12-25 05:45', 'duplicate'),     # an empty close, then one price
                          ('2026-12-26 17:17', 'duplicate'), ('2026-12-28 19:30', 'recorded'),
                          ('2026-12-29 19:30', None), ('2026-12-30 08:00', None),         # the storm: nothing new to show
                          ('2026-12-30 19:30', 'recorded'), ('2026-12-31 08:10', 'duplicate'),
@@ -132,6 +135,6 @@ def test_christmas_new_year_and_a_cancelled_session(evening, phone):  # noqa: F8
         assert ('12 月 29 日港交所临时没有开市' in text) is (day > '2026-12-29')
     assert recorded == ['2026-12-22', '2026-12-23', '2026-12-24', '2026-12-28', '2026-12-30', '2026-12-31', '2027-01-04']
     stopped, bought, sold = ('0322.HK', 'SHORT', '2026-12-22'), ('1099.HK', 'LONG', '2026-12-23'), ('1398.HK', 'SHORT', '2026-12-24')
-    assert [seen[f'2026-12-{at}'].get(stopped) for at in ('24 12:35', '26 17:17', '28 19:30')] == ['CLOSED', 'HELD', 'CLOSED']
+    assert [seen[f'2026-12-{at}'].get(stopped) for at in ('24 12:35', '26 17:17', '28 19:30')] == ['CLOSED', 'UNSETTLED', 'CLOSED']
     assert [seen[f'2026-12-{at}'].get(bought) for at in ('24 12:35', '26 17:17', '28 19:30')] == ['HELD', 'SKIPPED', 'NO_ENTRY']
     assert seen['2026-12-26 17:17'][sold] == 'REVISED'

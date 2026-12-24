@@ -204,7 +204,7 @@ def test_an_unconfirmed_price_does_not_hide_an_open_position(phone, monkeypatch,
     ticker, before, day = '9901.HK', *(('2026-01-08', '2026-01-09') if sessions_held == 18 else ('2026-01-09', '2026-01-12'))
     before, day = pd.Timestamp(before), pd.Timestamp(day)
 
-    def bars_until(t, mode, refresh, *, now):
+    def bars_until(t, mode, refresh, *, now, **_):
         return get_prices(t).loc[:day]
 
     def official(date, codes):

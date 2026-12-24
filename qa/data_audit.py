@@ -11,6 +11,7 @@ import argparse
 from collections import Counter
 from contextlib import closing
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import time
@@ -20,8 +21,8 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from edge import data, strategy  # noqa: E402
-from edge.calendar import half_days, sessions  # noqa: E402
-from edge.hkex import ReportUnavailable, _read, stock_quotes  # noqa: E402
+from edge.calendar import half_days, last_completed, sessions  # noqa: E402
+from edge.hkex import ReportUnavailable, _parse_close, _read, hsi_close, stock_quotes  # noqa: E402
 from edge.scanner import scan_market  # noqa: E402
 
 PAUSE = 1.0  # seconds between two reports: one reader, not a crawler
@@ -216,8 +217,10 @@ def half_day_later(scan):
         return
     head(f'G. {scan.date.date()} 只开半天：以后行情变成一个价格，今天的信号还在不在')
     bench, gone, real = data.get_prices(data.BENCHMARK, 'live').close, [], 0
+    # A repaired row is not stored, so those stocks are read again and completed the same way.
+    quotes = stock_quotes(scan.date, [int(t[:-3]) for t in scan.requested]) if scan.bar_repairs else {}
     for t, s in scan.signals.items():
-        f = data.get_prices(t, 'live')
+        f = data.get_prices(t, 'live', official=lambda day: quotes)
         real += f.volume.iloc[-1] > 0
         today = s[s.date.eq(scan.date) & s.state.eq('READY')]
         f.loc[f.index[-1], ['open', 'high', 'low']] = f.close.iloc[-1]
@@ -241,11 +244,52 @@ def layout(day):
             print(code, repr(text[i:i + 220]))
 
 
+def index_lines(day):
+    """The index part of the newest report as printed, and what the reader makes of it. First, because nothing else runs without it."""
+    head(f'官方日报 {day.date()} 的恒指栏')
+    try:
+        text = _read(day, lambda body: len(body) >= 16384)[:16384]
+    except ReportUnavailable as e:
+        return print('读不到：', e)
+    lines = text.splitlines()
+    for i in sorted({j for i, line in enumerate(lines) if re.search(r'DATE:|closing|HANG SENG INDEX', line, re.I) for j in (i - 1, i, i + 1) if 0 <= j < len(lines)}):
+        print(i, repr(lines[i][:160]))
+    try:
+        print('读出收盘', hsi_close(day))
+    except ValueError as e:
+        print('认不出：', type(e).__name__, e)
+
+
+def index_rows(days):
+    """Every index row still online: the shapes the numbers come in, and the rows the reader refuses."""
+    head(f'最近 {len(days)} 份日报的恒指栏')
+    shapes, bad = Counter(), []
+    for day in days:
+        time.sleep(PAUSE)
+        try:
+            text = _read(day, lambda body: len(body) >= 16384)[:16384]
+        except ReportUnavailable as e:
+            bad.append((str(day.date()), str(e)))
+            continue
+        row = next((line.strip() for line in text.splitlines() if line.strip().startswith('HANG SENG INDEX')), '没有这一行')
+        shapes[' '.join(re.sub(r'\d', '9', re.sub(r'\d+(?=\.)', '9', row)).split())] += 1
+        try:
+            _parse_close(text, day)
+        except ValueError as e:
+            bad.append((str(day.date()), row, str(e)))
+    for shape, n in shapes.most_common():
+        print(n, shape)
+    print('读不出的：', *(bad or ['没有']), sep='\n  ')
+
+
 def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument('--recent', type=int, default=20, help='latest sessions to compare; HKEX keeps about two months online')
     p.add_argument('--layout', action='store_true', help="also print a piece of the report's raw text")
     a = p.parse_args()
+    newest = last_completed(pd.Timestamp.now(tz='UTC'))
+    index_lines(newest)
+    index_rows(sessions(newest - pd.Timedelta(days=70), newest)[-a.recent:])
     scan = scan_market('live')
     print('行情日期', scan.date.date(), '可扫描', len(scan.features), '排除', scan.errors, '指数补数', scan.index_repairs)
     raw = raw_rows()
@@ -253,13 +297,20 @@ def main() -> int:
     if a.layout:
         layout(scan.date)
     print('和官方核对', scan.official)
+    for t in scan.stale:
+        print('  最新行情不能用：', scan.errors[t])
+    if scan.bar_repairs:
+        print(f'{len(scan.bar_repairs)} 只的最新一天是官方日报补的，日线没有存下来，下面 A 到 F 跳过它们：', '、'.join(scan.bar_repairs))
+    if not raw:
+        half_day_later(scan)
+        return 0
     coverage(raw, scan.date)
     oddities(raw)
     codes = {int(c): t for c, t in zip(data.universe().code, data.universe().ticker)}
     suspicious_dividends(raw)
     dropped_rows(scan.date)
     compare(raw, sessions(scan.date - pd.Timedelta(days=70), scan.date)[-a.recent:], codes)
-    signal_days(raw, scan.features, scan.signals)
+    signal_days(raw, scan.features, {t: s for t, s in scan.signals.items() if t in raw})
     half_day_later(scan)
     return 0
 

@@ -140,7 +140,7 @@ def feeds(monkeypatch):
         if isinstance(state.quotes, Exception):
             raise state.quotes
         return state.quotes
-    monkeypatch.setattr(scanner, 'get_prices', lambda t, m, r, now: bars[t])
+    monkeypatch.setattr(scanner, 'get_prices', lambda t, m, r, **_: bars[t])
     monkeypatch.setattr(scanner, 'stock_quotes', quotes)
     monkeypatch.setattr(scanner, 'hsi_close', lambda day: state.index)
     state.scan = lambda: scanner.scan_market('live', tickers=[t for t in bars if t != data.BENCHMARK])
