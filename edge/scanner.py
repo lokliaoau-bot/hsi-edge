@@ -4,7 +4,7 @@ import time
 import numpy as np
 import pandas as pd
 from .data import universe,get_prices,BENCHMARK,INDEX_SOURCES,StaleDataError
-from .calendar import sessions
+from .calendar import half_days,sessions
 from .strategy import clean,features_from_closes,signals,sector_context,Config
 
 @dataclass
@@ -20,6 +20,7 @@ class Scan:
     stale:list=field(default_factory=list)   # latest bar cannot be confirmed
     failed:list=field(default_factory=list)  # unexpected processing errors
     index_repairs:dict=field(default_factory=dict)  # session -> source of an HSI close Yahoo left blank
+    no_volume:list=field(default_factory=list)  # latest full-session bar without volume: suspended, or not filled in yet
 
     @property
     def source(self):
@@ -66,7 +67,11 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
     if not selected: raise ValueError('没有选择股票')
     outside=[t for t in selected if t not in set(all_tickers)]
     if outside: raise ValueError('不在恒指 95 只成分股名单内：'+'、'.join(outside[:10]))
-    bench=loader(BENCHMARK,mode,refresh)
+    try: bench=loader(BENCHMARK,mode,refresh)
+    except ValueError: raise                  # already says what is wrong with the data
+    except Exception as e:                    # still no connection after the retries: say so instead of a traceback
+        if not default_loader: raise
+        raise StaleDataError(f'读取恒指行情失败（多半是断线或被限流）：{type(e).__name__}：{e}') from e
     if bench.empty or len(bench)<61: raise ValueError('Benchmark history insufficient')
     date=bench.index[-1]; expected=sessions(bench.index[0],date)
     if not expected.equals(bench.index): raise ValueError('Benchmark has missing/non-session bars')
@@ -80,7 +85,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
         if not cleaned_bench.index.equals(bench.index): raise ValueError('Benchmark has invalid price/volume bars')
         bench=cleaned_bench
     benchmark_closes = bench.close
-    fs={}; ss={}; errors={}; stale=[]; failed=[]; rows=[]
+    fs={}; ss={}; errors={}; stale=[]; failed=[]; rows=[]; no_volume=[]; full_day=date not in half_days()
     for i,t in enumerate(selected):
         try:
             # Missing data and ordinary exclusions are different release conditions.
@@ -97,6 +102,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
                 continue
             if not bars.index.isin(sessions(bars.index[0],date)).all():
                 raise ValueError('股票行情含非交易日记录')
+            if full_day and bars.volume.iloc[-1]<=0: no_volume.append(t)      # before the repair estimates one
             f=features_from_closes(bars,benchmark_closes,cfg)
             if f.empty:
                 raise StaleDataError(f'{t}：清洗后无可用行情')
@@ -122,4 +128,4 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
             if progress: progress((i+1)/len(selected))
     rank=pd.DataFrame(rows) if rows else pd.DataFrame(columns=['ticker','date','side','score','state','close','catalyst','failed_gates'])
     rank=rank.merge(u,on='ticker').assign(data_mode=mode,short_availability='UNVERIFIED').sort_values(['score','ticker','side'],ascending=[False,True,True]).reset_index(drop=True)
-    return Scan(mode,date,selected,fs,ss,errors,rank,sector_context(fs,u,date),stale,failed,repairs)
+    return Scan(mode,date,selected,fs,ss,errors,rank,sector_context(fs,u,date),stale,failed,repairs,no_volume)

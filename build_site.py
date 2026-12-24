@@ -27,7 +27,7 @@ import pandas as pd
 
 from edge.backtest import entry_range, metrics, simulate
 from edge.calendar import calendar, half_days, journal_window, snapshot_window
-from edge.data import BASIS, ROOT, StaleDataError
+from edge.data import BASIS, ROOT, StaleDataError, next_review, universe, universe_warning
 from edge.research import CAVEATS, COSTS, pooled, verdict
 from edge import h07, journal
 from edge.scanner import scan_market
@@ -49,6 +49,9 @@ OUT = ROOT / 'site'
 # and never for more; those gaps are still missing months later, so a retry does not fill them.
 # More than this means the source has not updated yet: fail and keep yesterday's site.
 MAX_STALE = 2
+# Yahoo can also answer with placeholders: on 2024-01-15 it gave 52 stocks no volume. One or two such stocks are
+# suspensions; this many at once is a source that is not ready, and the page would show estimates or "suspended".
+MAX_NO_VOLUME = 10
 TEMPLATE = ROOT / 'web' / 'mobile.html'
 JOURNAL_DIR = ROOT / 'journal'                 # `journal` branch checkout (deploy workflow); optional
 JOURNAL_INPUT = ROOT / 'build' / 'journal_input.json'
@@ -290,7 +293,8 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
         meta=dict(app=APP_VERSION, mode=mode, data_date=day(scan.date), built_utc=now.isoformat(timespec='seconds'),
                   built_hkt=now.tz_convert('Asia/Hong_Kong').strftime('%Y-%m-%d %H:%M'), code=git_sha(),
                   source=scan.source,
-                  basis=BASIS if mode == 'live' else 'synthetic', universe_asof='2026-12-07',
+                  basis=BASIS if mode == 'live' else 'synthetic', universe_asof=(listed := universe().effective_date.max()),
+                  universe_due=day(next_review(listed)) if mode == 'live' and universe_warning(scan.date) else None,
                   hkex_asof=str(names.as_of.iloc[0]), costs=COSTS,
                   strategy=dict(id=STRATEGY_ID, version=STRATEGY_VERSION, name_zh=STRATEGY_NAME_ZH),
                   journal=journal.summary(JOURNAL_DIR) if mode == 'live' else None,
@@ -299,7 +303,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
         quality=dict(index_repairs=scan.index_repairs, requested=len(scan.requested), covered=len(scan.features), errors=scan.errors,
                      error_names={t: simple(names.name_zh[t[:-3].zfill(5)]) for t in scan.errors if t[:-3].zfill(5) in names.index},
                      error_names_hk={t: names.name_zh[t[:-3].zfill(5)] for t in scan.errors if t[:-3].zfill(5) in names.index},
-                     stale=list(scan.stale), failed=list(scan.failed), upcoming_half_days=upcoming),
+                     stale=list(scan.stale), failed=list(scan.failed), no_volume=list(scan.no_volume), upcoming_half_days=upcoming),
         rank=rows,
         sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
         stocks={t: stock_payload(f, scan.signals[t]) for t, f in scan.features.items()},
@@ -319,6 +323,9 @@ def release_problem(payload: dict) -> str | None:
     if len(q.get('stale', [])) > MAX_STALE:
         return (f"{len(q['stale'])} 只股票无法确认 {payload['meta']['data_date']} 的最新行情（最多容许 {MAX_STALE} 只），"
                 '数据源可能还没更新完，本次不上线，保留上一版')
+    if len(q.get('no_volume', [])) > MAX_NO_VOLUME:
+        return (f"{len(q['no_volume'])} 只股票在 {payload['meta']['data_date']} 没有成交量（最多容许 {MAX_NO_VOLUME} 只），"
+                '不像停牌，更像数据源还没更新完，本次不上线，保留上一版')
     return None
 
 
