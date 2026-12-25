@@ -86,15 +86,14 @@ def check_official(ticker, bars, quotes, official):
 JUMP=.15             # a change from close to close that makes the scan ask the report of that day as well
 MAX_UNEXPLAINED=.05  # largest real one on 4,180 stock-days: 1.6%, a dividend in US dollars that Yahoo took for HK dollars
 
-def late_adjustment(bars, quotes, ticker, report):
-    """unadjusted_history() of the latest bar, then of every jump in the 40 sessions before it, and the day it is about.
-    Yahoo can need more than a day, and the report of the next day no longer shows a split. `report(day)`: earlier quotes."""
-    latest=bars.index[-1]; days=[latest]
-    if quotes: days+=[*bars.index[bars.close.pct_change().abs().gt(JUMP)&(bars.volume>0)].intersection(bars.index[-41:-1])]
-    for d in days:
-        problem=unadjusted_history(bars.loc[:d],quotes if d==latest else report(d),ticker)
-        if problem: return problem,d
-    return None,latest
+def late_adjustment(bars, ticker, date, report):
+    """unadjusted_history() of `date`, today, and of every jump in the last 40 sessions: why, and the rows before that day.
+    Yahoo can need more than a day, and the report of the next day no longer shows a split. `report(day)`: its quotes."""
+    jumps=bars.index[bars.close.pct_change().abs().gt(JUMP)&(bars.volume>0)].intersection(bars.index[-41:])
+    for d in [*bars.index[-1:].intersection([date]),*jumps.difference([date])]:
+        problem=unadjusted_history(bars.loc[:d],report(d),ticker)
+        if problem: return problem,bars.loc[:d].iloc[:-1]
+    return None,bars
 
 
 def without_a_trade(bars, quote):
@@ -174,6 +173,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
         raise StaleDataError(f'^HSI：{date.date()} 的收盘和前一个交易日完全相同，像是占位数据，不当作最新行情')
     quotes,unread=official_quotes(date,float(bench.close.iloc[-1]),u) if default_loader and mode=='live' else ({},None)
     official=dict(checked=0,close_only=0,unread=unread) if default_loader and mode=='live' else {}
+    report=(lambda day: official_day(day,before=True)) if default_loader and mode=='live' else lambda day: {}
     bar_repairs={}; fs={}; ss={}; errors={}; stale=[]; failed=[]; rows=[]; no_volume=[]; left_out={}; full_day=date not in half_days()
     for i,t in enumerate(selected):
         try:
@@ -189,7 +189,8 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
                 errors[t]=str(e) or type(e).__name__
                 (no_volume if isinstance(e,Suspended) else stale).append(t)
                 known=getattr(e,'bars',None)      # a position in it is still open: follow it as far as it is known
-                if known is not None: left_out[t]=features_from_closes(known,benchmark_closes,cfg)
+                if known is not None: known=late_adjustment(known,t,date,report)[1]
+                if known is not None and len(known): left_out[t]=features_from_closes(known,benchmark_closes,cfg)
                 continue
             if not bars.index.isin(sessions(bars.index[0],date)).all():
                 raise ValueError('股票行情含非交易日记录')
@@ -198,11 +199,12 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
             quote=bars.close_raw if 'close_raw' in bars else bars.close
             if bars.volume.iloc[-1]<=0 and (full_day or quote.iloc[-1]==quote.shift().iloc[-1]):
                 no_volume.append(t)           # before the repair estimates one; a half-day never has volume
-            problem,since=late_adjustment(bars,quotes,t,lambda d: official_day(d,before=True))
-            if not problem and not repaired: problem=check_official(t,bars,quotes,official)     # a repaired bar proves nothing
+            problem,known=late_adjustment(bars,t,date,report)
+            if not problem and not repaired:                  # a repaired bar proves nothing
+                problem=check_official(t,bars,quotes,official); known=bars.iloc[:-1]
             if problem:                       # a position is still open: follow it up to the last confirmed day
-                errors[t]=problem; confirmed=features_from_closes(bars.loc[:since].iloc[:-1],benchmark_closes,cfg)
-                if len(confirmed): left_out[t]=confirmed
+                errors[t]=problem
+                if len(known): left_out[t]=features_from_closes(known,benchmark_closes,cfg)
                 # Only a half-day placeholder that repeats the previous close has its own gate (no_volume).
                 if full_day or t not in no_volume: stale.append(t)
                 continue

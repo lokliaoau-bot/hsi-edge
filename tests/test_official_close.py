@@ -428,6 +428,30 @@ def test_a_split_that_yahoo_applies_days_late_keeps_the_stock_out_until_then(nig
     assert '0700.HK' in night.scan().features and night.asked == [DAY]
 
 
+@pytest.mark.parametrize('today', ['missing', 'suspended', 'report not out'])
+def test_a_late_split_makes_no_false_exit_when_today_is_missing_as_well(night, today):
+    """Codex, PR #36: the history that a missing stock brings along was followed without this check."""
+    first = night.full['0700.HK'].index[-4]
+    before = night.full['0700.HK'].Close.iloc[-5]
+    for f in (night.full['0700.HK'], night.now['0700.HK']):
+        halve(f, f.index >= first)
+    previous_close(night, first, round(before / 2, 3))
+    good = night.quotes
+    if today != 'report not out':
+        night.now['0700.HK'] = night.now['0700.HK'].iloc[:-1]
+        night.quotes = lambda day, codes: {**good(day, codes), **({700: None} if today == 'suspended' and day == DAY else {})}
+    else:
+        def quotes(day, codes):
+            if day == DAY:
+                raise ReportUnavailable('HTTPError')
+            return good(day, codes)
+        night.quotes = quotes
+    scan = night.scan()
+    assert '0700.HK' not in scan.features and list(scan.features) == ['0005.HK', '9988.HK']
+    left = scan.left_out['0700.HK']
+    assert left.index[-1] < first and left.close.pct_change().min() > -.2 and first in night.asked
+
+
 def test_a_real_crash_is_no_split_even_when_a_split_follows(night):
     """The report of the crash prints prices from before the split; Yahoo has divided them all by now."""
     crash, split = night.full['0700.HK'].index[-9], night.full['0700.HK'].index[-3]
