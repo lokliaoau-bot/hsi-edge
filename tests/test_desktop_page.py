@@ -104,3 +104,10 @@ def test_a_ready_stock_never_stands_without_the_losing_record():
 def test_a_signal_of_the_last_day_is_counted_too():
     """A stock that is READY today showed only zeros above a table with one row."""
     page(f"""reply=()=>json(200,{TESTED});await bt();assert.match($('btmetrics').textContent,/等开盘进场 4/)""")
+
+
+def test_half_cent_prices_are_shown_as_they_are():
+    """HKEX trades 0.50 to 10 dollars in steps of half a cent since August 2026: a close of 4.275 read 4.28 (or 4.27)."""
+    page("""result.rank=[{code:'00001',close:4.275}];$('side').value=$('state').value='all';radar();assert.match($('rank').textContent,/ 4\\.275 /);
+      reply=()=>json(200,{mode:'demo',date:'2026-12-11',bars:[],signals:[{date:'2026-12-11',anchor:9.995,stop:4.205,target:10.5}]});
+      await detail();assert.match($('signals').textContent,/ 9\\.995 4\\.205 10\\.50 /)""")
