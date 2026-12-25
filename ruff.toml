@@ -15,6 +15,5 @@ select = ["F", "E9", "PLE", "B002", "B003", "B005", "B006", "B012", "B015", "B01
 "edge/accuracy.py" = ["F401"]              # line 12: reconcile, imported from here by research/accuracy_demo.py and a test
 "edge/backtest.py" = ["B023"]              # line 159: record() is called in the same turn of the loop
 "edge/x01.py" = ["B023"]                   # lines 56 and 384: flag() and raw() are called in the same turn of the loop
-"edge/ledger.py" = ["F821"]                # line 184: new_rows exists whenever `sent` is set, one turn earlier
 "research/h07_exits.py" = ["B904"]         # line 141: the message already carries the cause
 "research/x01_rank.py" = ["B904", "F841"]  # lines 159 and 126 (top is never used)

@@ -57,14 +57,17 @@ def test_actions_are_pinned_to_a_commit():
 
 def test_every_installed_package_is_checked_against_a_hash():
     """With hashes pip also refuses a package that is not listed, so nothing is installed that nobody has seen."""
-    lines = [x for x in (ROOT / 'requirements-lock.txt').read_text(encoding='utf-8').splitlines() if x and not x.startswith('#')]
-    names = [i for i, x in enumerate(lines) if not x.startswith(' ')]
-    assert len(names) > 40 and all(re.fullmatch(r'[\w.-]+==[\w.]+ \\', lines[i]) for i in names)
-    assert all(re.fullmatch(r'    --hash=sha256:[0-9a-f]{64}( \\)?', x) for i, x in enumerate(lines) if i not in names)
+    for listed, least in (('requirements-lock.txt', 40), ('requirements-test.txt', 2)):
+        lines = [x for x in (ROOT / listed).read_text(encoding='utf-8').splitlines() if x and not x.startswith('#')]
+        names = [i for i, x in enumerate(lines) if not x.startswith(' ')]
+        assert len(names) >= least and all(re.fullmatch(r'[\w.-]+==[\w.]+ \\', lines[i]) for i in names)
+        assert all(re.fullmatch(r'    --hash=sha256:[0-9a-f]{64}( \\)?', x) for i, x in enumerate(lines) if i not in names)
     for name, flow in FLOWS.items():
         for step in (s for job in flow['jobs'].values() for s in job['steps']):
-            if 'pip install' in step.get('run', ''):
-                assert step['run'].strip() == 'pip install -r requirements-lock.txt', name
+            if 'pip install' in step.get('run', ''):          # the test tools never reach a job that publishes or writes
+                allowed = {'pip install -r requirements-lock.txt'} | ({'pip install -r requirements-test.txt'} if name == 'tests' else set())
+                assert step['run'].strip() in allowed, name
+    assert FLOWS['tests']['permissions'] == {'contents': 'read'}
 
 
 def test_a_run_usually_starts_after_yahoo_refills_and_before_the_journal_cutoff():
