@@ -268,8 +268,13 @@ def test_an_exit_is_not_announced_for_a_signal_that_no_page_showed(live, phone):
             tr = build_site.simulate(f, sig, build_site.Config(), build_site.PLAN_DAYS, **build_site.COSTS)
             live['stocks']['0700.HK']['follow'] = rows = build_site.follow_up(f, tr, told)
             head, row = phone(live, "return[seen('headline'),seen('follow')]")
-            assert ('unsaid' in rows[0], '旧信号该离场了' in head, '现在才说' in row) == (announced,) * 3
+            assert (rows[0].get('unsaid', False), '旧信号该离场了' in head, '现在才说' in row) == (announced,) * 3
             assert announced or title in row
+    f.loc['2026-12-21':, ['low', 'open_unknown']] = [[99., False], [99., False], [94., False]]     # the stop falls on the day of this page
+    for told, announced in (('2026-12-15', False), ('2026-12-16', True), (None, True)):
+        live['stocks']['0700.HK']['follow'] = build_site.follow_up(f, build_site.simulate(f, sig, build_site.Config(), build_site.PLAN_DAYS, **build_site.COSTS), told)
+        head, row = phone(live, "return[seen('headline'),seen('follow')]")
+        assert ('旧信号该离场了' in head, '该卖出了' in row, '12 月 23 日已卖出' in row, '现在才说' in row) == (announced, announced, not announced, False)
 
 
 def test_what_happened_while_the_page_was_not_updated_is_told_afterwards(page, monkeypatch):

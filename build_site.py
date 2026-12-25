@@ -140,15 +140,15 @@ def follow_up(f: pd.DataFrame, tr: pd.DataFrame, told=None) -> list[dict]:
     from the statistics. Prices are quotes (slippage removed); a finished trade's result includes costs.
     close_only: days of an open position of which only the close is known. Yahoo drops the range of a half-day
     overnight, so a stop that was touched, and that the page announced that evening, is no longer seen.
-    told: the last session before today that had a page. What ended or was skipped after it has not been said yet;
-    an exit is then marked `unsaid`, for the page to announce it like one of today, unless its signal had no page either:
-    nobody was told to buy, so nobody has to be told to sell."""
+    told: the last session before today that had a page. What ended or was skipped after it has not been said yet.
+    unsaid: the page has to announce this exit. False when it was said on its evening, or when no page has shown its signal:
+    nobody was told to buy, so nobody has to be told to sell. Without `told` the page announces the exits of its data date."""
     slip, last = COSTS['slippage_bps'] / 10000, f.index[-1]
     unsaid = f.index[f.index > pd.Timestamp(told)][-PLAN_DAYS:] if told else f.index[-1:]
     recent = min([f.index[-RECENT:][0], *unsaid[:1]])
     quote = lambda price, side: num(price / (1 + side * slip), 3)
     sign = lambda side: 1 if side == 'LONG' else -1
-    ends = lambda date, signal: dict(exit_date=day(date), **(dict(unsaid=True) if told and signal <= pd.Timestamp(told) < date else {}))
+    ends = lambda date, signal: dict(exit_date=day(date), **(dict(unsaid=bool(signal <= pd.Timestamp(told) < date)) if told else {}))
     rows = [dict(status='CLOSED', side=r.side, signal_date=day(r.signal_date), entry_date=day(r.entry_date),
                  entry=quote(r.entry, sign(r.side)), **ends(r.exit_date, r.signal_date), exit=quote(r.exit, -sign(r.side)),
                  reason=exit_reason(f, r), ret=num(r.net_return), **dividend_since(f, r.signal_date))

@@ -303,7 +303,7 @@ const followOf=t=>((D.stocks[t]||{}).follow||(D.left_out||{})[t]||[]).map(x=>({t
 // Signals the page has shown that can no longer be followed (lost_signals in build_site.py).
 const GONE=['REVISED','NO_ENTRY','NO_DATA','LEFT_INDEX'];
 // An exit to announce: of the data date, or of an evening that had no page (follow_up in build_site.py).
-const missedExit=x=>!!x.unsaid&&x.exit_date!==D.meta.data_date,isNews=x=>x.exit_date===D.meta.data_date||missedExit(x);
+const missedExit=x=>!!x.unsaid&&x.exit_date!==D.meta.data_date,isNews=x=>x.unsaid??x.exit_date===D.meta.data_date;
 // Earlier signals of every stock: exits to announce first, then missed entries, open positions, older exits.
 function earlier(){const rank=x=>isNews(x)||overdue(x)||unsure(x)?0:x.status==='SKIPPED'||GONE.includes(x.status)?1:x.status==='HELD'?2:3;
  return [...Object.keys(D.stocks),...Object.keys(D.left_out||{})].flatMap(followOf).sort((a,b)=>rank(a)-rank(b)||(b.entry_date||'').localeCompare(a.entry_date||''))}
