@@ -18,6 +18,7 @@ import os
 import shutil
 import subprocess
 import sys
+import traceback
 import unicodedata
 from dataclasses import replace
 from pathlib import Path
@@ -107,9 +108,11 @@ def git_sha() -> str:
 
 
 def open_range(close, stop, side) -> list[float]:
-    """entry_range() in cents, rounded inwards so that both numbers on the phone are opens the rule accepts."""
+    """entry_range() in the exchange's price steps, rounded inwards so that both numbers on the phone are opens the rule accepts.
+    Whole cents are enough above 10 dollars. Below, HKEX's step is half a cent since 3 August 2026, and 0.1 cent up to 0.25."""
+    steps = lambda price: 1000 if price <= .25 else 200 if price <= 10 else 100                   # per dollar
     low, high = entry_range(close, stop, 1 if side == 'LONG' else -1, slippage_bps=COSTS['slippage_bps'])
-    return [math.ceil(round(low * 100, 6)) / 100, math.floor(round(high * 100, 6)) / 100]
+    return [math.ceil(round(low * steps(low), 6)) / steps(low), math.floor(round(high * steps(high), 6)) / steps(high)]
 
 
 def exit_reason(f: pd.DataFrame, r) -> str:
@@ -118,10 +121,11 @@ def exit_reason(f: pd.DataFrame, r) -> str:
 
 
 def dividend_since(f: pd.DataFrame, date) -> dict:
-    """{'paid': share of the price} when the stock went ex-dividend after `date`; {} otherwise.
+    """{'paid': share of the price} when the stock went ex-dividend after `date`, the day of the signal; {} otherwise.
 
-    Yahoo then takes the dividend off every earlier price, so the entry, stop and target of a position read lower
-    than on the evening before. The rule's stop moves with them; a stop order at a broker usually does not."""
+    Yahoo then takes the dividend off every earlier price, so the stop and target of a position (and its entry, unless
+    that was the ex-date) read lower than on the page with the signal. The rule's stop moves with them; a stop order
+    at a broker usually does not."""
     if 'close_raw' not in f:
         return {}
     kept = f.close / f.close_raw
@@ -129,22 +133,26 @@ def dividend_since(f: pd.DataFrame, date) -> dict:
     return dict(paid=num(paid)) if paid > .0005 else {}     # less is the rounding of a price to four decimals
 
 
-def follow_up(f: pd.DataFrame, tr: pd.DataFrame, told=None) -> list[dict]:
+def follow_up(f: pd.DataFrame, tr: pd.DataFrame, told=None, today=None) -> list[dict]:
     """What the rule did with earlier signals: still held, finished within RECENT sessions, or not filled today.
 
     Read from the same simulate() result as the track record, so "when to sell" on the phone cannot differ
     from the statistics. Prices are quotes (slippage removed); a finished trade's result includes costs.
     close_only: days of an open position of which only the close is known. Yahoo drops the range of a half-day
     overnight, so a stop that was touched, and that the page announced that evening, is no longer seen.
-    told: the last session before today that had a page. What ended or was skipped after it has not been said yet."""
+    told: the last session before today that had a page. What ended or was skipped after it has not been said yet.
+    unsaid: the page has to announce this exit: every one of today, and an earlier one that no page has told although one
+    showed the signal. unseen: by the record no page showed the signal. The record can miss a page, so today's exit is
+    announced all the same, with a word for those who never bought. today: the date of the page, when `f` ends before it."""
     slip, last = COSTS['slippage_bps'] / 10000, f.index[-1]
     unsaid = f.index[f.index > pd.Timestamp(told)][-PLAN_DAYS:] if told else f.index[-1:]
     recent = min([f.index[-RECENT:][0], *unsaid[:1]])
     quote = lambda price, side: num(price / (1 + side * slip), 3)
     sign = lambda side: 1 if side == 'LONG' else -1
+    ends = lambda date, signal: dict(exit_date=day(date), **(dict(unsaid=bool(date > pd.Timestamp(told) and (date == (today or last) or signal <= pd.Timestamp(told))), **(dict(unseen=True) if signal > pd.Timestamp(told) else {})) if told else {}))
     rows = [dict(status='CLOSED', side=r.side, signal_date=day(r.signal_date), entry_date=day(r.entry_date),
-                 entry=quote(r.entry, sign(r.side)), exit_date=day(r.exit_date), exit=quote(r.exit, -sign(r.side)),
-                 reason=exit_reason(f, r), ret=num(r.net_return), **dividend_since(f, r.entry_date))
+                 entry=quote(r.entry, sign(r.side)), **ends(r.exit_date, r.signal_date), exit=quote(r.exit, -sign(r.side)),
+                 reason=exit_reason(f, r), ret=num(r.net_return), **dividend_since(f, r.signal_date))
             for r in tr.itertuples() if r.exit_date >= recent]
     held = tr.attrs['open']
     if held:
@@ -152,7 +160,7 @@ def follow_up(f: pd.DataFrame, tr: pd.DataFrame, told=None) -> list[dict]:
         close_only = [day(d) for d in f.index[f.index >= held['entry_date']] if 'est_bar' in f and f.est_bar[d]]
         rows.append(dict(status='HELD', side=held['side'], signal_date=day(held['signal_date']), entry_date=day(held['entry_date']),
                          entry=entry, stop=num(held['stop'], 3), target=num(held['target'], 3), sessions=held['sessions'],
-                         ret=num(side * (f.close.iloc[-1] / entry - 1)), **dividend_since(f, held['entry_date']),
+                         ret=num(side * (f.close.iloc[-1] / entry - 1)), **dividend_since(f, held['signal_date']),
                          **(dict(close_only=close_only) if close_only else {})))
     lost = tr.attrs['unsettled']
     if lost:                                    # its end is unknown: say so, as long as the rule could still have held it
@@ -160,20 +168,25 @@ def follow_up(f: pd.DataFrame, tr: pd.DataFrame, told=None) -> list[dict]:
         if lost['date'] >= recent if ended else len(sessions(lost['entry_date'], last)) <= PLAN_DAYS + RECENT:
             rows.append(dict(status='UNSETTLED', side=lost['side'], signal_date=day(lost['signal_date']), entry_date=day(lost['entry_date']),
                              entry=quote(lost['entry'], sign(lost['side'])), stop=num(lost['stop'], 3), target=num(lost['target'], 3),
-                             reason=lost['reason'], **dividend_since(f, lost['entry_date']), **{'exit_date' if ended else 'gap': day(lost['date'])}))
+                             reason=lost['reason'], **dividend_since(f, lost['signal_date']), **(ends(lost['date'], lost['signal_date']) if ended else dict(gap=day(lost['date'])))))
     rows += [dict(status='SKIPPED', side=r.side, signal_date=day(r.signal_date), entry_date=day(r.entry_date), reason=r.reason)
              for r in tr.attrs['audit'].itertuples() if r.status == 'SKIPPED' and r.reason != 'OVERLAP'
              and (r.entry_date == last or r.entry_date in unsaid and r.reason not in NO_ENTRY)]     # lost_signals names those
     return rows
 
 
-def left_out_follow(features: dict, date, told=None) -> dict:
+def left_out_follow(features: dict, date, told=None, split=()) -> dict:
     """follow_up() for stocks that today's scan leaves out: a position does not end because its stock did not trade.
-    `until`: the last confirmed day, when today's price of the stock could not be confirmed."""
+    `until`: the last confirmed day, when today's price of the stock could not be confirmed. `today`: how many sessions the
+    position would be old by now; the rule cannot still hold it long after its limit. `split`: the prices are from before one."""
     cfg = replace(Config(), reward_r=PLAN_REWARD)
-    rows = {t: follow_up(f, simulate(f, signals(f), cfg, PLAN_DAYS, **COSTS), told) for t, f in features.items()}
-    late = {t: dict(until=day(f.index[-1])) for t, f in features.items() if f.index[-1] < date}
-    return {t: [dict(x, **late.get(t, {})) for x in r] for t, r in rows.items() if r}
+    rows = {t: follow_up(f, simulate(f, signals(f), cfg, PLAN_DAYS, **COSTS), told, date) for t, f in features.items()}
+    for t, f in features.items():
+        if f.index[-1] < date:
+            more = dict(until=day(f.index[-1]), **(dict(split=True) if t in split else {}))
+            rows[t] = [dict(x, **more, today=len(sessions(x['entry_date'], date))) for x in rows[t]]
+            rows[t] = [x for x in rows[t] if x['status'] != 'HELD' or x['today'] <= PLAN_DAYS + RECENT]
+    return {t: r for t, r in rows.items() if r}
 
 
 def lost_signals(scan, announced: list[dict]) -> dict:
@@ -235,7 +248,8 @@ def first_days(f: pd.DataFrame, sig: pd.DataFrame, since) -> list[dict]:
     return rows
 
 
-def stock_payload(f: pd.DataFrame, sig: pd.DataFrame, told=None) -> dict:
+def stock_payload(f: pd.DataFrame, sig: pd.DataFrame, told=None, runs=None) -> dict:
+    """`runs`: this stock's simulate() results by setting, when the pooled statistics already have them."""
     t = f.tail(BARS)
     p3 = lambda col: [num(x, 3) for x in col]
     bars = dict(d=[day(x) for x in t.index], o=p3(t.open.mask(t.open_unknown) if 'open_unknown' in t else t.open), h=p3(t.high), l=p3(t.low), c=p3(t.close),
@@ -249,17 +263,17 @@ def stock_payload(f: pd.DataFrame, sig: pd.DataFrame, told=None) -> dict:
     bt = {}
     for h in HORIZONS:
         for rr in REWARDS:
-            tr = simulate(f, sig, replace(Config(), reward_r=rr), h, **COSTS)
-            audit = tr.attrs['audit']
+            key = f'h{h}_r{int(rr)}'
+            tr = runs[key] if runs else simulate(f, sig, replace(Config(), reward_r=rr), h, **COSTS)
             if (h, rr) == (PLAN_DAYS, PLAN_REWARD):
                 follow = follow_up(f, tr, told)
-            bt[f'h{h}_r{int(rr)}'] = dict(
+            bt[key] = dict(
                 metrics={k: (num(v, 6) if isinstance(v, float) else v) for k, v in metrics(tr).items()},
                 # only what the phone UI shows; full detail: research/pooled_backtest.py or webapp.py
                 trades=[dict(entry_date=day(r.entry_date), exit_date=day(r.exit_date), side=r.side, reason=exit_reason(f, r),
-                             net_r=num(r.net_r, 3)) for r in tr.itertuples()],
+                             net_r=num(r.net_r, 3)) for r in pd.DataFrame(tr).itertuples()],      # without attrs, which are copied for every column
                 audit=[dict(signal=day(r.signal_date), status=r.status, reason=r.reason)
-                       for r in audit.itertuples() if r.status != 'CLOSED'])
+                       for r in tr.attrs['audit'].itertuples() if r.status != 'CLOSED'])
     return dict(bars=bars, signals=signals, first_days=first_days(f, sig, t.index[0]), follow=follow, bt=bt)
 
 
@@ -391,12 +405,13 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                          open_range=open_range(r.close, r.stop, r.side) if r.state == 'READY' else None,
                          board_lot=None if info is None else int(info.board_lot),
                          short_designated=None if info is None else info.short_designated))
-    research = {}
+    research, runs = {}, {}
     for h in HORIZONS:
         for rr in REWARDS:
-            res = pooled(scan, h, rr, reps)
+            key = f'h{h}_r{int(rr)}'
+            res = pooled(scan, h, rr, reps, runs=runs.setdefault(key, {}))
             res['verdict'] = verdict(res, mode=mode)
-            research[f'h{h}_r{int(rr)}'] = res
+            research[key] = res
     told = journal.last_built(JOURNAL_DIR, day(scan.date)) if mode == 'live' else None
     now = pd.Timestamp.now(tz='UTC')
     upcoming = [day(d) for d in half_days() if scan.date < d <= scan.date + pd.Timedelta(120, 'D')]
@@ -408,7 +423,8 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                   universe_due=day(next_review(listed)) if mode == 'live' and universe_warning(scan.date) else None,
                   hkex_asof=str(names.as_of.iloc[0]), costs=COSTS,
                   strategy=dict(id=STRATEGY_ID, version=STRATEGY_VERSION, name_zh=STRATEGY_NAME_ZH),
-                  journal=journal.summary(JOURNAL_DIR) if mode == 'live' else None,
+                  # The branch exists since 14 Dec 2026: without its files the download failed, not "nothing recorded yet".
+                  journal=(journal.summary(JOURNAL_DIR) if (JOURNAL_DIR / 'runs.csv').exists() else dict(unread=True)) if mode == 'live' else None,
                   snapshot=snapshot_window(scan.date), closes=next_closes(scan.date),
                   plan=dict(days=PLAN_DAYS, reward=PLAN_REWARD)),
         quality=dict(index_repairs=scan.index_repairs, requested=len(scan.requested), covered=len(scan.features), errors=scan.errors,
@@ -418,8 +434,8 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                      cancelled=[day(d) for d in sorted(cancelled)]),
         rank=rows,
         sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
-        stocks={t: stock_payload(f, scan.signals[t], told) for t, f in scan.features.items()},
-        left_out=left_out_follow(scan.left_out, scan.date, told),
+        stocks={t: stock_payload(f, scan.signals[t], told, {key: done[t] for key, done in runs.items()}) for t, f in scan.features.items()},
+        left_out=left_out_follow(scan.left_out, scan.date, told, scan.split),
         research=research, prereg=dict(h07=h07_runs(), ranking=ranking_runs()), caveats=CAVEATS, gates_zh=GATES_ZH)
     since = day(sessions(scan.date - pd.Timedelta(60, 'D'), scan.date)[-(PLAN_DAYS + 1)])            # a signal is held for PLAN_DAYS at most
     if mode == 'live' and (announced := journal.announced(JOURNAL_DIR, since)):
@@ -499,9 +515,16 @@ def main() -> int:
     p.add_argument('--reps', type=int, default=5, help='random-control replicates per trade (0 = skip)')
     a = p.parse_args()
     try:
-        payload = build(a.mode, a.refresh, a.reps)
+        return publish(a)
     except StaleDataError as exc:              # the index itself cannot be verified
         return not_published(str(exc))
+    except Exception as exc:                   # a fault in the program: the details for whoever repairs it, one line for the owner
+        traceback.print_exc()
+        return not_published(f'程序出错，请把这次运行的网址交给 AI 修：{type(exc).__name__}：{exc}')
+
+
+def publish(a) -> int:
+    payload = build(a.mode, a.refresh, a.reps)
     q = payload['quality']
     if q.get('index_repairs'):
         print(payload['meta']['source'])

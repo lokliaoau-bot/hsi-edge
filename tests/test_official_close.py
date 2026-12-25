@@ -258,6 +258,58 @@ def test_one_price_without_a_report_or_outside_it_is_treated_as_before(night):
     assert '不采用' in scan.errors['0700.HK'] and '0700.HK' not in scan.bar_repairs and len(scan.bar_repairs) == 2
 
 
+@pytest.mark.parametrize('row', ['empty', 'absent'])
+def test_a_suspended_stock_is_no_gap_in_the_data_at_night_either(night, row):
+    """In the evening its row has the old price and no volume; after midnight nothing. Counted as missing, it used up one
+    of the two stocks that may be missing before the whole page stops."""
+    for f in (night.full['0700.HK'], night.now['0700.HK']):
+        f.loc[DAY, ['Open', 'High', 'Low', 'Close', 'Adj Close']] = f.Close.iloc[-2]
+        f.loc[DAY, 'Volume'] = 0
+    good = night.quotes
+    night.quotes = lambda day, codes: {**good(day, codes), 700: None}
+    evening = night.scan()
+    night.blank(DAY)
+    if row == 'absent':
+        night.now['0700.HK'] = night.now['0700.HK'].iloc[:-1]
+    late = night.scan()
+    for scan in (evening, late):
+        assert not scan.stale and scan.no_volume == ['0700.HK'] and '停牌' in scan.errors['0700.HK'] and list(scan.features) == ['0005.HK', '9988.HK']
+    night.unread = True                                                 # without the report nothing proves it
+    assert '0700.HK' in night.scan().stale
+
+
+@pytest.mark.parametrize('night', [DAY, EVE], indirect=True)
+@pytest.mark.parametrize('report', ['suspended', 'no trade'])
+def test_a_position_in_a_suspended_stock_is_followed_at_night_as_in_the_evening(night, report):
+    """The page of that night forgot it, or called it unclear, while the stock had not traded at all."""
+    day = night.full['0700.HK'].index[-1]
+    for f in (night.full['0700.HK'], night.now['0700.HK']):
+        f.loc[day, ['Open', 'High', 'Low', 'Close', 'Adj Close']] = f.Close.iloc[-2]
+        f.loc[day, 'Volume'] = 0
+    good = night.quotes
+    night.quotes = lambda day, codes: {**good(day, codes), 700: None if report == 'suspended' else dict(good(day, codes)[700], volume=None)}
+    evening = night.scan()
+    night.blank(day)
+    late = night.scan()
+    night.now['0700.HK'] = night.now['0700.HK'].iloc[:-1]
+    absent = night.scan()
+    for scan in (evening, late, absent):
+        assert not scan.stale and scan.no_volume == ['0700.HK']
+        pd.testing.assert_frame_equal(scan.left_out['0700.HK'], evening.left_out['0700.HK'], check_exact=True, check_dtype=False)
+
+
+def test_a_position_is_followed_up_to_the_last_day_with_a_price(night):
+    before = night.scan().features['0700.HK'].iloc[:-3]
+    night.now['0700.HK'] = night.now['0700.HK'].iloc[:-3]
+    scan = night.scan()                                                 # three days without a row and without a reason
+    assert scan.stale == ['0700.HK'] and '0700.HK' not in scan.features
+    pd.testing.assert_series_equal(scan.left_out['0700.HK'].close, before.close, check_freq=False)
+    good = night.quotes
+    night.quotes = lambda day, codes: {**good(day, codes), 700: None}
+    scan = night.scan()                                                 # suspended today; nobody says what it did on the two days before
+    assert scan.no_volume == ['0700.HK'] and scan.left_out['0700.HK'].index[-1] == before.index[-1]
+
+
 def test_one_price_without_volume_on_a_full_day_is_not_completed(night):
     """There it means that Yahoo has no quote, or that the stock did not trade."""
     f = night.now['0700.HK']
@@ -341,3 +393,176 @@ def test_the_page_says_where_the_close_comes_from(night, live, phone, monkeypatc
     assert '3 只股票最新一天的收盘价、最高价、最低价、成交量直接取自官方日报' in shown
     live['quality']['official'] = dict(checked=3, close_only=0, unread=None)
     assert '直接取自官方日报' not in phone(live, "go('#about');return seen('v-about')")
+
+
+def halve(f, rows, by=2):
+    """A split of one share into `by`, on the rows given."""
+    f.loc[rows, ['Open', 'High', 'Low', 'Close', 'Adj Close']] = (f.loc[rows, ['Open', 'High', 'Low', 'Close', 'Adj Close']] / by).round(3)
+
+
+def previous_close(night, day, price):
+    """HKEX's report of `day` prints this previous close for 0700."""
+    good = night.quotes
+
+    def quotes(d, codes):
+        q = good(d, codes)
+        if d == day:
+            q[700]['previous'] = price
+        return q
+    night.quotes = quotes
+
+
+@pytest.mark.parametrize('ago', [1, 7])
+def test_a_split_that_yahoo_applies_days_late_keeps_the_stock_out_until_then(night, ago):
+    """On the second day the report no longer shows it: the halved price passed as a fall of 50%, a sell candidate and a stop-out."""
+    first = night.full['0700.HK'].index[-1 - ago]
+    before = night.full['0700.HK'].Close.iloc[-2 - ago]
+    for f in (night.full['0700.HK'], night.now['0700.HK']):
+        halve(f, f.index >= first)
+    previous_close(night, first, round(before / 2, 3))
+    scan = night.scan()
+    assert '拆股' in scan.errors['0700.HK'] and scan.split == ['0700.HK'] and night.asked == [DAY, first]
+    assert not scan.stale                                                # its newest price is confirmed: no reason to stop the page for weeks
+    assert scan.left_out['0700.HK'].index[-1] < first                     # a position is followed up to the day before
+    halve(night.now['0700.HK'], night.now['0700.HK'].index < first)      # Yahoo has caught up
+    night.asked.clear()
+    assert '0700.HK' in night.scan().features and night.asked == [DAY]
+
+
+@pytest.mark.parametrize('today', ['missing', 'suspended', 'report not out'])
+def test_a_late_split_makes_no_false_exit_when_today_is_missing_as_well(night, today):
+    """Codex, PR #36: the history that a missing stock brings along was followed without this check."""
+    first = night.full['0700.HK'].index[-4]
+    before = night.full['0700.HK'].Close.iloc[-5]
+    for f in (night.full['0700.HK'], night.now['0700.HK']):
+        halve(f, f.index >= first)
+    previous_close(night, first, round(before / 2, 3))
+    good = night.quotes
+    if today != 'report not out':
+        night.now['0700.HK'] = night.now['0700.HK'].iloc[:-1]
+        night.quotes = lambda day, codes: {**good(day, codes), **({700: None} if today == 'suspended' and day == DAY else {})}
+    else:
+        def quotes(day, codes):
+            if day == DAY:
+                raise ReportUnavailable('HTTPError')
+            return good(day, codes)
+        night.quotes = quotes
+    scan = night.scan()
+    assert '0700.HK' not in scan.features and list(scan.features) == ['0005.HK', '9988.HK']
+    left = scan.left_out['0700.HK']
+    assert left.index[-1] < first and left.close.pct_change().min() > -.2 and first in night.asked and scan.split == ['0700.HK']
+
+
+def test_a_real_crash_is_no_split_even_when_a_split_follows(night):
+    """The report of the crash prints prices from before the split; Yahoo has divided them all by now."""
+    crash, split = night.full['0700.HK'].index[-9], night.full['0700.HK'].index[-3]
+    for f in (night.full['0700.HK'], night.now['0700.HK']):
+        halve(f, f.index >= crash, 1.25)
+    assert '0700.HK' in night.scan().features and night.asked == [DAY, crash]                 # minus 20%, and the report agrees
+    before = night.full['0700.HK'].copy()
+    good = night.quotes
+    night.quotes = lambda d, codes: {**good(d, codes), 700: dict(good(d, codes)[700], previous=round(before.Close.shift()[d] / (2 if d == split else 1), 3))} if d <= split else good(d, codes)
+    halve(night.now['0700.HK'], slice(None))                             # Yahoo has applied the split to the whole history
+    halve(night.full['0700.HK'], night.full['0700.HK'].index >= split)   # HKEX prints each day as it was
+    scan = night.scan()
+    assert not scan.errors and '0700.HK' in scan.features
+
+
+def test_slow_reports_of_earlier_days_do_not_use_up_the_time_of_the_build(night, monkeypatch):
+    clock = [0.]
+    monkeypatch.setattr(scanner, 'time', SimpleNamespace(sleep=lambda s: None, monotonic=lambda: clock[0]))
+    good = night.quotes
+
+    def quotes(day, codes):
+        clock[0] += 50 * (day != DAY)
+        return good(day, codes)
+    night.quotes = quotes
+    for f in (night.full['0700.HK'], night.now['0700.HK']):              # up and down by a fifth, eight days running
+        for d in f.index[-10:-2:2]:
+            halve(f, [d], 1.25)
+    scan = night.scan()
+    assert '0700.HK' in scan.features and len(night.asked) == 1 + 2 and clock[0] == 100      # the 60 seconds are over in the second
+
+
+@pytest.mark.parametrize('night', [MONDAY], indirect=True)
+def test_a_stock_suspended_right_after_a_half_day_is_not_scanned(night):
+    """Its row has the official close and no volume, the half-day before it Yahoo's own price: a move without a volume,
+    which counted as a traded day. The stock was scanned with an invented volume."""
+    one_price(night, *STOCKS)
+    f = night.now['0700.HK']
+    f.loc[EVE, ['Open', 'High', 'Low', 'Close', 'Adj Close']] = night.full['0700.HK'].Close[EVE] * 1.003
+    for f in (night.full['0700.HK'], night.now['0700.HK']):
+        f.loc[MONDAY, ['Open', 'High', 'Low', 'Close', 'Adj Close']] = night.full['0700.HK'].Close[EVE]
+        f.loc[MONDAY, 'Volume'] = 0
+    night.unread = True
+    assert '0700.HK' in night.scan().features                            # without the report it cannot be told apart
+    good, night.unread = night.quotes, False
+    for quote in (None, dict(good(MONDAY, [])[700], volume=None)):
+        night.quotes = lambda day, codes, quote=quote: {**good(day, codes), 700: quote}
+        scan = night.scan()
+        assert '0700.HK' not in scan.features and scan.no_volume == ['0700.HK'] and not scan.stale
+        assert scan.left_out['0700.HK'].index[-1] == MONDAY and '0005.HK' in scan.features
+
+
+@pytest.mark.parametrize('night', [MONDAY + pd.Timedelta(days=3)], indirect=True)
+def test_a_split_on_a_half_day_is_found_the_next_day(night):
+    """Yahoo's half-day row has no volume, and only rows with one were looked at."""
+    before = night.full['0700.HK'].Close[pd.Timestamp('2026-12-23')]
+    one_price(night, *STOCKS)
+    for f in (night.full['0700.HK'], night.now['0700.HK']):
+        halve(f, f.index >= EVE)
+    previous_close(night, EVE, round(before / 2, 3))
+    scan = night.scan()
+    assert scan.split == ['0700.HK'] and scan.left_out['0700.HK'].index[-1] == pd.Timestamp('2026-12-23')
+
+
+@pytest.mark.parametrize('night', [MONDAY], indirect=True)
+def test_the_half_day_report_is_read_even_when_the_time_for_others_is_over(night, monkeypatch):
+    """Without it a dividend cannot be placed, and every stock with one counts as missing on Monday night."""
+    clock = [0.]
+    monkeypatch.setattr(scanner, 'time', SimpleNamespace(sleep=lambda s: None, monotonic=lambda: clock[0]))
+    one_price(night, *STOCKS)
+    good = night.quotes
+
+    def quotes(day, codes):
+        clock[0] += 70 * (day != MONDAY)
+        return good(day, codes)
+    night.quotes = quotes
+    jump = night.full['0005.HK'].index[-10]
+    for f in (night.full['0005.HK'], night.now['0005.HK']):              # the first stock of the scan uses up the time
+        for c in ('Open', 'High', 'Low', 'Close', 'Adj Close'):
+            f.loc[jump, c] = round(f.loc[jump, c] / 1.3, 2)
+    dividend(night, '9988.HK', MONDAY, .02)
+    night.blank(MONDAY)
+    scan = night.scan()
+    assert not scan.errors and night.asked[:2] == [MONDAY, jump] and EVE in night.asked
+
+
+def test_a_wrong_newest_close_is_not_called_a_split(night):
+    """The conversion for a later split belongs to earlier days only; here it blamed a previous close that agrees."""
+    night.now['0700.HK'].loc[DAY, ['Close', 'Adj Close']] = night.full['0700.HK'].Low[DAY] * .94
+    night.now['0700.HK'].loc[DAY, 'Low'] = night.full['0700.HK'].Low[DAY] * .94
+    scan = night.scan()
+    assert '拆股' not in scan.errors['0700.HK'] and '收盘价官方' in scan.errors['0700.HK'] and not scan.split and scan.stale == ['0700.HK']
+
+
+@pytest.mark.parametrize('ago, days, said', [(1, 9, '不能和现在的价比'), (13, 21, '现在已经过了，该卖出了'), (18, 26, None)])
+def test_a_position_from_before_a_late_split_says_that_its_prices_are_old(live, phone, ago, days, said):  # noqa: F811
+    """"请看有没有跌到 139.26" stood there while the split stock traded at 74.90; the reader would think that the stop was hit."""
+    index = sessions('2026-10-02', DAY)
+    f = pd.DataFrame({'open': 100., 'high': 101., 'low': 99., 'close': 100., 'volume': 1e6, 'est_bar': False, 'open_unknown': False}, index=index)
+    sig = pd.DataFrame([dict(date=index[-days - 1], side='LONG', state='READY', score=90, close=100., stop=95.)])
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(build_site, 'signals', lambda f: sig)
+        rows = build_site.left_out_follow({'0700.HK': f.iloc[:-ago]}, DAY, None, ['0700.HK'])
+        plain = build_site.left_out_follow({'0700.HK': f.iloc[:-ago]}, DAY, None)
+    assert bool(rows) == bool(said)
+    if not said:
+        return
+    live['stocks']['0700.HK']['follow'], live['left_out'] = [], {}
+    live['stocks'].pop('0700.HK'); live['rank'] = [r for r in live['rank'] if r['ticker'] != '0700.HK']
+    live['left_out'] = rows
+    text = phone(live, "return seen('follow')")
+    assert rows['0700.HK'][0]['today'] == days and said in text and '拆股' in text and '有没有跌到' not in text
+    live['left_out'] = plain
+    assert '有没有跌到 95.00' in phone(live, "return seen('follow')")

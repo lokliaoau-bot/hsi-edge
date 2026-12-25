@@ -1,8 +1,11 @@
+# The desktop page, the command line and all tests, on Python 3.11 or newer. The cloud uses the exact versions in requirements-lock.txt.
 pandas>=2.2,<3
-numpy>=1.26,<3
+numpy>=1.26,<2.6
 exchange-calendars>=4.13,<5
 fastapi>=0.115,<1
 uvicorn>=0.30,<1
+yfinance>=1.6,<2
+requests>=2.31,<3
 httpx>=0.27,<1
 pytest>=8,<10
 pyyaml>=6,<7

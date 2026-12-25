@@ -293,3 +293,12 @@ def test_a_finished_run_must_point_at_its_own_result(tmp_path, field, value):
     push_history(tmp_path, bare, finish)
     with pytest.raises(LedgerError, match='结果路径或哈希'):
         led.rows()
+
+
+def test_the_test_repositories_ignore_the_git_settings_of_this_computer(tmp_path, monkeypatch):
+    from test_h07_runner import sh
+    (tmp_path / '.gitconfig').write_text('[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = no-such-program\n', encoding='utf-8')
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('USERPROFILE', str(tmp_path))
+    sh(tmp_path, 'init', '-q', 'repo')
+    sh(tmp_path / 'repo', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'unsigned')

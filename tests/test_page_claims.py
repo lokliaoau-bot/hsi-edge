@@ -193,7 +193,7 @@ def test_many_unchecked_stocks_are_said_before_no_signal_is_normal(live, phone, 
         r.update(state='NO_SETUP')
     live['quality'].update(covered=95 - missing, errors={f'{i:04d}.HK': '近 61 个交易日缺 1 天行情' for i in range(1, missing + 1)})
     text = phone(live, "return seen('headline')")
-    assert (f'今天只检查了 {95 - missing} 只，另外 {missing} 只没法检查' in text) == warned
+    assert (f'这次只检查了 {95 - missing} 只，另外 {missing} 只没法检查' in text) == warned
     assert ('没有信号很正常' in text) != warned
 
 
@@ -222,7 +222,7 @@ def test_an_unconfirmed_price_does_not_hide_an_open_position(phone, monkeypatch,
     fill = row['entry'] * (1 + COSTS['slippage_bps'] / 10000)
     assert abs(row['target'] - fill - build_site.PLAN_REWARD * (fill - row['stop'])) < .01
     headline, first_page, stock_page = phone(payload, "go('#stock-9901');return[seen('headline'),seen('follow'),seen('setup')]", now='2026-01-12T12:00:00Z')
-    assert '旧信号还拿着，但今天的价格没法确认：' in headline and '收盘前该离场：' not in headline
+    assert f'旧信号还拿着，但{day.month} 月 {day.day} 日的价格没法确认：' in headline and '今天' not in headline and '收盘前该离场：' not in headline
     for text in (first_page, stock_page):
         assert f'收盘时还拿着（第 {sessions_held} 天）' in text and '请自己看一眼行情' in text and '不是买卖建议' in text
         assert ('这天收盘前也该' in text) == (sessions_held == 19)
@@ -273,6 +273,7 @@ def test_a_position_with_a_missing_day_is_not_forgotten(live, phone):
 @pytest.mark.parametrize('summary, shown, hidden', [
     (None, '从上线后第一个交易日起', '核对不通过'),
     (dict(days=2, first='2026-12-15', last='2026-12-23', ready=1, watch=30), '已记录 2 个交易日', '核对不通过'),
+    (dict(unread=True), '这次没有读到记录', '从上线后第一个交易日起'),
     (dict(problem='2026-12-15：信号条数和运行记录不一致'), '核对不通过，次数暂时不显示：2026-12-15：信号条数和运行记录不一致', '从上线后第一个交易日起')])
 def test_a_damaged_journal_is_not_described_as_a_new_one(live, phone, summary, shown, hidden):
     """An inconsistent record was shown with the sentence for a page that has recorded nothing yet."""

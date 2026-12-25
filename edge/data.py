@@ -1,6 +1,7 @@
 from pathlib import Path
 import sqlite3
 from contextlib import closing
+from functools import lru_cache
 import hashlib
 import json
 import logging
@@ -15,7 +16,15 @@ BENCHMARK='^HSI'
 DB=ROOT/'data'/'prices.sqlite'
 
 class StaleDataError(ValueError):
-    """The source has no bar for the latest completed session (never filled from old data)."""
+    """The source has no bar for the latest completed session (never filled from old data).
+    `bars`: what is known up to the last confirmed day, or None. Never scanned, but a position in the stock is still open."""
+    def __init__(self, reason, bars=None):
+        super().__init__(reason)
+        self.bars = bars
+
+
+class Suspended(StaleDataError):
+    """No bar because the stock did not trade: HKEX's report says so."""
 
 
 def no_answer(exc):
@@ -398,10 +407,18 @@ def _check_concurrent_snapshot(conn, ticker, expected):
         raise ValueError(f'{ticker}：下载期间已有更新快照，拒绝覆盖较新缓存')
 
 
-def _is_damaged(exc):
-    """True only when SQLite says the file itself is broken, not when it is locked, full or read-only."""
+DAMAGED = (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)  # the file itself is broken, not locked, full or read-only
+UNWRITABLE = (sqlite3.SQLITE_READONLY, sqlite3.SQLITE_FULL, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_IOERR)
+
+
+def _sqlite_code(exc):
     cause = exc if isinstance(exc, sqlite3.Error) else exc.__cause__  # pandas wraps SQLite errors
-    return getattr(cause, 'sqlite_errorcode', 0) & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+    return getattr(cause, 'sqlite_errorcode', 0) & 0xFF
+
+
+@lru_cache(maxsize=None)
+def _warn_once(text):                    # a scan reads 96 series
+    logging.getLogger(__name__).warning(text)
 
 
 def _file_id(path):
@@ -438,7 +455,8 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None, of
     whose close Yahoo has emptied is completed from HKEX's report (`official`, see _official_bars).
 
     A repaired frame is never stored as Yahoo OHLCV or reused in get_history.
-    A damaged cache file is set aside once and the prices are downloaded again.
+    A damaged cache file is set aside once and the prices are downloaded again. A cache that cannot be written (full
+    disk, read-only folder) is no reason to refuse prices: they are downloaded and not stored.
     """
     if mode=='demo': return demo(ticker)
     if mode!='live': raise ValueError('Unknown data mode')
@@ -450,8 +468,11 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None, of
     try:
         return _live_prices(ticker, refresh, expected, db, official)
     except (sqlite3.Error, pd.errors.DatabaseError) as exc:
-        if not _is_damaged(exc): raise
-        _set_aside(db, opened, exc)
+        if _sqlite_code(exc) in DAMAGED: _set_aside(db, opened, exc)
+        elif _sqlite_code(exc) in UNWRITABLE:
+            _warn_once(f'行情缓存 {db} 写不进去（{exc}），这次下载的行情不保存')
+            db=':memory:'
+        else: raise
     return _live_prices(ticker, refresh, expected, db, official)
 
 
@@ -497,12 +518,20 @@ def _live_prices(ticker, refresh, expected, db, official=None):
             reason = f'{ticker}：数据源还没有 {expected.date()} 的行情，不用旧数据代替（missing latest completed session）'
             if ticker == BENCHMARK:
                 raise StaleDataError(reason)
+            known = _since_listing(f) if len(f) and f.index.isin(sessions(f.index[0], expected)).all() else None
+            # After midnight a suspended stock has no close either. In the evening it has the old one without a volume.
+            quote = official(expected).get(int(ticker[:-3]), {}) if official is not None else {}
+            if (quote is None or quote and not quote['volume']) and not raw.volume.get(expected, 0) > 0:
+                if known is not None and len(sessions(known.index[-1], expected)) == 2:
+                    last = known.iloc[[-1]].set_axis([expected])
+                    known = pd.concat([known, last.assign(open=last.close, high=last.close, low=last.close, volume=0)])
+                raise Suspended(f'{expected.date()} {"停牌（港交所官方日报写明）" if quote is None else "没有成交（港交所官方日报）"}', known)
             try:
                 raw, f, daily_retry = _retry_stock_daily(history, raw, f, expected)
             except Exception as exc:
                 if no_answer(exc): raise  # scan_market retries it
                 if unrepaired: reason += f'；用官方日报补不上：{unrepaired}'
-                raise StaleDataError(f'{reason}；短区间重取未通过：{str(exc) or type(exc).__name__}') from exc
+                raise StaleDataError(f'{reason}；短区间重取未通过：{str(exc) or type(exc).__name__}', known) from exc
         if not f.index.isin(sessions(f.index[0],expected)).all(): raise ValueError('Unexpected non-session bar')
         fetched=pd.Timestamp.now(tz='UTC').isoformat()
         if repaired:

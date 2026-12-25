@@ -85,16 +85,16 @@ def test_the_download_stops_after_the_last_stock_wanted(monkeypatch):
     monkeypatch.setattr(requests, 'get', lambda *a, **kw: Response())
     assert set(stock_quotes(DAY, [700, 9999])) == {700, 9999}
     assert len(sent) * 4096 < len(body) * .4
-    for last in range(9000, 9040):                             # wherever a 4 KB piece happens to end
+    for last in range(1200, 1240):                             # wherever a 4 KB piece happens to end; reading stops there
         assert last in stock_quotes(DAY, [700, last])
 
 
 @pytest.mark.parametrize('junk', ['<' * 100_000, '1 x' + ' ' * 30_000 + 'y', '1 x' + ' HKD' * 25_000, '1 ' + 'x' * 100_000])
 def test_a_broken_report_is_refused_quickly(junk):
     import time
-    start = time.monotonic()
+    start = time.process_time()                                # its own work: another program on the machine does not count
     assert _parse_quotes(REPORT[:REPORT.index('PRV.CLO./') + 9] + '\n' + junk + '\n', DAY, [1]) == {}
-    assert time.monotonic() - start < 1
+    assert time.process_time() - start < 1
 
 
 def test_a_server_that_trickles_does_not_stop_the_scan(monkeypatch):

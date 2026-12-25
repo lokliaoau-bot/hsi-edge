@@ -1,5 +1,6 @@
 """Conservative daily-bar execution research. No broker orders."""
 import math
+from collections import Counter
 from numbers import Real
 
 import numpy as np
@@ -175,10 +176,10 @@ def simulate(f, sig, cfg=Config(), horizon=20, fee_bps=15., slippage_bps=10., an
     out=pd.DataFrame(rows,columns=COLS); out.attrs.update(audit=pd.DataFrame(audit,columns=AUDIT),open=held,unsettled=unsettled); return out
 
 def metrics(trades):
-    audit=trades.attrs.get('audit',pd.DataFrame(columns=AUDIT)); unresolved=int(audit.status.eq('UNRESOLVED').sum())
-    result=dict(trades=len(trades),skipped=int(audit.status.eq('SKIPPED').sum()),unresolved=unresolved,pending=int(audit.status.eq('PENDING').sum()),win_rate=None,mean_r=None,profit_factor=None,small_sample=len(trades)<30)
+    count=Counter(trades.attrs['audit'].status if 'audit' in trades.attrs else ())
+    result=dict(trades=len(trades),skipped=count['SKIPPED'],unresolved=count['UNRESOLVED'],pending=count['PENDING'],win_rate=None,mean_r=None,profit_factor=None,small_sample=len(trades)<30)
     if not trades.empty:
-        x=trades.net_r; loss=-x[x<0].sum()
+        x=trades.net_r.to_numpy(); loss=-x[x<0].sum()     # an array: pandas copies attrs, audit table included, at every step
         result.update(win_rate=float((x>0).mean()),mean_r=float(x.mean()),profit_factor=float(x[x>0].sum()/loss) if loss else None)
     return result
 

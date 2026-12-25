@@ -1,4 +1,14 @@
+import os
+
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def no_personal_git_settings(monkeypatch):
+    """The test repositories follow no setting of the person or machine that runs the tests. With commit.gpgsign every
+    commit in them was signed, and where the key was missing 62 tests failed."""
+    for name in ('GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM'):
+        monkeypatch.setenv(name, os.devnull)
 
 
 @pytest.fixture(autouse=True)

@@ -50,10 +50,11 @@ jobs:
         id: overdue
         if: failure() && github.event_name != 'push'
         run: python -m edge.journal overdue journal >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa  # v3.0.1
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5.0.1
         with:
           path: site
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+          include-hidden-files: true   # .nojekyll，和以前一样
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: journal-input
           path: build/journal_input.json
@@ -70,7 +71,7 @@ jobs:
       url: ${{ steps.pages.outputs.page_url }}
     steps:
       - id: pages
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e  # v4.0.5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1
   journal:
     # 前瞻记录：把今天的候选追加到 journal 分支。同一交易日只记第一次，旧记录永远不改。
     # 只有这一步能写仓库，而且只写 journal 分支；生成网页的那一步是只读的。
@@ -86,7 +87,7 @@ jobs:
           ref: journal
           path: journal
           fetch-depth: 0             # 最后一步要核对全部提交历史
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: journal-input
           path: build
@@ -103,13 +104,18 @@ jobs:
           git add -A
           if git diff --cached --quiet; then echo "没有变化"; exit 0; fi
           git commit -q -m "journal: $(tail -n 1 runs.csv | cut -d, -f2) $(tail -n 1 runs.csv | awk -F, '{print $NF}')"
-          git push origin HEAD:journal
+          # 断线时再试：最后一个时段没推上去，这一天就补不回来了
+          for wait in 10 30 0; do
+            if git push origin HEAD:journal; then exit 0; fi
+            sleep "$wait"
+          done
+          exit 1
       - name: 核对全部旧记录有没有被改过（今天的已经记好，这里不过只是让人知道）
         run: python -m edge.journal verify journal
       - name: 备份前瞻记录和研究记录（核对通过才备份；恢复方法见 docs/RUNBOOK.md）
         working-directory: journal
         run: git bundle create ../build/records.bundle origin/journal origin/research-ledger
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         continue-on-error: true         # 明天的备份包含今天的全部内容，偶尔传不上去不用提醒
         with:
           name: records-backup

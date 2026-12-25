@@ -4,6 +4,7 @@ import re
 import sys
 
 import build_site
+from edge import research
 from edge.scanner import scan_market as real_scan
 
 
@@ -34,6 +35,23 @@ def test_demo_build_payload_and_html(monkeypatch, tmp_path):
     assert extract(html)['meta']['data_date'] == payload['meta']['data_date']
     for f in ('manifest.webmanifest', 'sw.js', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'):
         assert (tmp_path / f).exists()
+
+
+def test_the_page_lists_the_trades_of_the_statistics_and_no_order_is_replayed_twice(monkeypatch):
+    replayed = []
+
+    def simulate(f, sig, cfg, horizon, **costs):
+        replayed.append((id(f), cfg, horizon, *costs.values()))
+        return real(f, sig, cfg, horizon, **costs)
+    real = build_site.simulate
+    monkeypatch.setattr(build_site, 'scan_market', small_scan)
+    monkeypatch.setattr(build_site, 'simulate', simulate)
+    monkeypatch.setattr(research, 'simulate', simulate)
+    payload = build_site.build('demo', False, reps=0)
+    assert len(replayed) == len(set(replayed)) == 3 * 6 * 2                   # stocks, settings, with and without costs
+    for key, res in payload['research'].items():
+        assert sum(s['bt'][key]['metrics']['trades'] == len(s['bt'][key]['trades']) for s in payload['stocks'].values()) == 3
+        assert sum(len(s['bt'][key]['trades']) for s in payload['stocks'].values()) == res['all']['n'] > 0
 
 
 def test_script_breakout_is_escaped(monkeypatch, tmp_path):
@@ -77,3 +95,15 @@ def test_template_wording_is_honest():
     html = build_site.TEMPLATE.read_text(encoding='utf-8')
     assert '可进场' not in html                      # baseline B3 is not an entry signal
     assert '技术条件满足' in html and 'B3' in html
+
+
+def test_a_fault_in_the_program_is_one_plain_line_and_a_traceback(monkeypatch, capsys, tmp_path):
+    """GitHub's run page showed only "exit code 1" for anything but missing prices."""
+    monkeypatch.setattr(build_site, 'build', lambda *a: {}['quality'])
+    monkeypatch.setattr(build_site, 'OUT', tmp_path / 'site')
+    monkeypatch.setattr('sys.argv', ['build_site.py', '--mode', 'live'])
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
+    assert build_site.main() == 1 and not (tmp_path / 'site').exists()
+    out, err = capsys.readouterr()
+    assert out.count("程序出错，请把这次运行的网址交给 AI 修：KeyError：'quality'") == 2 and '::error title=' in out
+    assert 'Traceback' in err and 'test_site.py' in err

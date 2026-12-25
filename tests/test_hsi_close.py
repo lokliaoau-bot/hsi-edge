@@ -373,7 +373,7 @@ def test_a_malformed_index_answer_is_one_plain_line_too(feed, monkeypatch, capsy
 
 
 def test_offline_install_does_not_need_requests():
-    # requirements-core.txt (offline demo) installs neither requests nor yfinance.
+    # An installation from before 25 Dec 2026 has neither requests nor yfinance: requirements-core.txt did not list them.
     code = "import sys; sys.modules['requests'] = None; from edge.data import get_prices; print(len(get_prices('^HSI')))"
     r = subprocess.run([sys.executable, '-c', code], cwd=data.ROOT, capture_output=True, text=True)
     assert r.returncode == 0 and int(r.stdout) > 700, r.stderr
