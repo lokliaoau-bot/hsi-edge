@@ -112,7 +112,7 @@ def named(payload):
 
 @pytest.mark.official_report
 def test_christmas_new_year_and_a_cancelled_session(evening, phone):  # noqa: F811
-    due, seen, recorded = {}, {}, []
+    due, seen, recorded, kept = {}, {}, [], {}
     for at, expected in [('2026-12-22 19:30', 'recorded'), ('2026-12-23 19:30', 'recorded'),
                          ('2026-12-24 12:35', 'recorded'), ('2026-12-24 23:17', 'duplicate'),
                          ('2026-12-25 03:15', 'duplicate'), ('2026-12-25 05:45', 'duplicate'),     # an empty close, then one price
@@ -130,7 +130,7 @@ def test_christmas_new_year_and_a_cancelled_session(evening, phone):  # noqa: F8
             held = any(s == 'HELD' and k[0] == key[0] for k, s in rows.items())
             assert key in {**rows, **new} or was == 'READY' and held, (at, key, was)  # a second signal while the first is still held
         due = {**{k: s for k, s in rows.items() if s == 'HELD'}, **new}
-        seen[at] = rows
+        seen[at], kept[at] = rows, [(r['ticker'], r['side'], day) for r in payload['rank'] if r['kept']]
         if status == 'recorded':
             recorded.append(day)
         text = phone(payload, "return seen('v-radar')", now=payload['meta']['built_utc'])
@@ -140,4 +140,6 @@ def test_christmas_new_year_and_a_cancelled_session(evening, phone):  # noqa: F8
     stopped, bought, sold = ('0322.HK', 'SHORT', '2026-12-22'), ('1099.HK', 'LONG', '2026-12-23'), ('1398.HK', 'SHORT', '2026-12-24')
     assert [seen[f'2026-12-{at}'].get(stopped) for at in ('24 12:35', '26 17:17', '28 19:30')] == ['CLOSED', 'UNSETTLED', 'CLOSED']
     assert [seen[f'2026-12-{at}'].get(bought) for at in ('24 12:35', '26 17:17', '28 19:30')] == ['HELD', 'SKIPPED', 'NO_ENTRY']
-    assert seen['2026-12-26 17:17'][sold] == 'REVISED'
+    # The signal of the half-day itself lost its open overnight. It is still on the page before the next session, and followed after it.
+    assert [kept.get(f'2026-12-{at}') for at in ('24 12:35', '24 23:17', '26 17:17', '28 19:30')] == [[], [], [sold], []]
+    assert sold not in seen['2026-12-26 17:17'] and seen['2026-12-28 19:30'][sold] == 'SKIPPED'      # it opened too far from the stop
