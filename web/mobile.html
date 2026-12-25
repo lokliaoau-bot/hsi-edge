@@ -300,8 +300,10 @@ const toStop=r=>Math.abs(r.stop-r.close)/r.close;
 const followOf=t=>((D.stocks[t]||{}).follow||(D.left_out||{})[t]||[]).map(x=>({ticker:t,...x}));
 // Signals the page has shown that can no longer be followed (lost_signals in build_site.py).
 const GONE=['REVISED','NO_ENTRY','NO_DATA','LEFT_INDEX'];
-// Earlier signals of every stock: exits on the data date first, then missed entries, open positions, older exits.
-function earlier(){const rank=x=>x.exit_date===D.meta.data_date||overdue(x)||unsure(x)?0:x.status==='SKIPPED'||GONE.includes(x.status)?1:x.status==='HELD'?2:3;
+// An exit to announce: of the data date, or of an evening that had no page (follow_up in build_site.py).
+const missedExit=x=>!!x.unsaid&&x.exit_date!==D.meta.data_date,isNews=x=>x.exit_date===D.meta.data_date||missedExit(x);
+// Earlier signals of every stock: exits to announce first, then missed entries, open positions, older exits.
+function earlier(){const rank=x=>isNews(x)||overdue(x)||unsure(x)?0:x.status==='SKIPPED'||GONE.includes(x.status)?1:x.status==='HELD'?2:3;
  return [...Object.keys(D.stocks),...Object.keys(D.left_out||{})].flatMap(followOf).sort((a,b)=>rank(a)-rank(b)||(b.entry_date||'').localeCompare(a.entry_date||''))}
 // Old results still say "holding": what happened after the data date is not known here.
 const seenUntil=()=>planIsDated()?null:h('p',{class:'small warn'},`只算到 ${zhDay(D.meta.data_date)}收盘。之后有没有该离场的，这里还看不到。`);
@@ -315,7 +317,7 @@ function headline(){const rk=D.rank,ready=rk.filter(r=>r.state==='READY'),q=D.qu
  const readySet=new Set(ready.map(r=>r.ticker)),watchN=new Set(rk.filter(r=>r.state==='WATCH'&&!readySet.has(r.ticker)).map(r=>r.ticker)).size;
  const buy=ready.filter(r=>r.side==='LONG').length,sell=ready.length-buy;
  const v=(D.research[planKey()]||{}).verdict||{level:'none',title:'还没有成绩',plain:'暂无回测结论。'},bad=Object.keys(q.errors);
- const old=earlier(),exits=old.filter(x=>x.exit_date===D.meta.data_date),ending=old.filter(lastDay),late=old.filter(overdue),blind=old.filter(unsure);
+ const old=earlier(),exits=old.filter(isNews),ending=old.filter(lastDay),late=old.filter(overdue),blind=old.filter(unsure);
  const tile=(n,label,c)=>h('div',{class:'tile'},h('b',{class:n?c:'muted'},n),h('span',{},label));
  put($('headline'),
   D.meta.mode!=='live'?h('p',{class:'warn'},'⚠ 现在显示的是合成的假数据，不是真实行情，不能用来判断买卖。'):null,
@@ -323,7 +325,7 @@ function headline(){const rk=D.rank,ready=rk.filter(r=>r.state==='READY'),q=D.qu
   ready.length?null:h('p',{class:'muted'},noOpens()?`${zhDay(D.meta.data_date)}只开半天，数据源没有真实的开盘价，规则的最后一个条件没法判断，所以这天不会有新信号。下个交易日再看。`:bad.length>=10?null:'没有信号很正常，不用硬找。'),
   bad.length>=10?h('p',{},h('b',{class:'warn'},`今天只检查了 ${q.covered} 只，另外 ${bad.length} 只没法检查。`),'它们有没有信号，这里看不出来。原因在说明页。'):null,
   h('div',{class:'tiles'},tile(buy,'▲ 买入信号','up'),tile(sell,'▼ 卖出信号','down'),tile(watchN,'还在等','')),
-  exits.length?h('p',{},h('b',{class:'warn'},'旧信号该离场了：'),exits.map(x=>`${nameAt(x.ticker)}（${EXIT[x.reason]||x.reason}）`).join('、')+'，看下面。'):null,
+  exits.length?h('p',{},h('b',{class:'warn'},'旧信号该离场了：'),exits.map(x=>`${nameAt(x.ticker)}（${missedExit(x)?zhDay(x.exit_date):''}${EXIT[x.reason]||x.reason}）`).join('、')+'，看下面。'):null,
   blind.length?h('p',{},h('b',{class:'warn'},'旧信号还拿着，但今天的价格没法确认：'),blind.map(x=>nameAt(x.ticker)).join('、')+'。该不该离场要自己看行情，看下面。'):null,
   late.length?h('p',{},h('b',{class:'warn'},'下次有成交时，一开盘就该离场：'),late.map(x=>nameAt(x.ticker)).join('、')+`（已经拿满 ${D.meta.plan.days} 个交易日），看下面。`):null,
   ending.length?h('p',{},h('b',{class:'warn'},`${zhDay(nextDay())}${nextIsHalf()?'（只开半天）':''}收盘前该离场：`),ending.map(x=>nameAt(x.ticker)).join('、')+`（到时拿满 ${D.meta.plan.days} 个交易日），看下面。`):null,
@@ -376,7 +378,7 @@ function signalCard(r){const k=streak(r),L=r.side==='LONG';
   planView(r),h('a',{class:'more',href:link(r.ticker)},'为什么有信号？看解读和走势图'))}
 
 // Earlier signals, as if every one had been followed by the rule (same simulation as the track record).
-function followRow(x,named){const L=x.side==='LONG',P=D.meta.plan,did=L?'买入':'做空',undo=L?'卖出':'买回',isNew=x.exit_date===D.meta.data_date;
+function followRow(x,named){const L=x.side==='LONG',P=D.meta.plan,did=L?'买入':'做空',undo=L?'卖出':'买回',isNew=isNews(x);
  const gone=GONE.includes(x.status),code=x.ticker.replace('.HK',''),shown=(x.close_only||[]).map(d=>zhDay(d)).join('、');
  const title=x.status==='HELD'?'还拿着':x.status==='SKIPPED'?`没${did}`:x.gap||gone?'说不准':isNew||x.status==='UNSETTLED'?`该${undo}了`:`${zhDay(x.exit_date)}已${undo}`;
  const text=gone?`${zhDay(x.signal_date)}收盘后出现过${SIDE[x.side]}信号。`+(x.status==='REVISED'?'行情数据或规则后来有修正，重新算就不成立了，所以没法再跟踪。':x.status==='NO_ENTRY'?`照规则要看${zhDay(x.entry_date)}的开盘价才决定要不要${did}，但那个开盘价现在没法确认（只开半天，或数据源后来改了），所以没有跟踪这一次。`:x.status==='LEFT_INDEX'?'它已经不在恒生指数的名单里，软件不再看它的行情。':'今天拿不到它的行情，不知道现在怎样了。')+`当时写的止损价是 ${price(x.stop)}，目标价是 ${price(x.target)}。如果你照着${did}了，请自己看行情决定。`
@@ -388,7 +390,7 @@ function followRow(x,named){const L=x.side==='LONG',P=D.meta.plan,did=L?'买入'
   :`${zhDay(x.entry_date)}开盘 ${price(x.entry)} ${did}，${zhDay(x.exit_date)}${EXIT[x.reason]||x.reason}，按 ${price(x.exit)} ${undo}。`;
  return h('div',{class:'past'},h('div',{class:'line'},h('div',{},h('span',{class:L?'up':'down'},L?'▲ ':'▼ '),named?h('a',{href:link(x.ticker),style:'color:inherit'},h('b',{},nameAt(x.ticker)),nameAt(x.ticker)===code?null:h('span',{class:'cd'},code)):h('b',{},SIDE[x.side]+'信号')),
    h('span',{},h('b',{class:isNew?'warn':''},title),x.ret==null?null:h('b',{class:x.ret>=0?'up':'down'},' '+change(x.ret)))),
-  h('div',{class:'small muted',style:'margin-top:3px'},text,
+  h('div',{class:'small muted',style:'margin-top:3px'},text,missedExit(x)?'那天的结果没有更新出来，所以现在才说。':null,
    // The data source takes a dividend off all earlier prices, so these numbers are not the ones the reader was given or paid.
    // Only a position without an exit has a stop; the exit price of a finished one can be from after the dividend.
    x.paid?`信号出现以后除过息（约 ${pct(x.paid)}），除息日以前的价格都已经减掉股息，比当时看到的低。`+(x.stop?'照规则，止损价和目标价也跟着降；你在券商设的止损不一定会自动改，请核对。':''):null))}
