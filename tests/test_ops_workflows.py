@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -184,6 +185,32 @@ def test_old_journal_lines_are_checked_after_todays_record_is_safe():
     push = next(i for i, r in enumerate(run) if 'git push' in r)
     assert 'edge.journal append' in run[push - 1] and 'edge.journal verify' in run[push + 1]
     assert next(s for s in steps if (s.get('with') or {}).get('ref') == 'journal')['with']['fetch-depth'] == 0
+
+
+@posix
+@pytest.mark.parametrize('failures, code, waits', [(0, 0, []), (2, 0, ['10', '30']), (3, 1, ['10', '30', '0'])])
+def test_a_dropped_connection_does_not_lose_todays_record(tmp_path, failures, code, waits):
+    """One failed push at the last slot of a day lost that day for good: a later run may not add it."""
+    git = lambda cwd, *args: subprocess.run(['git', *args], cwd=cwd, check=True, capture_output=True)
+    remote, work = tmp_path / 'remote.git', tmp_path / 'work'
+    git(tmp_path, 'init', '-q', '--bare', '-b', 'journal', str(remote))
+    git(tmp_path, 'clone', '-q', str(remote), 'work')
+    (work / 'runs.csv').write_text('run_utc,data_date,status\n2026-12-28T10:00:00+00:00,2026-12-28,recorded\n', encoding='utf-8')
+    tools = tmp_path / 'tools'
+    tools.mkdir()
+    real = shutil.which('git')
+    (tools / 'git').write_text(f'#!/bin/sh\nif [ "$1" = push ]; then echo x >> "{tmp_path}/tries"; '
+                               f'[ "$(wc -l < "{tmp_path}/tries")" -gt {failures} ] || exit 128; fi\nexec "{real}" "$@"\n', encoding='utf-8')
+    (tools / 'sleep').write_text(f'#!/bin/sh\necho "$1" >> "{tmp_path}/slept"\n', encoding='utf-8')
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    step = next(s for s in DEPLOY['jobs']['journal']['steps'] if 'git push' in s.get('run', ''))
+    run = subprocess.run(['bash', '-e', '-c', step['run']], cwd=work, capture_output=True,
+                         env=dict(os.environ, PATH=f'{tools}{os.pathsep}{os.environ["PATH"]}'))
+    slept = tmp_path / 'slept'
+    assert run.returncode == code and (slept.read_text().split() if slept.exists() else []) == waits
+    saved = subprocess.run([real, 'log', '--format=%s', 'journal'], cwd=remote, capture_output=True, text=True).stdout
+    assert ('journal: 2026-12-28 recorded' in saved) == (code == 0)
 
 
 def test_both_append_only_branches_can_be_restored_from_the_daily_backup(tmp_path):

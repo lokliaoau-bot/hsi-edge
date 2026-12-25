@@ -99,7 +99,8 @@ details summary{cursor:pointer;color:var(--accent);margin:4px 0;padding:4px 0}
   <button class="chip" id="reload">刷新</button>
 </header>
 <main>
-  <p class="small" id="freshness" role="status" aria-live="polite"></p>
+  <!-- Replaced as soon as the script runs. A download that breaks off used to leave the tabs and not a word. -->
+  <p class="small" id="freshness" role="status" aria-live="polite">正在打开……一直只看到这一句，就是网页没有下载完：<a href="./">点这里重新打开</a>。</p>
   <section class="view" id="v-radar">
     <div class="card" id="headline"></div>
     <div id="ready"></div>
@@ -215,6 +216,7 @@ const UPDATES='https://github.com/lokliaoau-bot/hsi-edge/actions/workflows/deplo
 const D=(()=>{try{return JSON.parse($('hsi-data').textContent)}catch(e){return null}})();
 const S={side:'all',all:false,q:'',ticker:null,horizon:'20',reward:'3',span:60};
 try{Object.assign(S,JSON.parse(localStorage.getItem('hsi-ui')||'{}'))}catch(e){}
+if(D&&!D.research[`h${S.horizon}_r${S.reward}`])Object.assign(S,{horizon:'20',reward:'3'});   // a choice this version does not offer
 const save=()=>{try{localStorage.setItem('hsi-ui',JSON.stringify({horizon:S.horizon,reward:S.reward,equity:S.equity,risk:S.risk,span:S.span}))}catch(e){}};
 
 function tipSetup(){const tip=$('tip');document.addEventListener('click',e=>{const t=e.target.closest('.term');if(!t){tip.style.display='none';return}e.preventDefault();tip.textContent=t.dataset.tip;tip.style.display='block';const r=t.getBoundingClientRect(),w=Math.min(300,innerWidth-24);tip.style.maxWidth=w+'px';let x=Math.min(Math.max(12,r.left),innerWidth-w-12),y=r.bottom+8;tip.style.left=x+'px';tip.style.top=y+'px';const th=tip.getBoundingClientRect().height;if(y+th>innerHeight-80)tip.style.top=Math.max(12,r.top-th-8)+'px'})}
@@ -611,6 +613,7 @@ function stockBtView(){const t=S.ticker,r=D.rank.find(x=>x.ticker===t),st=D.stoc
 
 function journalText(j){const link=h('a',{href:'https://github.com/lokliaoau-bot/hsi-edge/tree/journal',target:'_blank',rel:'noopener'},'查看记录');
  if(j&&j.problem)return h('span',{class:'warn'},`旧记录核对不通过，次数暂时不显示：${j.problem}。 `,link);
+ if(j&&j.unread)return h('span',{class:'warn'},'这次没有读到记录（下载失败），次数暂时不显示。以前出现过、现在跟不了的信号，这一版也列不出来，请看上一次的记录。 ',link);
  if(!j||!j.days)return h('span',{},'从上线后第一个交易日起，每天把候选自动记进只能追加的日志，将来用来检验（历史回测难免事后诸葛亮）。 ',link);
  return h('span',{},`已记录 ${j.days} 个交易日（${j.first} 至 ${j.last}），其中信号出现 ${j.ready} 次、还在等 ${j.watch} 次。按流程只追加；延迟记录不计入，远端提交时间仍须核验。 `,link)}
 

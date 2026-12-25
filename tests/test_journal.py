@@ -149,3 +149,15 @@ def test_no_test_reads_the_real_journal():
     """In the deploy job ./journal holds the real record while the tests run."""
     import build_site
     assert build_site.JOURNAL_DIR != build_site.ROOT / 'journal' and not build_site.JOURNAL_DIR.exists()
+
+
+def test_a_record_that_could_not_be_downloaded_is_not_an_empty_one(monkeypatch, tmp_path):
+    """The workflow goes on without the journal branch when GitHub does not answer. The page then said that recording
+    had not begun, and signals it had shown before disappeared without a word."""
+    import build_site
+    from edge import data
+    from edge.scanner import scan_market
+    monkeypatch.setattr(build_site, 'scan_market', lambda mode, refresh=False: scan_market(mode, ['0700.HK'], loader=lambda t, m, r: data.demo(t)))
+    (tmp_path / 'journal').mkdir()
+    monkeypatch.setattr(build_site, 'JOURNAL_DIR', tmp_path / 'journal')
+    assert build_site.build('live', False, 0)['meta']['journal'] == dict(unread=True)

@@ -408,7 +408,8 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                   universe_due=day(next_review(listed)) if mode == 'live' and universe_warning(scan.date) else None,
                   hkex_asof=str(names.as_of.iloc[0]), costs=COSTS,
                   strategy=dict(id=STRATEGY_ID, version=STRATEGY_VERSION, name_zh=STRATEGY_NAME_ZH),
-                  journal=journal.summary(JOURNAL_DIR) if mode == 'live' else None,
+                  # The branch exists since 14 Dec 2026: without its files the download failed, not "nothing recorded yet".
+                  journal=(journal.summary(JOURNAL_DIR) if (JOURNAL_DIR / 'runs.csv').exists() else dict(unread=True)) if mode == 'live' else None,
                   snapshot=snapshot_window(scan.date), closes=next_closes(scan.date),
                   plan=dict(days=PLAN_DAYS, reward=PLAN_REWARD)),
         quality=dict(index_repairs=scan.index_repairs, requested=len(scan.requested), covered=len(scan.features), errors=scan.errors,

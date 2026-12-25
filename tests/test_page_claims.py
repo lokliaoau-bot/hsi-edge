@@ -273,6 +273,7 @@ def test_a_position_with_a_missing_day_is_not_forgotten(live, phone):
 @pytest.mark.parametrize('summary, shown, hidden', [
     (None, '从上线后第一个交易日起', '核对不通过'),
     (dict(days=2, first='2026-12-15', last='2026-12-23', ready=1, watch=30), '已记录 2 个交易日', '核对不通过'),
+    (dict(unread=True), '这次没有读到记录', '从上线后第一个交易日起'),
     (dict(problem='2026-12-15：信号条数和运行记录不一致'), '核对不通过，次数暂时不显示：2026-12-15：信号条数和运行记录不一致', '从上线后第一个交易日起')])
 def test_a_damaged_journal_is_not_described_as_a_new_one(live, phone, summary, shown, hidden):
     """An inconsistent record was shown with the sentence for a page that has recorded nothing yet."""

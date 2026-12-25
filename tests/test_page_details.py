@@ -8,6 +8,8 @@ import re
 
 import pytest
 
+import build_site
+
 from test_phone_page import DAY, candidate, demo, live, phone  # noqa: F401  (fixtures)
 
 BASE = dict(signal_date='2026-12-02', entry_date='2026-12-03', entry=100., stop=95., target=115.)
@@ -362,3 +364,26 @@ def test_tapping_an_underlined_word_explains_it(live, phone):
         document.body.fire('click',{target:$('headline')});out.push(tip.style.display);return out""")
     (_, text, x, y), (_, _, right, _), (_, _, _, low), gone = got
     assert text.startswith('止损 = 事先定好的认错价') and (x, y) == (40, 128) and right == 375 - 300 - 12 and low + 90 < 760 and gone == 'none'
+
+
+@pytest.mark.parametrize('kept', ['{"horizon":null}', '{"horizon":"7","reward":"4"}', '{"horizon":"5","reward":"9"}', 'not json', 'null', '[1]', '"x"'])
+def test_settings_of_another_version_do_not_break_the_record(live, phone, monkeypatch, kept):  # noqa: F811
+    """What the reader chose last time stays on the phone for years. One that is no longer offered left "拿满 null 个交易日"
+    and a part that could not be drawn, on every visit."""
+    monkeypatch.setenv('HSI_UI', kept)
+    said, chosen = phone(live, "go('#research');return[seen('v-research'),[S.horizon,S.reward,$('horizon').value,$('reward').value]]")
+    assert '拿满 20 个交易日' in said and not re.search('null|undefined|显示不出来', said)
+    assert chosen == ['20', '3', '20', '3']
+
+
+def test_a_choice_that_is_still_offered_is_kept(live, phone, monkeypatch):  # noqa: F811
+    monkeypatch.setenv('HSI_UI', '{"horizon":"5","reward":"5"}')
+    assert phone(live, "go('#research');return[S.horizon,S.reward]") == ['5', '5']
+
+
+def test_a_page_cut_off_in_the_download_says_so(live, phone):  # noqa: F811
+    """Without its last part the page is only a row of tabs. The sentence works without any script and goes once one runs."""
+    phone(live, 'return 0')
+    html = (build_site.OUT / 'index.html').read_text(encoding='utf-8')
+    before_the_data = html[:html.index('id="hsi-data"')]
+    assert '网页没有下载完：<a href="./">点这里重新打开</a>' in re.search(r'<p [^>]*id="freshness".*?</p>', before_the_data)[0]
