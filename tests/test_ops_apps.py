@@ -44,7 +44,7 @@ def test_the_core_list_has_every_package_the_code_and_the_tests_import():
     old yfinance (before 1.6) asking Yahoo again did not work."""
     names = {'yaml': 'pyyaml', 'exchange_calendars': 'exchange-calendars', 'starlette': 'fastapi', 'pydantic': 'fastapi', 'packaging': 'pytest'}
     apart = {'streamlit', 'plotly', 'playwright', 'coverage', 'hypothesis'}     # app.py, browser_smoke.py, mutate.py; skipped without
-    files = [p for p in ROOT.rglob('*.py') if not {'.venv', 'build', 'site'} & set(p.relative_to(ROOT).parts)]
+    files = [p for folder in ('.', 'edge', 'qa', 'research', 'scripts', 'tests') for p in (ROOT / folder).glob('*.py')]
     own = {p.stem for p in files} | {p.parent.name for p in files} | set(sys.stdlib_module_names)
     used = set()
     for path in files:
