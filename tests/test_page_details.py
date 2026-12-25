@@ -393,11 +393,18 @@ def test_half_cent_prices_are_shown_as_they_are(live, phone):
     """Since 3 August 2026 stocks from 0.50 to 10 dollars trade in steps of half a cent. A close of 4.275 was shown as 4.28, one of 0.255 as 0.26."""
     for close, stop, target in ((4.275, 4.167, 4.599), (.255, .247, .279)):
         for r in live['rank'][:2]:
-            r.update(candidate(r['ticker'], 'LONG', 'READY', close=close, stop=stop, target=target, anchor=close - .005))
-        live['stocks']['0700.HK']['follow'] = [dict(HELD, side='LONG', entry=close, stop=stop, target=target)]
+            r.update(candidate(r['ticker'], 'LONG', 'READY', close=close, stop=stop, target=target, anchor=close - .005, open_range=build_site.open_range(close, stop, 'LONG')))
+        position = dict(HELD, side='LONG', entry=close, stop=stop, target=target)
+        live['stocks']['0700.HK']['follow'] = [dict(position, **more) for more in (
+            {}, dict(until='2026-12-22'), dict(status='UNSETTLED', gap='2026-12-22'), dict(status='UNSETTLED', reason='UNKNOWN_EXIT_OPEN', exit_date='2026-12-22'),
+            dict(status='CLOSED', reason='STOP', exit_date='2026-12-22', exit=stop), dict(status='REVISED'))]
+        live['rank'][2].update(state='NO_SETUP', dropped=dict(date='2026-12-15', side='LONG', level=close))
         b = live['stocks']['0700.HK']['bars']
         b.update({k: [close] * 120 for k in ('o', 'h', 'l', 'c', 'raw')})
-        card, page, row = phone(live, "go('#stock-0700');return[$('ready').kids[0].seen,seen('v-stock'),seen('follow')]")
+        card, page, row, *labels = phone(live, """go('#stock-0700');const labels=id=>$(id).all(e=>e.attrs['aria-label']).map(e=>e.attrs['aria-label']).join();
+            return[$('ready').kids[0].seen,seen('v-stock'),seen('follow'),labels('ready'),labels('v-stock'),gaveUp(D.rank[2].dropped)]""")
+        for text in (card, page, row, *labels):                       # any price: the plan, its range, the ladder read aloud, the calculator, the tables
+            assert not (cents := re.search(r'(?<![\d.])\d\.\d\d(?!\d)', text)), text[max(0, cents.start() - 40):cents.end()]
         for text, times in ((card, 3), (page, 8), (row, 1)):
             assert text.count(f'{close:.3f}') >= times and not re.search(rf'(?<![\d.]){close:.2f}(?!\d)', text), text
         assert f'跌到 {stop:.3f}' in card and f'放量涨破 {close - .005:.3f}' in card and f'涨到 {target:.3f}' in row
@@ -408,7 +415,7 @@ def test_an_explanation_works_without_a_finger_and_goes_away_with_a_scroll(live,
     """It stayed over the text while the page moved under it, and neither a keyboard nor a screen reader could find the words with one."""
     got = phone(live, """const on={},tip=$('tip'),out=[];addEventListener=(k,f)=>on[k]=f;tipSetup();const words=[...$('aboutText').all(e=>e.classList.contains('term')),...$('v-sector').all(e=>e.classList.contains('term'))];
         words[0].click=()=>document.body.fire('click',{target:words[0]});
-        for(const go of[()=>document.body.fire('keydown',{key:'Enter',target:words[0]}),()=>on.scroll(),()=>document.body.fire('keydown',{key:' ',target:words[0]}),()=>document.body.fire('keydown',{key:'Escape',target:words[0]}),
+        for(const go of[()=>document.body.fire('keydown',{key:'Enter',target:words[0]}),()=>on.scroll(),()=>{let kept=true;document.body.fire('keydown',{key:' ',target:words[0],preventDefault(){kept=false}});if(kept)on.scroll()},()=>document.body.fire('keydown',{key:'Escape',target:words[0]}),
           ()=>document.body.fire('keydown',{key:'Enter',target:$('headline')})]){go();out.push(tip.style.display)}
         return[out,words.map(w=>[w.attrs.role,String(w.attrs.tabindex)])]""")
     assert got[0] == ['block', 'none', 'block', 'none', 'none'] and len(got[1]) > 5 and all(w == ['button', '0'] for w in got[1])
