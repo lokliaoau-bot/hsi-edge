@@ -104,9 +104,10 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
     outside=[t for t in selected if t not in set(all_tickers)]
     if outside: raise ValueError('不在恒指 95 只成分股名单内：'+'、'.join(outside[:10]))
     try: bench=loader(BENCHMARK,mode,refresh)
-    except Exception as e:                    # still no connection after the retries: say so instead of a traceback
-        if not default_loader or not no_answer(e): raise
-        raise StaleDataError(f'读取恒指行情失败（多半是断线或被限流）：{type(e).__name__}：{e}') from e
+    except Exception as e:                    # say why nothing can be scanned instead of a traceback
+        if not default_loader or isinstance(e,StaleDataError): raise
+        if no_answer(e): raise StaleDataError(f'读取恒指行情失败（多半是断线或被限流）：{type(e).__name__}：{e}') from e
+        raise StaleDataError(f'恒指行情有问题，这次不扫描：{e}') from e
     if bench.empty or len(bench)<61: raise ValueError('Benchmark history insufficient')
     date=bench.index[-1]; expected=sessions(bench.index[0],date)
     if not expected.equals(bench.index): raise ValueError('Benchmark has missing/non-session bars')
