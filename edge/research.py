@@ -93,29 +93,28 @@ def reconcile(ready, trades):
     return Counter(audit.status)
 
 
-def all_trades(scan, horizon: int, cfg: Config, *, audit_counts=None, **costs):
-    """Run simulate() for every covered stock; return (trades, unresolved, skipped counts)."""
+def all_trades(scan, horizon: int, cfg: Config, *, audit_counts=None, runs=None, **costs):
+    """Run simulate() for every covered stock; return (trades, unresolved, skipped counts).
+    `runs`: a dict that receives each stock's simulate() result, for a page that shows the same trades one by one."""
     costs = {**COSTS, **costs}
     parts, unresolved, skipped = [], 0, {}
     pending = ready = 0
     for t, f in scan.features.items():
         tr = simulate(f, scan.signals[t], cfg, horizon, **costs)
         audit = tr.attrs['audit']
-        count = int(scan.signals[t].state.eq('READY').sum())
-        if (len(audit) != count or audit.status.eq('CLOSED').sum() != len(tr)
-                or not audit.status.isin(['CLOSED','SKIPPED','UNRESOLVED','PENDING']).all()
-                or audit.reason.isna().any()):
+        if len(audit) != scan.signals[t].state.eq('READY').sum() or audit.reason.isna().any():
             raise ValueError(f'{t}: READY audit does not reconcile')
-        reconcile(scan.signals[t], tr)
-        ready += count
-        unresolved += int(audit.status.eq('UNRESOLVED').sum())
-        pending += int(audit.status.eq('PENDING').sum())
-        for k, v in audit.loc[audit.status.eq('SKIPPED'), 'reason'].value_counts().items():
-            skipped[k] = skipped.get(k, 0) + int(v)
+        counts = reconcile(scan.signals[t], tr)
+        if runs is not None:
+            runs[t] = tr
+        ready += len(audit)
+        unresolved += counts['UNRESOLVED']
+        pending += counts['PENDING']
+        if counts['SKIPPED']:
+            for k, v in audit.loc[audit.status.eq('SKIPPED'), 'reason'].value_counts().items():
+                skipped[k] = skipped.get(k, 0) + int(v)
         if len(tr):
-            part = tr.assign(ticker=t)
-            part.attrs = {}  # the audit DataFrame in attrs breaks pd.concat
-            parts.append(part)
+            parts.append(pd.DataFrame(tr).assign(ticker=t))      # without attrs: the audit table in them breaks pd.concat
     trades = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
     if audit_counts is not None:
         audit_counts.update(pending=pending, ready=ready)
@@ -232,12 +231,12 @@ def friction_breakdown(trades: pd.DataFrame) -> dict:
                 fee_r=float(fee.mean()), carry_r=float(carry.mean()), net_r=float(net.mean()))
 
 
-def pooled(scan, horizon: int, reward: float, reps: int = 20, cfg: Config = Config()) -> dict:
+def pooled(scan, horizon: int, reward: float, reps: int = 20, cfg: Config = Config(), runs=None) -> dict:
     if not _count(reps):
         raise ValueError('repetitions must be a non-negative integer')
     cfg = replace(cfg, reward_r=reward)
     audit = {}
-    trades, unresolved, skipped = all_trades(scan, horizon, cfg, audit_counts=audit)
+    trades, unresolved, skipped = all_trades(scan, horizon, cfg, audit_counts=audit, runs=runs)
     res = dict(horizon=horizon, reward=reward, all=summarize(trades), unresolved=unresolved, skipped=skipped, **audit)
     if trades.empty:
         return res

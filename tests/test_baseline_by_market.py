@@ -1,10 +1,12 @@
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 
 from edge.calendar import sessions
+from test_sig_scan import demo_scan
 
 spec = importlib.util.spec_from_file_location('by_market', Path(__file__).resolve().parents[1] / 'qa' / 'baseline_by_market.py')
 by_market = importlib.util.module_from_spec(spec)
@@ -34,8 +36,15 @@ def test_drawdown_counts_from_the_start_and_from_a_peak():
     assert by_market.drawdown(trades(1., 2.)) == 0
 
 
-def test_every_trade_is_in_exactly_one_state(capsys):
+def test_every_trade_is_in_exactly_one_state(monkeypatch, capsys):
+    monkeypatch.setattr(by_market, 'scan_market', lambda mode: {'demo': demo_scan}[mode]())
     assert by_market.main(['--mode', 'demo']) == 0
     out = capsys.readouterr().out
     totals = [int(x.split()[1]) for x in out.splitlines() if x.startswith('合计')]
     assert sum(totals[:4]) == int(next(x for x in out.splitlines() if x.startswith('全部')).split()[1]) and '合成数据' in out
+
+
+def test_without_a_finished_trade_it_says_so(capsys):
+    """KeyError: 'signal_date', e.g. for one stock without a signal."""
+    assert by_market.report(SimpleNamespace(features={}, signals={}), pd.Series(100., index=DAYS)).empty
+    assert '没有做完的交易' in capsys.readouterr().out

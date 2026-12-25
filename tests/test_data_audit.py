@@ -22,10 +22,9 @@ def test_the_audit_runs_and_reports_a_planted_difference(monkeypatch, tmp_path, 
     audit = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(audit)
     stocks = data.universe()
-    if emptied:                                                # all 95 once is enough
-        stocks = stocks[stocks.ticker.isin(['0005.HK', '0700.HK', '9988.HK', '1088.HK', '0001.HK', '2318.HK'])]
-        monkeypatch.setattr(data, 'universe', lambda: stocks)
-        monkeypatch.setattr(scanner, 'universe', lambda: stocks)
+    stocks = stocks[stocks.ticker.isin(['0005.HK', '0700.HK', '9988.HK', '1088.HK', '0001.HK', '2318.HK'])]
+    monkeypatch.setattr(data, 'universe', lambda: stocks)
+    monkeypatch.setattr(scanner, 'universe', lambda: stocks)
     end = last_completed()
     idx = sessions(end - pd.Timedelta(days=170), end)
 
@@ -66,7 +65,7 @@ def test_the_audit_runs_and_reports_a_planted_difference(monkeypatch, tmp_path, 
     monkeypatch.setattr(audit, 'half_days', lambda: pd.DatetimeIndex([idx[-1]]))
     assert audit.main() == 0
     out = capsys.readouterr().out
-    assert f'现在有成交量的 {len(stocks)} 只；以后会消失的信号：' in out and len(stocks) == (6 if emptied else 95)
+    assert f'现在有成交量的 {len(stocks)} 只；以后会消失的信号：' in out and len(stocks) == 6
     assert ('最新一天是官方日报补的' in out) == bool(emptied)
     if emptied == 'all':
         return

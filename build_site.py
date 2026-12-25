@@ -242,7 +242,8 @@ def first_days(f: pd.DataFrame, sig: pd.DataFrame, since) -> list[dict]:
     return rows
 
 
-def stock_payload(f: pd.DataFrame, sig: pd.DataFrame, told=None) -> dict:
+def stock_payload(f: pd.DataFrame, sig: pd.DataFrame, told=None, runs=None) -> dict:
+    """`runs`: this stock's simulate() results by setting, when the pooled statistics already have them."""
     t = f.tail(BARS)
     p3 = lambda col: [num(x, 3) for x in col]
     bars = dict(d=[day(x) for x in t.index], o=p3(t.open.mask(t.open_unknown) if 'open_unknown' in t else t.open), h=p3(t.high), l=p3(t.low), c=p3(t.close),
@@ -256,17 +257,17 @@ def stock_payload(f: pd.DataFrame, sig: pd.DataFrame, told=None) -> dict:
     bt = {}
     for h in HORIZONS:
         for rr in REWARDS:
-            tr = simulate(f, sig, replace(Config(), reward_r=rr), h, **COSTS)
-            audit = tr.attrs['audit']
+            key = f'h{h}_r{int(rr)}'
+            tr = runs[key] if runs else simulate(f, sig, replace(Config(), reward_r=rr), h, **COSTS)
             if (h, rr) == (PLAN_DAYS, PLAN_REWARD):
                 follow = follow_up(f, tr, told)
-            bt[f'h{h}_r{int(rr)}'] = dict(
+            bt[key] = dict(
                 metrics={k: (num(v, 6) if isinstance(v, float) else v) for k, v in metrics(tr).items()},
                 # only what the phone UI shows; full detail: research/pooled_backtest.py or webapp.py
                 trades=[dict(entry_date=day(r.entry_date), exit_date=day(r.exit_date), side=r.side, reason=exit_reason(f, r),
-                             net_r=num(r.net_r, 3)) for r in tr.itertuples()],
+                             net_r=num(r.net_r, 3)) for r in pd.DataFrame(tr).itertuples()],      # without attrs, which are copied for every column
                 audit=[dict(signal=day(r.signal_date), status=r.status, reason=r.reason)
-                       for r in audit.itertuples() if r.status != 'CLOSED'])
+                       for r in tr.attrs['audit'].itertuples() if r.status != 'CLOSED'])
     return dict(bars=bars, signals=signals, first_days=first_days(f, sig, t.index[0]), follow=follow, bt=bt)
 
 
@@ -398,12 +399,13 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                          open_range=open_range(r.close, r.stop, r.side) if r.state == 'READY' else None,
                          board_lot=None if info is None else int(info.board_lot),
                          short_designated=None if info is None else info.short_designated))
-    research = {}
+    research, runs = {}, {}
     for h in HORIZONS:
         for rr in REWARDS:
-            res = pooled(scan, h, rr, reps)
+            key = f'h{h}_r{int(rr)}'
+            res = pooled(scan, h, rr, reps, runs=runs.setdefault(key, {}))
             res['verdict'] = verdict(res, mode=mode)
-            research[f'h{h}_r{int(rr)}'] = res
+            research[key] = res
     told = journal.last_built(JOURNAL_DIR, day(scan.date)) if mode == 'live' else None
     now = pd.Timestamp.now(tz='UTC')
     upcoming = [day(d) for d in half_days() if scan.date < d <= scan.date + pd.Timedelta(120, 'D')]
@@ -426,7 +428,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                      cancelled=[day(d) for d in sorted(cancelled)]),
         rank=rows,
         sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
-        stocks={t: stock_payload(f, scan.signals[t], told) for t, f in scan.features.items()},
+        stocks={t: stock_payload(f, scan.signals[t], told, {key: done[t] for key, done in runs.items()}) for t, f in scan.features.items()},
         left_out=left_out_follow(scan.left_out, scan.date, told),
         research=research, prereg=dict(h07=h07_runs(), ranking=ranking_runs()), caveats=CAVEATS, gates_zh=GATES_ZH)
     since = day(sessions(scan.date - pd.Timedelta(60, 'D'), scan.date)[-(PLAN_DAYS + 1)])            # a signal is held for PLAN_DAYS at most

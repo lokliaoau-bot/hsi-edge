@@ -78,7 +78,8 @@ def clean(frame):
         f = f.loc[f.close_raw > 0]
     if flag is not None:
         f['open_unknown'] = flag.loc[f.index]
-    return f.loc[(f[cols[:4]] > 0).all(axis=1) & (f.volume >= 0) & (f.high >= f[['open','close','low']].max(axis=1)) & (f.low <= f[['open','close','high']].min(axis=1))]
+    price = f[cols[:4]].to_numpy()                              # an array: twice as fast as three row-wise pandas reductions
+    return f.loc[(price > 0).all(axis=1) & (f.volume >= 0) & (f.high == price.max(axis=1)) & (f.low == price.min(axis=1))]
 
 
 def repair_volume_defects(f, half_days=()):
@@ -146,7 +147,7 @@ def features_from_closes(frame, bench, cfg=Config(), half_days=None):
     f['ema20'] = c.ewm(span=20, adjust=False, min_periods=20).mean()
     f['slope20'] = f.ma20 / f.ma20.shift(5) - 1
     f['slope50'] = f.ma50 / f.ma50.shift(5) - 1
-    f['atr'] = pd.concat([h-l,(h-c.shift()).abs(),(l-c.shift()).abs()],axis=1).max(axis=1).rolling(14).mean()
+    f['atr'] = np.fmax(np.fmax(h-l,(h-c.shift()).abs()),(l-c.shift()).abs()).rolling(14).mean()
     f['rvol'] = v / v.shift().rolling(20).mean().replace(0,np.nan)
     # Turnover in real HKD: unadjusted close when available (dividend adjustment rescales old prices).
     f['turnover20'] = ((f.close_raw if 'close_raw' in f else c)*v).rolling(20).median()
