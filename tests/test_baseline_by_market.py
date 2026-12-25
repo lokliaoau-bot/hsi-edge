@@ -1,5 +1,6 @@
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -41,3 +42,9 @@ def test_every_trade_is_in_exactly_one_state(monkeypatch, capsys):
     out = capsys.readouterr().out
     totals = [int(x.split()[1]) for x in out.splitlines() if x.startswith('合计')]
     assert sum(totals[:4]) == int(next(x for x in out.splitlines() if x.startswith('全部')).split()[1]) and '合成数据' in out
+
+
+def test_without_a_finished_trade_it_says_so(capsys):
+    """KeyError: 'signal_date', e.g. for one stock without a signal."""
+    assert by_market.report(SimpleNamespace(features={}, signals={}), pd.Series(100., index=DAYS)).empty
+    assert '没有做完的交易' in capsys.readouterr().out

@@ -56,6 +56,9 @@ def line(name: str, trades: pd.DataFrame) -> str:
 
 def report(scan, index_close: pd.Series) -> pd.DataFrame:
     trades, _, _ = all_trades(scan, 20, Config())
+    if trades.empty:                                            # a table without columns
+        print('没有做完的交易，没有东西可以分段。')
+        return trades
     states = market_states(index_close)
     trades = trades.join(states, on='signal_date')
     print('分段在看结果之前写定；只是描述已经公布的交易，不能用来挑时机。')
