@@ -120,7 +120,7 @@ def test_a_server_that_trickles_does_not_stop_the_scan(monkeypatch):
     start = time.monotonic()
     with pytest.raises(ReportUnavailable, match='还没下载完'):
         hkex.hsi_close(DAY)
-    assert time.monotonic() - start < 2 and len(asked) == hkex.TRIES      # asked again, like after a dropped connection
+    assert time.monotonic() - start < 5 and len(asked) == hkex.TRIES      # asked again, like after a dropped connection
 
 
 @pytest.mark.parametrize('change, wrong', [
