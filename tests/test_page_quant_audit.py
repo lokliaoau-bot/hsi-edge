@@ -49,6 +49,13 @@ def test_a_dividend_on_the_day_of_the_purchase_is_named_too(live, phone):  # noq
     assert (row['status'], row['entry'], row['stop']) == ('HELD', 94, 89.3)           # bought at the real price of that day
     live['stocks']['0700.HK']['follow'] = [row]
     assert '信号出现以后除过息（约 6.0%）' in phone(live, "return seen('follow')")
+    f = bars([100., *[94.] * 6]).assign(close_raw=[100., *[94.] * 6], open_unknown=False)
+    f.loc[f.index[0], ['open', 'high', 'low', 'close']] = 94.                 # ex-dividend on the day of the purchase, stopped on day 4
+    f.loc[f.index[4], 'low'] = 80.
+    for unknown, status in ((False, 'CLOSED'), (True, 'UNSETTLED')):
+        f.loc[f.index[4], 'open_unknown'] = unknown
+        done, = build_site.follow_up(f, simulate(f, ready(f, (0, 'LONG', 94., 89.3)), replace(Config(), reward_r=3.), 20, session_index=f.index, **COSTS))
+        assert (done['status'], done['paid']) == (status, .06)
 
 
 def test_no_dividend_no_sentence():
