@@ -139,7 +139,7 @@ def test_the_chart_draws_the_prices_where_they_are(drawn, phone, span):
     rising = [i for i in usual if b['c'][i] >= opens[i]]
     assert len(got['rise']) == len(rising) > 10 and len(got['fall']) == len(usual) - len(rising) > 10
     for i, (x, y, w, h) in zip(rising, got['rise']):
-        assert close(x + w / 2, centre(i)) and close(y, at(b['c'][i])) and close(h, max(1, at(opens[i]) - at(b['c'][i])))
+        assert close(w, max(2, min(9, width * .66))) and close(x + w / 2, centre(i)) and close(y, at(b['c'][i])) and close(h, max(1, at(opens[i]) - at(b['c'][i])))
     for i, (x, y, w, h) in zip([i for i in usual if i not in rising], got['fall']):
         assert close(x + w / 2, centre(i)) and close(y, at(opens[i])) and close(y + h, at(b['c'][i]))
     for i, (x, y, w, h) in zip(usual, got['volume'], strict=True):
@@ -158,7 +158,7 @@ def test_the_chart_draws_the_prices_where_they_are(drawn, phone, span):
     texts = {t: (x, y) for t, x, y in got['text']}
     assert close(texts['目标 118.00'][1], at(118) - 5) and '进场价 101.00' in texts and not any('止损' in t for t in texts)
     assert close(texts['▲'][0], centre(span - 10)) and texts['▲'][1] > at(b['l'][-10]) and close(texts['▼'][0], centre(span - 20)) and texts['▼'][1] < at(b['h'][-20])
-    assert texts[b['d'][0]][0] == 2 and b['d'][-1] in texts and close(texts[f'{b["c"][-1]:.2f}'][1], at(b['c'][-1]) + 4)
+    assert texts[b['d'][0]] == (2, 314) and texts[b['d'][-1]] == (340 - 50 - 10, 314) and close(texts[f'{b["c"][-1]:.2f}'][1], at(b['c'][-1]) + 4)
 
 
 def test_a_tap_or_an_arrow_key_shows_another_day(drawn, phone):
@@ -317,3 +317,32 @@ def test_an_unknown_address_opens_the_first_page(live, phone):
     got = phone(live, "const out=[];for(const v of['','#nothing','#sector','#about','#stock/0700.HK','#stock-9988','#stock-%']){go(v);out.push([" + on + "," + tab + ",S.ticker])}return out")
     assert [g[0] + g[1] for g in got] == [[f'v-{v}', v] for v in ('radar', 'radar', 'sector', 'about', 'stock', 'stock', 'stock')]
     assert got[4][2] == '0700.HK' and got[5][2] == '9988.HK' and got[6][2]
+
+
+def test_colours_agree_with_signs_and_words_everywhere(live, phone):
+    """Green is a rise, a gain or a buy; red is a fall, a loss or a sale. Checked on every tab and every stock page."""
+    live['stocks']['0700.HK']['follow'] = [dict(HELD, side='LONG'), dict(HELD, side='SHORT', ret=-.03)]
+    live['stocks']['0700.HK']['bt']['h20_r3'].update(trades=trades(9))
+    got = phone(live, """const out=[],look=()=>out.push(...document.body.all(e=>/^(up|down)$|(^| )(up|down)( |$)/.test(e.className)).map(e=>[e.classList.contains('up'),e.textContent.trim()]));
+        S.all=true;list();for(const v of['radar','sector','research','about','stock-0700','stock-9988','stock-1088']){go('#'+v);look()}return out""")
+    good, bad = ('+', '赚', '买入', '▲', '及格', '过关'), ('−', '-', '亏', '卖出', '做空', '▼', '不及格', '没过关')
+    judged = [(up, text) for up, text in got if text.startswith(good + bad)]
+    assert len(judged) > 60 and {up for up, _ in judged} == {True, False}
+    assert not [(up, text) for up, text in judged if up != text.startswith(good) and not re.fullmatch(r'[-+−]?0[.0]*[R%]?', text)]
+
+
+def test_a_stock_outside_the_index_is_said_to_be_outside(live, phone):
+    text, cards = phone(live, "go('#stock-1234');return[seen('stockHead')+seen('setup'),['chartCard','sizer','history','sigCard'].map(id=>$(id).style.display)]")
+    assert text.split() == ['没有这只股票的数据。只收录恒生指数的', '95', '只成分股。'] and cards == ['none'] * 4
+    text, cards = phone(live, "go('#stock-1044');go('#stock-0700');return[seen('stockHead'),['chartCard','sizer','history','sigCard'].map(id=>$(id).style.display)]")
+    assert '腾讯控股' in text and cards == [''] * 4
+
+
+def test_tapping_an_underlined_word_explains_it(live, phone):
+    """The note stays on the screen: a word at the right edge, or one near the bottom, opens it to the left or above."""
+    got = phone(live, """go('#stock-9988');const word=$('setup').all(e=>e.classList.contains('term')&&e.textContent==='止损')[0],tip=$('tip'),out=[];
+        for(const[left,top]of[[40,100],[360,100],[40,760]]){word.getBoundingClientRect=()=>({left,top,bottom:top+20,width:20,height:20});tip.getBoundingClientRect=()=>({height:90});
+          document.body.fire('click',{target:word});out.push([tip.style.display,tip.textContent,parseFloat(tip.style.left),parseFloat(tip.style.top)])}
+        document.body.fire('click',{target:$('headline')});out.push(tip.style.display);return out""")
+    (_, text, x, y), (_, _, right, _), (_, _, _, low), gone = got
+    assert text.startswith('止损 = 事先定好的认错价') and (x, y) == (40, 128) and right == 375 - 300 - 12 and low + 90 < 760 and gone == 'none'
