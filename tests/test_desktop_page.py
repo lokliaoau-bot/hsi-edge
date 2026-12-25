@@ -118,3 +118,12 @@ def test_a_comma_in_a_cost_is_refused_not_dropped():
       for(const [id,s] of [['carry','5,5'],['fee','0。5'],['slip','1 0'],['fee','abc']]){{
         const old=$(id).value;type(id,s);await bt();$(id).value=old;assert.equal(calls.length,0,s);assert.match($('btstatus').textContent,/之间的数字，小数点用/)}}
       for(const [s,v] of [['0.5',.5],[' １５ ',15],['0',0],['1000',1000]]){{calls.length=0;type('fee',s);await bt();assert.equal(calls[0]?.[1].fee,v,s)}}""")
+
+
+def test_a_button_far_down_answers_where_it_is():
+    """After a scan in another window the chart and backtest buttons emptied the page, and the only reason stood 600 px above
+    the screen. Before any scan they did nothing at all."""
+    page("""for(const [act,out] of [[detail,'stockstatus'],[bt,'btstatus']]){
+        result={snapshot_id:'a',rank:[]};reply=()=>json(409,{detail:'-'});await act();assert.equal(result,null);
+        for(const id of ['status',out])assert.match($(id).textContent,/别的窗口.*重新扫描/,id);
+        calls.length=0;await act();assert.equal(calls.length,0);assert.match($(out).textContent,/先.*开始扫描/)}""")
