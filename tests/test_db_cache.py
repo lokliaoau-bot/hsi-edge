@@ -18,8 +18,8 @@ DAY = '2026-12-23'
 T = '0700.HK'
 
 
-def daily(end=DAY):
-    idx = sessions('2026-06-01', end)
+def daily(end=DAY, start='2026-06-01'):
+    idx = sessions(start, end)
     close = 100. + np.arange(len(idx)) / 7
     return pd.DataFrame({'Open': close - .1, 'High': close + .5, 'Low': close - .5, 'Close': close,
                          'Adj Close': close * .99, 'Volume': 2_000_000 + np.arange(len(idx))}, index=idx)
@@ -175,6 +175,34 @@ def test_a_locked_cache_is_not_treated_as_damaged(feed, monkeypatch):
     monkeypatch.undo()
     assert not (feed.db.parent / 'prices.damaged.sqlite').exists()
     assert len(execute(feed.db, 'SELECT date FROM bars')) == len(feed.frame)
+
+
+@pytest.mark.parametrize('trouble', ['full', 'read-only', 'no folder'])
+def test_a_cache_that_cannot_be_written_does_not_stop_the_scan(feed, monkeypatch, caplog, trouble):
+    """Prices that had arrived were thrown away: with a full disk 71 of 95 stocks counted as missing, and a read-only
+    folder was reported as a lost connection."""
+    prices(feed)
+    before = execute(feed.db, 'SELECT * FROM bars ORDER BY date')
+    connect = sqlite3.connect
+
+    def limited(path, **kw):
+        if path == ':memory:':
+            return connect(path, **kw)
+        conn = connect(path.as_uri() + '?mode=ro', uri=True, **kw) if trouble == 'read-only' else connect(path, **kw)
+        if trouble == 'full':
+            conn.execute(f"PRAGMA max_page_count={conn.execute('PRAGMA page_count').fetchone()[0]}")
+        return conn
+    monkeypatch.setattr(data.sqlite3, 'connect', limited)
+    if trouble == 'no folder':
+        feed.db = feed.db.parent / 'gone' / 'prices.sqlite'
+    else:
+        assert len(prices(feed)) == len(feed.frame) and len(feed.calls) == 1          # what is stored can still be read
+    feed.frame = daily(start='2023-01-02')                          # does not fit any more
+    got = prices(feed, refresh=True)
+    assert len(got) == len(feed.frame) and '写不进去' in caplog.text
+    monkeypatch.undo()
+    if trouble != 'no folder':
+        assert execute(feed.db, 'SELECT * FROM bars ORDER BY date') == before
 
 
 def test_a_damaged_cache_that_cannot_be_moved_says_what_to_do(feed, monkeypatch):

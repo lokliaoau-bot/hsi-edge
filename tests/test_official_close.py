@@ -278,6 +278,38 @@ def test_a_suspended_stock_is_no_gap_in_the_data_at_night_either(night, row):
     assert '0700.HK' in night.scan().stale
 
 
+@pytest.mark.parametrize('night', [DAY, EVE], indirect=True)
+@pytest.mark.parametrize('report', ['suspended', 'no trade'])
+def test_a_position_in_a_suspended_stock_is_followed_at_night_as_in_the_evening(night, report):
+    """The page of that night forgot it, or called it unclear, while the stock had not traded at all."""
+    day = night.full['0700.HK'].index[-1]
+    for f in (night.full['0700.HK'], night.now['0700.HK']):
+        f.loc[day, ['Open', 'High', 'Low', 'Close', 'Adj Close']] = f.Close.iloc[-2]
+        f.loc[day, 'Volume'] = 0
+    good = night.quotes
+    night.quotes = lambda day, codes: {**good(day, codes), 700: None if report == 'suspended' else dict(good(day, codes)[700], volume=None)}
+    evening = night.scan()
+    night.blank(day)
+    late = night.scan()
+    night.now['0700.HK'] = night.now['0700.HK'].iloc[:-1]
+    absent = night.scan()
+    for scan in (evening, late, absent):
+        assert not scan.stale and scan.no_volume == ['0700.HK']
+        pd.testing.assert_frame_equal(scan.left_out['0700.HK'], evening.left_out['0700.HK'], check_exact=True, check_dtype=False)
+
+
+def test_a_position_is_followed_up_to_the_last_day_with_a_price(night):
+    before = night.scan().features['0700.HK'].iloc[:-3]
+    night.now['0700.HK'] = night.now['0700.HK'].iloc[:-3]
+    scan = night.scan()                                                 # three days without a row and without a reason
+    assert scan.stale == ['0700.HK'] and '0700.HK' not in scan.features
+    pd.testing.assert_series_equal(scan.left_out['0700.HK'].close, before.close, check_freq=False)
+    good = night.quotes
+    night.quotes = lambda day, codes: {**good(day, codes), 700: None}
+    scan = night.scan()                                                 # suspended today; nobody says what it did on the two days before
+    assert scan.no_volume == ['0700.HK'] and scan.left_out['0700.HK'].index[-1] == before.index[-1]
+
+
 def test_one_price_without_volume_on_a_full_day_is_not_completed(night):
     """There it means that Yahoo has no quote, or that the stock did not trade."""
     f = night.now['0700.HK']
