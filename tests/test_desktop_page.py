@@ -51,3 +51,13 @@ def test_an_empty_cost_is_not_a_cost_of_zero():
         const old=$(id).value;$(id).value=v;await bt();$(id).value=old;
         assert.equal(calls.length,1);assert(!busy);assert.equal($('btmetrics').textContent,'');
         assert.match($('btstatus').textContent,new RegExp(name+'要填 0 到 1000? 之间的数字'))}}""")
+
+
+def test_a_result_does_not_stay_under_other_settings():
+    """After 20 days and 15 bps were changed to 5 days and 500 bps, the old result stayed as if it belonged to them."""
+    page(f"""reply=()=>json(200,{TESTED});
+      for(const id of ['horizon','reward','fee','slip','carry','explore']){{
+        await bt();assert.match($('btmetrics').textContent,/2\\.50/);$(id).oninput?.();
+        assert.equal($('btmetrics').textContent+$('trades').textContent+$('audit').textContent,'');assert.match($('btstatus').textContent,/重新运行/)}}
+      let answer;reply=()=>new Promise(r=>answer=r);const running=bt();
+      assert(['horizon','reward','fee','slip','carry','explore'].every(id=>$(id).disabled));answer(json(200,{TESTED}));await running;assert(!$('fee').disabled)""")
