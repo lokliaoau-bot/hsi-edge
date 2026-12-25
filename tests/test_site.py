@@ -4,6 +4,7 @@ import re
 import sys
 
 import build_site
+from edge import research
 from edge.scanner import scan_market as real_scan
 
 
@@ -34,6 +35,23 @@ def test_demo_build_payload_and_html(monkeypatch, tmp_path):
     assert extract(html)['meta']['data_date'] == payload['meta']['data_date']
     for f in ('manifest.webmanifest', 'sw.js', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'):
         assert (tmp_path / f).exists()
+
+
+def test_the_page_lists_the_trades_of_the_statistics_and_no_order_is_replayed_twice(monkeypatch):
+    replayed = []
+
+    def simulate(f, sig, cfg, horizon, **costs):
+        replayed.append((id(f), cfg, horizon, *costs.values()))
+        return real(f, sig, cfg, horizon, **costs)
+    real = build_site.simulate
+    monkeypatch.setattr(build_site, 'scan_market', small_scan)
+    monkeypatch.setattr(build_site, 'simulate', simulate)
+    monkeypatch.setattr(research, 'simulate', simulate)
+    payload = build_site.build('demo', False, reps=0)
+    assert len(replayed) == len(set(replayed)) == 3 * 6 * 2                   # stocks, settings, with and without costs
+    for key, res in payload['research'].items():
+        assert sum(s['bt'][key]['metrics']['trades'] == len(s['bt'][key]['trades']) for s in payload['stocks'].values()) == 3
+        assert sum(len(s['bt'][key]['trades']) for s in payload['stocks'].values()) == res['all']['n'] > 0
 
 
 def test_script_breakout_is_escaped(monkeypatch, tmp_path):
