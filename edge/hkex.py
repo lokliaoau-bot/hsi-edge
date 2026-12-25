@@ -4,6 +4,7 @@ The index close can fill a session Yahoo left blank (edge/data.py). Stock quotes
 rows; they complete a newest row whose close Yahoo has emptied, in memory only, never in the stored price history."""
 import html
 import re
+import threading
 import time
 from decimal import Decimal
 
@@ -47,6 +48,7 @@ def _parse_close(text, day, previous=None):
 
 
 TRIES, PAUSE = 3, 4  # seconds between two tries
+LIMIT = 45           # seconds for one whole try; the timeouts given to `requests` only limit each wait for more bytes
 
 
 def _read(day, enough):
@@ -56,12 +58,33 @@ def _read(day, enough):
     A page that does not exist is the answer "not out yet"."""
     for left in reversed(range(TRIES)):
         try:
-            return _read_once(day, enough)
+            return _in_time(_read_once, day, enough)
         except ReportUnavailable as exc:
             answer = getattr(exc.__cause__, 'response', None)
             if not left or exc.__cause__ is None or answer is not None and answer.status_code < 500 and answer.status_code != 429:
                 raise
         time.sleep(PAUSE)
+
+
+def _in_time(read, *args):
+    """A server that sends a byte now and then never times out by itself: at one byte every 0.2 seconds 16 KiB take an
+    hour, and GitHub stops the build after 30 minutes. The thread left behind ends with the program."""
+    done = []
+
+    def work():
+        try:
+            done.append((read(*args), None))
+        except Exception as exc:                  # raised again below, in the caller's thread
+            done.append((None, exc))
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    worker.join(LIMIT)
+    if not done:
+        raise ReportUnavailable(f'日报 {LIMIT} 秒还没下载完') from TimeoutError()
+    text, exc = done[0]
+    if exc:
+        raise exc
+    return text
 
 
 def _read_once(day, enough):
@@ -88,9 +111,10 @@ def hsi_close(day, previous=None):
 
 
 QUOTES_LIMIT = 3_000_000  # bytes; the ordinary shares end well before 1 MB
-_ROW = re.compile(r'^[*#@%+ ]*(\d{1,5}) +(\S.*?) +(HKD|CNY|USD) +(\S+) +(\S+) +(\S+) +(\S+) *\n'
+# A name ends with a printed character: with a plain `.*?` a long run of spaces took quadratic time (hours for 3 MB).
+_ROW = re.compile(r'^[*#@%+ ]*(\d{1,5}) +(\S(?:.*?\S)?) +(HKD|CNY|USD) +(\S+) +(\S+) +(\S+) +(\S+) *\n'
                   r' +(\S+) +(\S+) +(\S+) +(\S+) *$', re.M)
-_HALTED = re.compile(r'^[*#@%+ ]*(\d{1,5}) +(\S.*?) +TRADING (?:SUSPENDED|HALTED) *$', re.M)
+_HALTED = re.compile(r'^[*#@%+ ]*(\d{1,5}) +(\S(?:.*?\S)?) +TRADING (?:SUSPENDED|HALTED) *$', re.M)
 
 
 def _value(text):
@@ -105,7 +129,7 @@ def _value(text):
 def _parse_quotes(text, day, codes):
     """{code: dict(previous, close, high, low, volume, turnover)}; None for a stock marked as suspended.
     A code that is not in the report is left out."""
-    text = html.unescape(re.sub(r'<[^>]*>', '', text.replace('\r', '')))
+    text = html.unescape(re.sub(r'<[^<>]*>', '', text.replace('\r', '')))
     dates = re.findall(r'\bDATE:\s+(\d{1,2}) ([A-Z]{3}) (\d{4})\b', text)
     if not dates or (int(dates[0][0]), dates[0][1], int(dates[0][2])) != (day.day, _MONTHS[day.month - 1], day.year):
         raise ReportUnavailable('日报日期无法确认')

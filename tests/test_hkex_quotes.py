@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 import build_site
-from edge import data, scanner
+from edge import data, hkex, scanner
 from edge.hkex import ReportUnavailable, _parse_quotes, disagreement, stock_quotes
 from test_phone_page import demo, live, phone  # noqa: F401  (fixtures)
 
@@ -89,6 +89,41 @@ def test_the_download_stops_after_the_last_stock_wanted(monkeypatch):
         assert last in stock_quotes(DAY, [700, last])
 
 
+@pytest.mark.parametrize('junk', ['<' * 100_000, '1 x' + ' ' * 30_000 + 'y', '1 x' + ' HKD' * 25_000, '1 ' + 'x' * 100_000])
+def test_a_broken_report_is_refused_quickly(junk):
+    import time
+    start = time.monotonic()
+    assert _parse_quotes(REPORT[:REPORT.index('PRV.CLO./') + 9] + '\n' + junk + '\n', DAY, [1]) == {}
+    assert time.monotonic() - start < 1
+
+
+def test_a_server_that_trickles_does_not_stop_the_scan(monkeypatch):
+    """No single wait is long, so the timeouts of `requests` never fire: the try as a whole must end."""
+    import threading
+    import time
+
+    import requests
+    asked, over = [], threading.Event()
+
+    class Response:
+        status_code = 200
+        def __enter__(self): return self
+        def __exit__(self, *_): pass
+        def raise_for_status(self): pass
+        def iter_content(self, chunk_size):
+            asked.append(1)
+            while not over.wait(.05):            # not time.sleep: other tests replace it, and this thread may outlive the test
+                yield b'x'
+    monkeypatch.setattr(requests, 'get', lambda *a, **kw: Response())
+    monkeypatch.setattr(hkex, 'LIMIT', .2, raising=False)
+    monkeypatch.setattr(hkex, 'PAUSE', 0)
+    start = time.monotonic()
+    with pytest.raises(ReportUnavailable, match='还没下载完'):
+        hkex.hsi_close(DAY)
+    over.set()
+    assert time.monotonic() - start < 5 and len(asked) == hkex.TRIES      # asked again, like after a dropped connection
+
+
 @pytest.mark.parametrize('change, wrong', [
     ({}, []), (dict(close=100.1), ['close']), (dict(high=101.1), ['high']), (dict(volume=980), ['volume']),
     (dict(volume=995), []),                                    # a late trade report
@@ -132,7 +167,7 @@ def feeds(monkeypatch):
         f.loc[f.index[:-1], ['open', 'high', 'low', 'close']] *= .97
     last = {t: f.iloc[-1] for t, f in bars.items()}
     state = SimpleNamespace(bars=bars, asked=[], index=last[data.BENCHMARK].close, quotes={
-        int(t[:-3]): dict(previous=1., turnover=1., **{k: float(r[k]) for k in ('close', 'high', 'low', 'volume')})
+        int(t[:-3]): dict(previous=round(bars[t].close_raw.iloc[-2] * .97, 2), turnover=1., **{k: float(r[k]) for k in ('close', 'high', 'low', 'volume')})
         for t, r in last.items() if t != data.BENCHMARK})
 
     def quotes(day, codes):
@@ -265,7 +300,7 @@ def test_the_whole_report_is_read_and_compared(monkeypatch, feeds, off, stops):
     text = 'DATE: 11 DEC 2026\n' + INDEX.format(close=close, previous=previous, change=close - previous, percent=100 * (close - previous) / previous)
     text += REPORT[REPORT.index(' CODE  NAME OF STOCK    CUR PRV'):REPORT.index('     1 CKH')]
     for code, q in sorted(feeds.quotes.items()):
-        text += (f'{code:>6} STOCK            HKD {1:8.2f} {q["close"]:8.2f} {q["high"]:8.2f} {q["volume"]:20,.0f}\n'
+        text += (f'{code:>6} STOCK            HKD {q["previous"]:8.2f} {q["close"]:8.2f} {q["high"]:8.2f} {q["volume"]:20,.0f}\n'
                  f'                            {q["close"]:8.2f} {q["close"]:8.2f} {q["low"]:8.2f} {1e6:20,.0f}\n')
     monkeypatch.setattr(hkex, '_read', lambda day, enough: text)
     monkeypatch.setattr(scanner, 'hsi_close', hkex.hsi_close)

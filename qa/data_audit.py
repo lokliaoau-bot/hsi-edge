@@ -151,6 +151,37 @@ def compare(raw, days, codes):
         print('当天中位数偏离 5% 以上的日子：', {str(d.date()): round(v, 3) for d, v in by_day.items() if abs(v - 1) > .05} or '没有')
 
 
+def previous_closes(days, codes):
+    """Does the previous close printed in HKEX's report equal Yahoo's close of the session before? A split that Yahoo
+    applies late shows here first. Read apart from the cache: a completed newest row is never stored there."""
+    import yfinance as yf
+    head('E2. 官方日报的前收盘价，和 Yahoo 前一个交易日的收盘价')
+    rows, start = [], days[0] - pd.Timedelta(days=14)
+    frames = {t: strategy.by_session(yf.Ticker(t).history(start=start.date().isoformat(), end=(days[-1] + pd.Timedelta(days=1)).date().isoformat(),
+                                                          interval='1d', auto_adjust=False, actions=False, raise_errors=True, timeout=15)) for t in codes.values()}
+    before = dict(zip(days, sessions(start, days[-1])[-len(days) - 1:-1]))
+    for day in days:
+        try:
+            quotes = stock_quotes(day, list(codes))
+        except ReportUnavailable:
+            continue
+        finally:
+            time.sleep(PAUSE)
+        for code, ticker in codes.items():
+            f, q = frames[ticker], quotes.get(code)
+            if not q or not q['previous'] or before[day] not in f.index or not f.close.get(before[day], 0) > 0:
+                continue
+            factor = f['adj close'] / f.close
+            step = factor[day] / factor[before[day]] - 1 if day in f.index and factor[day] > 0 else float('nan')
+            rows.append((day, ticker, q['previous'] / f.close[before[day]] - 1, step))
+    t = pd.DataFrame(rows, columns=['day', 'ticker', 'gap', 'dividend'])
+    for name, part in (('除息日', t[t.dividend > 1e-5]), ('其他日子', t[~(t.dividend > 1e-5)])):
+        off = part[part.gap.abs() > 1e-4]
+        print(f'{name}：核对 {len(part)}，不同 {len(off)}')
+        for r in off.sort_values('gap', key=abs, ascending=False).head(25).itertuples():
+            print(f'   {r.day.date()} {r.ticker} 官方前收比 Yahoo 前收 {r.gap:+.3%}（当天除息约 {r.dividend:.3%}）')
+
+
 def dropped_rows(end):
     """Rows whose opening price the scan calls unknown (outside the day's range), or that it refuses."""
     import yfinance as yf
@@ -220,7 +251,7 @@ def half_day_later(scan):
     # A repaired row is not stored, so those stocks are read again and completed the same way.
     quotes = stock_quotes(scan.date, [int(t[:-3]) for t in scan.requested]) if scan.bar_repairs else {}
     for t, s in scan.signals.items():
-        f = data.get_prices(t, 'live', official=lambda day: quotes)
+        f = data.get_prices(t, 'live', official=lambda day, before=False: {} if before else quotes)
         real += f.volume.iloc[-1] > 0
         today = s[s.date.eq(scan.date) & s.state.eq('READY')]
         f.loc[f.index[-1], ['open', 'high', 'low']] = f.close.iloc[-1]
@@ -252,7 +283,7 @@ def index_lines(day):
     except ReportUnavailable as e:
         return print('读不到：', e)
     lines = text.splitlines()
-    for i in sorted({j for i, line in enumerate(lines) if re.search(r'DATE:|closing|HANG SENG INDEX', line, re.I) for j in (i - 1, i, i + 1) if 0 <= j < len(lines)}):
+    for i in sorted({j for k, line in enumerate(lines) if re.search(r'DATE:|closing|HANG SENG INDEX', line, re.I) for j in (k - 1, k, k + 1) if 0 <= j < len(lines)}):
         print(i, repr(lines[i][:160]))
     try:
         print('读出收盘', hsi_close(day))
@@ -290,6 +321,7 @@ def main() -> int:
     newest = last_completed(pd.Timestamp.now(tz='UTC'))
     index_lines(newest)
     index_rows(sessions(newest - pd.Timedelta(days=70), newest)[-a.recent:])
+    previous_closes(sessions(newest - pd.Timedelta(days=70), newest)[-a.recent:], {int(c): t for c, t in zip(data.universe().code, data.universe().ticker)})
     scan = scan_market('live')
     print('行情日期', scan.date.date(), '可扫描', len(scan.features), '排除', scan.errors, '指数补数', scan.index_repairs)
     raw = raw_rows()

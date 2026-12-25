@@ -83,6 +83,22 @@ def check_official(ticker, bars, quotes, official):
     return None
 
 
+MAX_UNEXPLAINED=.05  # largest real one on 4,180 stock-days: 1.6%, a dividend in US dollars that Yahoo took for HK dollars
+
+def unadjusted_history(bars, quotes, ticker):
+    """Why the history before the latest bar is on another basis: a split, bonus or special dividend Yahoo has not
+    applied yet. HKEX's report lowers the previous close for it on the first day; Yahoo's own close must then have
+    been adjusted by about as much. None when that holds, or when the report cannot tell."""
+    quote=quotes.get(int(ticker[:-3])); day=bars.index[-1]
+    if not quote or not quote.get('previous') or 'close_raw' not in bars or len(bars)<2: return None
+    if bars.index[-2]!=sessions(day-pd.Timedelta(days=20),day)[-2]: return None
+    factor=bars.close/bars.close_raw; before=bars.close_raw.iloc[-2]
+    known=before*factor.iloc[-2]/factor.iloc[-1]
+    if abs(quote['previous']/known-1)<=MAX_UNEXPLAINED: return None
+    return (f'{day.date()} 官方的前收盘价是 {quote["previous"]:,.10g}，Yahoo 前一天收盘 {before:,.6g}，差得太多：'
+            '多半刚拆股、合股或派送，Yahoo 还没有调整以前的价格，今天不采用')
+
+
 RETRIES=5     # for the whole scan: rides out a network blip, still fails fast in an outage
 RETRY_WAIT=4  # seconds
 
@@ -90,8 +106,13 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
     # Freeze the exchange-session cutoff for the entire default scan.
     default_loader = loader is None
     if default_loader:
-        asof=pd.Timestamp.now(tz='UTC'); left=[RETRIES]
-        def official_day(day): return quotes if day==date else {}
+        asof=pd.Timestamp.now(tz='UTC'); left=[RETRIES]; earlier={}
+        def official_day(day, before=False):
+            if day==date: return quotes
+            if before and day not in earlier:     # needed only for a dividend right after a half-day
+                try: earlier[day]=stock_quotes(day,[int(c) for c in u.code])
+                except ReportUnavailable: earlier[day]={}
+            return earlier[day] if before else {}
         def loader(t, m, r):
             while True:
                 try: return get_prices(t,m,r,now=asof,official=official_day)
@@ -104,9 +125,10 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
     outside=[t for t in selected if t not in set(all_tickers)]
     if outside: raise ValueError('不在恒指 95 只成分股名单内：'+'、'.join(outside[:10]))
     try: bench=loader(BENCHMARK,mode,refresh)
-    except Exception as e:                    # still no connection after the retries: say so instead of a traceback
-        if not default_loader or not no_answer(e): raise
-        raise StaleDataError(f'读取恒指行情失败（多半是断线或被限流）：{type(e).__name__}：{e}') from e
+    except Exception as e:                    # say why nothing can be scanned instead of a traceback
+        if not default_loader or isinstance(e,StaleDataError): raise
+        if no_answer(e): raise StaleDataError(f'读取恒指行情失败（多半是断线或被限流）：{type(e).__name__}：{e}') from e
+        raise StaleDataError(f'恒指行情有问题，这次不扫描：{e}') from e
     if bench.empty or len(bench)<61: raise ValueError('Benchmark history insufficient')
     date=bench.index[-1]; expected=sessions(bench.index[0],date)
     if not expected.equals(bench.index): raise ValueError('Benchmark has missing/non-session bars')
@@ -146,7 +168,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
             quote=bars.close_raw if 'close_raw' in bars else bars.close
             if bars.volume.iloc[-1]<=0 and (full_day or quote.iloc[-1]==quote.shift().iloc[-1]):
                 no_volume.append(t)           # before the repair estimates one; a half-day never has volume
-            problem=None if repaired else check_official(t,bars,quotes,official)     # its own numbers prove nothing
+            problem=unadjusted_history(bars,quotes,t) or (None if repaired else check_official(t,bars,quotes,official))   # a repaired bar proves nothing
             if problem:                       # a position is still open: follow it up to the last confirmed day
                 errors[t]=problem; confirmed=features_from_closes(bars.iloc[:-1],benchmark_closes,cfg)
                 if len(confirmed): left_out[t]=confirmed

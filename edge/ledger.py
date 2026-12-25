@@ -22,11 +22,13 @@ import json
 import shutil
 import subprocess
 import tempfile
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
 BRANCH = 'research-ledger'
+PAUSE = 30                       # seconds before the ledger is read again when nobody knows whether the last push arrived
 FIELDS = ['run_id', 'utc', 'hypothesis', 'period', 'status', 'code_sha', 'main_sha', 'prereg_sha256',
           'code_hash', 'reason', 'result_file', 'result_sha256', 'summary']
 IDENT = ['-c', 'user.name=hsi-edge-research', '-c', 'user.email=research@users.noreply.github.com']
@@ -176,9 +178,17 @@ class Ledger:
     def _append_and_push(self, build, message: str):
         """build(work, rows) -> (new_rows, extra_files) or raises LedgerError. Retries on a lost race."""
         last = sent = None
+        new_rows: list[dict] = []
         for _ in range(self.attempts):
             with tempfile.TemporaryDirectory() as tmp:
-                work = self._checkout(Path(tmp))
+                try:
+                    work = self._checkout(Path(tmp))
+                except LedgerError as e:
+                    if not sent:
+                        raise                           # nothing was written: the caller may simply start again
+                    last = str(e)
+                    time.sleep(PAUSE)
+                    continue
                 try:
                     if sent and _git(work, 'merge-base', '--is-ancestor', sent, 'HEAD', check=False).returncode == 0:
                         return new_rows                 # the last push did land; nothing could be read right after it
@@ -209,7 +219,7 @@ class Ledger:
                         return new_rows
                 finally:
                     self._cleanup(work)
-        raise LedgerError(f'研究记录推送失败（可能有人同时在跑）：{last}')
+        raise LedgerError(f'研究记录推送失败（可能有人同时在跑，也可能已经写进去、只是没收到回复；先看 {self.branch} 分支再决定）：{last}')
 
     def _landed(self, work: Path) -> bool:
         """Whether a push that reported an error reached the remote anyway (connection lost after it was accepted).

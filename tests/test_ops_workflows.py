@@ -47,6 +47,29 @@ def test_shell_steps_never_paste_text_from_outside():
                 assert owner in ('actions', 'anthropics'), step['uses']
 
 
+def test_actions_are_pinned_to_a_commit():
+    """A tag can be moved to other code; what runs with our tokens must be a commit somebody has looked at."""
+    for path in (ROOT / '.github' / 'workflows').glob('*.yml'):
+        for line in path.read_text(encoding='utf-8').splitlines():
+            if re.search(r'\buses:', line):
+                assert re.search(r'uses: [\w./-]+@[0-9a-f]{40}  # v\d+\.\d+\.\d+$', line), f'{path.name}: {line.strip()}'
+
+
+def test_every_installed_package_is_checked_against_a_hash():
+    """With hashes pip also refuses a package that is not listed, so nothing is installed that nobody has seen."""
+    for listed, least in (('requirements-lock.txt', 40), ('requirements-test.txt', 2)):
+        lines = [x for x in (ROOT / listed).read_text(encoding='utf-8').splitlines() if x and not x.startswith('#')]
+        names = [i for i, x in enumerate(lines) if not x.startswith(' ')]
+        assert len(names) >= least and all(re.fullmatch(r'[\w.-]+==[\w.]+ \\', lines[i]) for i in names)
+        assert all(re.fullmatch(r'    --hash=sha256:[0-9a-f]{64}( \\)?', x) for i, x in enumerate(lines) if i not in names)
+    for name, flow in FLOWS.items():
+        for step in (s for job in flow['jobs'].values() for s in job['steps']):
+            if 'pip install' in step.get('run', ''):          # the test tools never reach a job that publishes or writes
+                allowed = {'pip install -r requirements-lock.txt'} | ({'pip install -r requirements-test.txt'} if name == 'tests' else set())
+                assert step['run'].strip() in allowed, name
+    assert FLOWS['tests']['permissions'] == {'contents': 'read'}
+
+
 def test_a_run_usually_starts_after_yahoo_refills_and_before_the_journal_cutoff():
     """On 23 Dec all 95 stocks were blank at 19:20 UTC and back by 23:38; the journal closes at 00:55 UTC."""
     delays = [4.7, 5.0, 5.8, 6.2, 6.3, 6.5, 7.0, 8.2, 8.2, 9.3, 9.4, 17.1, 18.2, 21.3, 21.3]    # hours, 14-23 Dec
@@ -68,18 +91,30 @@ def test_claude_never_runs_code_from_a_fork_with_write_access():
     assert not any(ON in f and 'pull_request_target' in f[ON] for f in FLOWS.values())
 
 
+def test_claude_with_write_access_never_reads_what_a_stranger_wrote():
+    """Everybody can comment on a public issue. The action's own filter passes every author when the list is empty."""
+    job = FLOWS['claude']['jobs']['mention']
+    assert "github.event.issue.author_association == 'OWNER' || github.event.issue.user.login == 'github-actions[bot]'" in job['if']
+    action = next(s for s in job['steps'] if s.get('uses', '').startswith('anthropics/'))
+    readers = action['with']['include_comments_by_actor'].split(',')
+    assert readers == ['${{ github.repository_owner }}', 'chatgpt-codex-connector[bot]', 'github-actions[bot]', 'claude[bot]']
+
+
 # ---------- a failed build must reach the owner (12 failures from 16 to 22 December did not) ----------
 
 FAKE_GH = """import json, os, sys
 with open(os.environ['GH_LOG'], 'a', encoding='utf-8') as log:
     log.write(json.dumps(sys.argv[1:]) + chr(10))
-if sys.argv[1] == 'api' and os.environ['OPEN_ISSUE']:
-    print(os.environ['OPEN_ISSUE'])
+if sys.argv[1] == 'api' and '/comments' in sys.argv[2]:
+    print(os.environ['OWN_COMMENTS'])
+elif sys.argv[1] == 'api' and os.environ['OPEN_ISSUE']:
+    number, created = os.environ['OPEN_ISSUE'].split()
+    print(number, created if 'created_at' in sys.argv[-1] else os.environ['LAST_ACTIVITY'] or created)
 """
 HOURS_AGO = lambda n: (datetime.now(timezone.utc) - timedelta(hours=n)).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
-def alert(tmp_path, site, journal, open_issue=''):
+def alert(tmp_path, site, journal, open_issue='', own_comments=0, last_activity=''):
     """Run the workflow's own shell step with a stand-in for `gh`; returns the calls that change something."""
     (tmp_path / 'fake_gh.py').write_text(FAKE_GH, encoding='utf-8')
     gh = tmp_path / 'gh'
@@ -87,6 +122,7 @@ def alert(tmp_path, site, journal, open_issue=''):
     gh.chmod(0o755)
     step = DEPLOY['jobs']['alert']['steps'][0]
     env = dict(os.environ, PATH=f'{tmp_path}{os.pathsep}{os.environ["PATH"]}', GH_LOG=str(tmp_path / 'log'), OPEN_ISSUE=open_issue,
+               OWN_COMMENTS=str(own_comments), LAST_ACTIVITY=last_activity,
                GH_REPO='o/r', OWNER='o', RUN='https://run', TITLE=step['env']['TITLE'], SITE=site, JOURNAL=journal)
     subprocess.run(['bash', '-e', '-c', step['run']], env=env, check=True, capture_output=True)
     calls = [json.loads(line) for line in (tmp_path / 'log').read_text(encoding='utf-8').splitlines()]
@@ -102,6 +138,7 @@ def test_failure_opens_one_issue_assigned_to_the_owner(tmp_path, site):
     (call,) = alert(tmp_path, site, 'skipped')
     assert call[:2] == ['issue', 'create'] and call[call.index('--assignee') + 1] == 'o'
     assert '没有更新' in call[-1] and 'https://run' in call[-1]
+    assert 'blob/main/docs/RUNBOOK.md' in call[-1] and (ROOT / 'docs' / 'RUNBOOK.md').is_file()
 
 
 @posix
@@ -111,6 +148,17 @@ def test_open_issue_is_repeated_at_most_daily_and_closed_on_recovery(tmp_path):
     assert call[:3] == ['issue', 'comment', '7']
     call = alert(tmp_path, 'success success', 'success', f'7 {HOURS_AGO(1)}')[-1]
     assert call[:3] == ['issue', 'close', '7']
+
+
+@posix
+def test_a_comment_from_anybody_does_not_silence_the_reminder(tmp_path):
+    """The issue is public. A remark on it every day kept `updated_at` fresh, and the owner heard nothing more."""
+    (call,) = alert(tmp_path, 'failure skipped', 'skipped', f'7 {HOURS_AGO(120)}', last_activity=HOURS_AGO(1))
+    assert call[:3] == ['issue', 'comment', '7']
+    (tmp_path / 'log').unlink()
+    assert alert(tmp_path, 'failure skipped', 'skipped', f'7 {HOURS_AGO(120)}', own_comments=1) == []
+    calls = [json.loads(line) for line in (tmp_path / 'log').read_text(encoding='utf-8').splitlines()]
+    assert '/issues/7/comments?since=20' in calls[-1][1] and '.user.login == "github-actions[bot]"' in calls[-1][-1]
 
 
 @posix
@@ -136,3 +184,34 @@ def test_old_journal_lines_are_checked_after_todays_record_is_safe():
     push = next(i for i, r in enumerate(run) if 'git push' in r)
     assert 'edge.journal append' in run[push - 1] and 'edge.journal verify' in run[push + 1]
     assert next(s for s in steps if (s.get('with') or {}).get('ref') == 'journal')['with']['fetch-depth'] == 0
+
+
+def test_both_append_only_branches_can_be_restored_from_the_daily_backup(tmp_path):
+    """They exist only as unprotected branches: a wrong push or a deleted branch would have lost them for good."""
+    def git(cwd, *args):
+        return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=cwd, check=True,
+                              capture_output=True, text=True).stdout.strip()
+    steps = DEPLOY['jobs']['journal']['steps']
+    at = next(i for i, s in enumerate(steps) if 'git bundle' in s.get('run', ''))
+    assert 'edge.journal verify' in steps[at - 1]['run'] and steps[at + 1]['with']['path'] == 'build/records.bundle'
+    assert steps[at + 1]['with']['retention-days'] == 90
+    for name in ('remote', 'build', 'journal', 'rescue'):
+        (tmp_path / name).mkdir()
+    remote = tmp_path / 'remote'
+    git(remote, 'init', '-q')
+    for branch in ('main', 'journal', 'research-ledger'):
+        git(remote, 'checkout', '-q', '--orphan', branch)
+        for day in ('1', '2'):
+            (remote / 'runs.csv').write_text(branch + day, encoding='utf-8')
+            git(remote, 'add', '-A')
+            git(remote, 'commit', '-qm', branch + day)
+    git(tmp_path, 'clone', '-q', '--branch', 'journal', str(remote), 'journal')      # like checkout with fetch-depth 0
+    (tmp_path / 'journal' / 'runs.csv').write_text('journal3', encoding='utf-8')     # today's record, pushed a moment ago
+    git(tmp_path / 'journal', 'commit', '-qam', 'today')
+    git(tmp_path / 'journal', 'push', '-q', 'origin', 'HEAD:journal')
+    subprocess.run(['bash', '-e', '-c', steps[at]['run']], cwd=tmp_path / steps[at]['working-directory'], check=True, capture_output=True)
+    git(tmp_path / 'rescue', 'init', '-q')
+    git(tmp_path / 'rescue', 'fetch', '-q', '../build/records.bundle', 'refs/remotes/origin/*:refs/heads/*')
+    for branch, last in (('journal', 'journal3'), ('research-ledger', 'research-ledger2')):
+        assert git(tmp_path / 'rescue', 'rev-parse', branch) == git(remote, 'rev-parse', branch)
+        assert git(tmp_path / 'rescue', 'show', f'{branch}:runs.csv') == last

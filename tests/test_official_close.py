@@ -28,13 +28,14 @@ def yahoo(ticker, days):
 
 
 EVE = pd.Timestamp('2026-12-24')
+MONDAY = pd.Timestamp('2026-12-28')              # the session after the half-day
 
 
 @pytest.fixture
 def night(request, monkeypatch, tmp_path):
     """Three stocks and the index as Yahoo had them in the evening; `blank()` is what it does after midnight."""
     last = getattr(request, 'param', DAY)
-    now = last + pd.Timedelta(days=1, hours=3) if last == EVE else NOW
+    now = NOW if last == DAY else last + pd.Timedelta(days=1, hours=3)
     days = sessions('2025-01-02', last)
     full = {t: yahoo(t, days) for t in [*STOCKS, data.BENCHMARK]}
     state = SimpleNamespace(full=full, now={t: f.copy() for t, f in full.items()}, asked=[], db=tmp_path / 'bars.sqlite')
@@ -43,7 +44,7 @@ def night(request, monkeypatch, tmp_path):
         state.asked.append(day)
         if state.unread:
             raise ReportUnavailable('HTTPError')
-        return {int(t[:-3]): dict(previous=1., turnover=1., close=round(f.Close[day], 2), high=round(f.High[day], 2),
+        return {int(t[:-3]): dict(previous=round(f.Close.shift()[day], 2), turnover=1., close=round(f.Close[day], 2), high=round(f.High[day], 2),
                                   low=round(f.Low[day], 2), volume=f.Volume[day]) for t, f in full.items() if t in STOCKS}
 
     def blank(*days, tickers=STOCKS):
@@ -91,6 +92,27 @@ def test_an_evening_row_that_lacks_the_last_trades_is_completed(night):
         pd.testing.assert_frame_equal(scan.features[t], complete.features[t], check_exact=True)
 
 
+@pytest.mark.parametrize('night', [DAY, EVE], indirect=True)
+def test_an_early_snapshot_is_read_again_once_the_report_disagrees(night, monkeypatch):
+    """The desktop version reads its cache unless told to refresh. A snapshot stored before the last trades were in it
+    then contradicted the report for every stock, that evening and until somebody ticked the box."""
+    last = night.full['0700.HK'].index[-1]
+    scan = lambda refresh=False: scanner.scan_market('live', STOCKS, refresh=refresh)
+    asked, ticker = [], sys.modules['yfinance'].Ticker
+    monkeypatch.setattr(sys.modules['yfinance'], 'Ticker', lambda t: asked.append(t) or ticker(t))
+    night.unread = True
+    for t in STOCKS:
+        night.now[t].loc[last, 'Volume'] = np.floor(night.full[t].Volume[last] * .95)
+    assert not scan().errors and len(asked) == 4
+    night.unread, night.now = False, {t: f.copy() for t, f in night.full.items()}
+    late = scan()
+    assert not late.errors and late.official['checked'] == 3 and len(asked) == 7
+    again = scan()                                                # now final: served from the cache
+    assert not again.errors and len(asked) == 7
+    for t in STOCKS:
+        pd.testing.assert_frame_equal(late.features[t], scan(refresh=True).features[t], check_exact=True)
+
+
 def test_a_complete_row_stays_yahoos_own(night):
     scan = night.scan()
     assert not scan.bar_repairs and scan.official == dict(checked=3, close_only=0, unread=None)
@@ -103,6 +125,102 @@ def test_an_open_outside_the_official_range_stays_unknown(night):
     night.now['0700.HK'].loc[DAY, 'Open'] = night.full['0700.HK'].High[DAY] * 1.01
     f = night.scan().features['0700.HK']
     assert bool(f.open_unknown.iloc[-1]) and f.close.iloc[-1] == pytest.approx(night.full['0700.HK'].Close[DAY])
+
+
+def dividend(night, ticker, first_day, share):
+    """Yahoo after an ex-date: every Adj Close before `first_day` is lower. HKEX: the previous close of that day is."""
+    f = night.now[ticker]
+    f['Adj Close'] = (f.Close * np.where(f.index < first_day, 1 - share, 1.)).astype(np.float32).astype(float)
+    good = night.quotes
+
+    def quotes(day, codes):
+        q = good(day, codes)
+        if day == first_day:
+            q[int(ticker[:-3])]['previous'] *= 1 - share
+        return q
+    night.quotes = quotes
+
+
+@pytest.mark.parametrize('first_day', [DAY, DAY + pd.Timedelta(days=1)], ids=['today', 'tomorrow'])
+def test_a_dividend_around_the_empty_day_goes_where_it_belongs(night, first_day):
+    """Read as a rise or fall by the size of the dividend, it moved the ranking and closed positions at their target."""
+    dividend(night, '0700.HK', first_day, .03)
+    complete = night.scan().features['0700.HK']
+    night.blank(DAY)
+    late = night.scan()
+    assert late.bar_repairs['0700.HK'] == 'BAR'
+    for k in ('close', 'high', 'low', 'atr', 'ma20', 'rs20', 'rvol'):
+        np.testing.assert_allclose(late.features['0700.HK'][k], complete[k], rtol=2e-6)
+
+
+@pytest.mark.parametrize('night', [EVE], indirect=True)
+def test_a_dividend_of_the_next_session_stays_in_a_completed_half_day(night):
+    evening = night.scan()
+    one_price(night, *STOCKS)
+    for t in STOCKS:
+        night.now[t]['Adj Close'] = (night.now[t].Close * .97).astype(np.float32).astype(float)
+    late = night.scan()
+    assert late.bar_repairs == dict.fromkeys(STOCKS, 'BAR_WITHOUT_OPEN')
+    for t in STOCKS:
+        was, now = (s.features[t].close.pct_change().iloc[-1] for s in (evening, late))
+        assert now == pytest.approx(was, abs=2e-5)
+
+
+@pytest.mark.parametrize('night', [MONDAY], indirect=True)
+@pytest.mark.parametrize('off', [-.003, .003])
+@pytest.mark.parametrize('first_day', [MONDAY, MONDAY + pd.Timedelta(days=1)], ids=['today', 'tomorrow'])
+def test_a_small_dividend_right_after_a_half_day(night, first_day, off):
+    """Yahoo's close of the half-day is the price before the auction: here 0.3% off, more than the dividend of 0.2%."""
+    one_price(night, *STOCKS)
+    f = night.now['0700.HK']
+    f.loc[EVE, ['Open', 'High', 'Low', 'Close', 'Adj Close']] = night.full['0700.HK'].Close[EVE] * (1 + off)
+    dividend(night, '0700.HK', first_day, .002)
+    complete = night.scan().features['0700.HK']
+    night.blank(MONDAY)
+    night.asked.clear()
+    late = night.scan()
+    assert not late.errors and night.asked == [MONDAY, EVE]             # the earlier report once, for the one that needs it
+    np.testing.assert_allclose(late.features['0700.HK'].close, complete.close, rtol=2e-6)
+
+    good = night.quotes
+
+    def quotes(day, codes):
+        if day == EVE:
+            raise ReportUnavailable('HTTPError')
+        return good(day, codes)
+    night.quotes = quotes
+    late = night.scan()                                                 # not to be told apart: this stock waits
+    assert late.stale == ['0700.HK'] and '半日市' in late.errors['0700.HK'] and list(late.features) == ['0005.HK', '9988.HK']
+
+
+@pytest.mark.parametrize('blank', [False, True])
+def test_a_split_that_yahoo_has_not_applied_keeps_the_stock_out(night, blank):
+    """One into two: today's prices are halved, the history is not. It looked like a fall of 50% and a stop-out."""
+    for f in (night.full['0700.HK'], night.now['0700.HK']):
+        f.loc[DAY, ['Open', 'High', 'Low', 'Close', 'Adj Close']] = (f.loc[DAY, ['Open', 'High', 'Low', 'Close', 'Adj Close']] / 2).round(2)
+        f.loc[DAY, 'Volume'] *= 2
+    good = night.quotes
+
+    def quotes(day, codes):
+        q = good(day, codes)
+        q[700]['previous'] = round(night.full['0700.HK'].Close.iloc[-2] / 2, 2)
+        return q
+    night.quotes = quotes
+    if blank:
+        night.blank(DAY)
+    scan = night.scan()
+    assert scan.stale == ['0700.HK'] and '拆股' in scan.errors['0700.HK'] and list(scan.features) == ['0005.HK', '9988.HK']
+    assert scan.left_out['0700.HK'].index[-1] == pd.Timestamp('2026-12-22')                  # a position stays visible
+
+
+@pytest.mark.parametrize('share,known', [(.0187, .0024), (.17, .17), (0, 0)])
+def test_dividends_do_not_look_like_a_split(night, share, known):
+    """Real cases of 2026: one in US dollars that Yahoo counted as HK dollars (9901), and a special dividend of 17% (2331)."""
+    dividend(night, '0700.HK', DAY, share)
+    f = night.now['0700.HK']
+    f['Adj Close'] = (f.Close * np.where(f.index < DAY, 1 - known, 1.)).astype(np.float32).astype(float)
+    scan = night.scan()
+    assert '0700.HK' in scan.features and not scan.errors
 
 
 def one_price(night, *tickers, shift=.0):

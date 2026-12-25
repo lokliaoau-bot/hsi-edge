@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches-ignore: [main]
-    paths: ['qa/data_audit.py', '.github/workflows/data-audit.yml', 'edge/data.py', 'edge/hkex.py', 'edge/scanner.py']
+    paths: ['qa/data_audit.py', 'qa/baseline_by_market.py', '.github/workflows/data-audit.yml', 'edge/data.py', 'edge/hkex.py', 'edge/scanner.py']
 permissions:
   contents: read
 jobs:
@@ -13,22 +13,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
         with:
           persist-credentials: false
       - name: 读取前瞻记录（只读，和上线时一样）
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
         with:
           ref: journal
           path: journal
           persist-credentials: false
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with:
           python-version: "3.13"
           cache: pip
           cache-dependency-path: requirements-lock.txt
       - run: pip install -r requirements-lock.txt
       - run: python -W ignore qa/data_audit.py --recent 45
+      - name: 已公布的战绩按大盘涨跌分段（只描述，不用来挑时机）
+        run: python -W ignore qa/baseline_by_market.py --mode live
       - name: 用真实行情完整生成一次手机版（只检查，不上线，不写前瞻记录）
         run: |
           python -W ignore build_site.py --mode live --refresh --reps 2

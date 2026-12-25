@@ -1,7 +1,7 @@
 import pandas as pd
 import numpy as np
 from edge.data import universe, demo
-from edge.strategy import features, signals, Config, sector_context
+from edge.strategy import features, signals, sector_context
 from edge.backtest import simulate, size_position, metrics
 
 

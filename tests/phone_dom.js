@@ -17,7 +17,7 @@ class El extends Node {
       toggle: (c, on) => { this.className = [...names().filter(x => x !== c), ...(on ? [c] : [])].join(' '); },
     };
   }
-  append(...k) { this.kids.push(...k.map(x => x instanceof Node ? x : new Text(String(x)))); }
+  append(...k) { for (const x of k.map(x => x instanceof Node ? x : new Text(String(x)))) { x.up = this; this.kids.push(x); } }
   replaceChildren(...k) { this.kids = []; this.append(...k); }
   setAttribute(k, v) {
     this.attrs[k] = v;
@@ -25,6 +25,7 @@ class El extends Node {
     if (k.startsWith('data-')) this.dataset[k.slice(5)] = v;
   }
   addEventListener(k, f) { (this.on[k] ||= []).push(f); }
+  // Handlers of this element only; `body` also gets those of the document, with the element in `target`.
   fire(k, more = {}) { for (const f of this.on[k] || []) f({ target: this, preventDefault() {}, ...more }); }
   getBoundingClientRect() { return { left: 0, top: 0, bottom: 0, width: 340, height: 20 }; }
   get textContent() { return this.kids.map(k => k.textContent).join(''); }
@@ -34,6 +35,7 @@ class El extends Node {
     if (this.style.display === 'none') return '';
     return this.kids.map(k => k instanceof El ? k.seen : k.textContent).join('') + (/^(span|b|a|i|option)$/.test(this.tag) ? '' : '\n');
   }
+  closest(q) { for (let e = this; e; e = e.up) if (e.classList.contains(q.slice(1))) return e; return null; }   // only ".name"
   all(test) { return this.kids.filter(k => k instanceof El).flatMap(k => [...(test(k) ? [k] : []), ...k.all(test)]); }
   getContext() {   // every number sent to the canvas must be a real position
     return new Proxy({}, {
@@ -70,10 +72,11 @@ const page = {
   setInterval() {}, scrollTo() {}, addEventListener() {},
   document: {
     getElementById: id => ids[id] || null, createElement: tag => new El(tag), createTextNode: t => new Text(t),
-    addEventListener() {}, querySelector: tag => body.all(e => e.tag === tag)[0],
+    addEventListener: (k, f) => body.addEventListener(k, f), querySelector: tag => body.all(e => e.tag === tag)[0],
     querySelectorAll: q => q === '#tabs a' ? ids.tabs.all(e => e.tag === 'a') : body.all(e => e.classList.contains('view')),
   },
 };
+page.document.body = body;
 vm.createContext(page);
 const run = code => vm.runInContext(code, page);
 run(`Date.now=()=>Date.parse(${JSON.stringify(now)})`);

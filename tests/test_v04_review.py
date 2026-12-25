@@ -86,7 +86,6 @@ def test_pooled_reports_pending_and_audit_totals():
 
 
 def test_pooled_reports_requested_and_completed_controls(monkeypatch):
-    from types import SimpleNamespace
     from edge import research
     from test_codex_review_pr1 import short_history
     scan = short_history(66)

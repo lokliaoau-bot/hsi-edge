@@ -52,6 +52,20 @@ def test_append_refuses_damaged_files_and_writes_nothing(tmp_path, name, damage,
     assert [(tmp_path / f).read_bytes() for f in ('signals.csv', 'runs.csv')] == before
 
 
+@pytest.mark.parametrize('name, damage, message', [
+    ('signals.csv', lambda b: b[:-1] + b'"trigger\n', '引号'),                       # one stray quote swallows every later line
+    ('signals.csv', lambda b: b[:-1] + b'"' + b'x' * 140_000 + b'\n', '引号'),       # longer than the csv module reads
+    ('runs.csv', lambda b: b.replace(b',2026-12-15,', b',0,'), '日期'),
+    ('runs.csv', lambda b: b + b'2026-12-15T00:00:00+00:00,2026-13-45,live,B3,abc1234,95,92,0,0,late\n', '日期')])
+def test_damage_is_reported_and_does_not_stop_the_page(tmp_path, name, damage, message):
+    """The page says what is wrong with the record (journalText). An exception here would stop every update instead."""
+    add(tmp_path)
+    path = tmp_path / name
+    path.write_bytes(damage(path.read_bytes()))
+    assert message in '；'.join(journal.problems(tmp_path)) and message in journal.summary(tmp_path)['problem']
+    assert journal.last_built(tmp_path, '2027-01-01') is None and journal.announced(tmp_path, '2026-01-01') == []
+
+
 def test_problems_compare_signals_with_their_run(tmp_path):
     assert journal.problems(tmp_path) == []
     add(tmp_path, n=3)
