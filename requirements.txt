@@ -1,4 +1,0 @@
-# requirements-core.txt plus the old Streamlit page (app.py)
--r requirements-core.txt
-streamlit>=1.40,<2
-plotly>=5.24,<7

@@ -10,9 +10,7 @@ python -m pip install -r requirements-core.txt
 python -m pytest -q
 python webapp.py
 ```
-打开 http://127.0.0.1:8501 。新网页使用 FastAPI + 原生 HTML/JS，不依赖 Streamlit；只绑定本机，不要暴露到公网。默认模拟行情，留空全股票池扫描；可输入 0700,9988 等代码。真实模式（Yahoo）用同一份安装清单，需要联网，数据许可自负；同一套扫描程序 2026-12-25 在云端读真实行情 95/95。
-
-旧版 Streamlit 入口保留：`python -m pip install -r requirements.txt` 后 `python -m streamlit run app.py --server.address 127.0.0.1`（只让本机打开），不要同时占用8501端口。2026-12-25 用 Streamlit 1.40 和 1.69 逐个控件试过合成行情，断网时会写明原因；云端的测试不装 Streamlit，所以升级以后要自己打开看一次。
+打开 http://127.0.0.1:8501 。网页使用 FastAPI + 原生 HTML/JS；只绑定本机，不要暴露到公网。默认模拟行情，留空全股票池扫描；可输入 0700,9988 等代码。真实模式（Yahoo）用同一份安装清单，需要联网，数据许可自负；同一套扫描程序 2026-12-25 在云端读真实行情 95/95。
 
 CLI：`python scan_cli.py --mode demo --out scan.csv`。同时生成 `scan.csv.quality.json`；部分失败返回退出码2，整次扫描失败返回1并写明原因，不改旧的 `scan.csv`。真实模式 `--mode live --refresh`，缺失最新已收盘日拒绝旧行情。Yahoo 日线可能在收盘后延迟可用，届时明确报错，稍后手动重试。
 
