@@ -1,6 +1,9 @@
 """The Streamlit page must describe the prices the scanner actually uses (edge.data.BASIS)."""
+import ast
 from pathlib import Path
+import sys
 
+from packaging.requirements import Requirement
 import pytest
 
 from edge.data import BASIS
@@ -32,3 +35,27 @@ def test_streamlit_page_runs(monkeypatch):
     for n in costs:
         n.set_value(n.max)
     assert not at.run().exception
+
+
+def test_the_core_list_has_every_package_the_code_and_the_tests_import():
+    """README: install requirements-core.txt, then run pytest. Without requests that ended in 3 collection errors, and with an
+    old yfinance (before 1.6) asking Yahoo again did not work."""
+    names = {'yaml': 'pyyaml', 'exchange_calendars': 'exchange-calendars', 'starlette': 'fastapi', 'pydantic': 'fastapi', 'packaging': 'pytest'}
+    apart = {'streamlit', 'plotly', 'playwright', 'coverage', 'hypothesis'}     # app.py, browser_smoke.py, mutate.py; skipped without
+    files = [p for p in ROOT.rglob('*.py') if not {'.venv', 'build', 'site'} & set(p.relative_to(ROOT).parts)]
+    own = {p.stem for p in files} | {p.parent.name for p in files} | set(sys.stdlib_module_names)
+    used = set()
+    for path in files:
+        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+            if isinstance(node, ast.Import):
+                used |= {a.name.split('.')[0] for a in node.names}
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                used.add(node.module.split('.')[0])
+    core = {r.name: r.specifier for r in map(Requirement, listed('requirements-core.txt'))}
+    assert {names.get(n, n) for n in used - own - apart} <= set(core)
+    locked = dict(line.rstrip(' \\').split('==') for line in listed('requirements-lock.txt') if '==' in line)
+    assert all(locked[name] in versions for name, versions in core.items())
+
+
+def listed(name):
+    return [s for s in (ROOT / name).read_text(encoding='utf-8').splitlines() if s and s[0] not in '#- ']
