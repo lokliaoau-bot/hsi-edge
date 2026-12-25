@@ -10,6 +10,7 @@ from edge import data, journal
 from edge.backtest import metrics, simulate, size_position
 from edge.calendar import journal_window, last_completed, sessions, snapshot_window
 from edge.data import demo
+from edge.research import verdict
 from edge.scanner import scan_market
 from edge.strategy import Config, repair_volume_defects
 from test_edge import sample
@@ -164,3 +165,37 @@ def test_a_damaged_journal_does_not_say_when_the_last_page_was_built(tmp_path):
     path = tmp_path / 'runs.csv'
     path.write_bytes(path.read_bytes()[:-1])
     assert journal.last_built(tmp_path, '2026-12-16') is None
+
+
+# ---------- the sentence about the track record ----------
+
+def stat(n=100, mean=-.2, t=-1.):
+    return dict(n=n, mean=mean, t=t, clusters=20, win_rate=.3)
+
+
+@pytest.mark.parametrize('all_, gap, level, title', [
+    (stat(t=-2.), stat(mean=-.1), 'bad', '过去不赚钱'), (stat(t=-1.99), stat(mean=-.1), 'none', '看不出靠得住'),
+    (stat(), stat(mean=-.1, t=-2.), 'bad', '还不如随便挑日子'), (stat(), stat(mean=-.1, t=-1.99), 'none', '看不出靠得住'),
+    (stat(mean=.2, t=2.), stat(mean=.1, t=2.), 'good', '过去赚钱，但仍可能是巧合'), (stat(mean=.2, t=1.99), stat(mean=.1, t=2.), 'mixed', '比随便挑日子好，但没可靠地赚到钱'),
+    (stat(mean=.2, t=2.), stat(mean=.1, t=1.99), 'none', '看不出靠得住'), (stat(mean=.2, t=3.), stat(n=29, mean=.1, t=3.), 'none', '还不能判断'),
+    (stat(t=-2.), {}, 'bad', '过去不赚钱'), (stat(t=-1.99), {}, 'none', '还不能判断'), (stat(n=29), {}, 'none', '次数太少，还不能判断'), (stat(n=30), {}, 'none', '还不能判断'),
+    ({}, {}, 'none', '还没有成绩'), (dict(n=0), {}, 'none', '还没有成绩')])
+def test_the_verdict_changes_exactly_at_its_thresholds(all_, gap, level, title):
+    got = verdict({'all': all_, 'signal_minus_random': gap})
+    assert (got['level'], got['title']) == (level, title) and '随机' in got['text'] + '随机' * (not gap)
+
+
+@pytest.mark.parametrize('broken', [dict(n=0, mean=.1, t=None), dict(n=0, mean=None, t=2.), dict(n=100, mean=None, t=2.), dict(n=100, mean=True, t=2.), dict(n=100, mean='.1', t=2.),
+                                    dict(n=100, mean=np.inf, t=2.), dict(n=100, mean=.1, t=np.nan), dict(n=100, mean=.1, t=-2.), dict(n=100, mean=-.1, t=2.), dict(n=-1), dict(n=True, mean=.1, t=2.), dict(n=99.5, mean=.1, t=2.)])
+def test_numbers_that_cannot_be_true_get_no_verdict(broken):
+    good = stat(mean=.2, t=3.)
+    for all_, gap in ((broken, {}), (good, broken)):
+        assert verdict({'all': all_, 'signal_minus_random': gap})['title'] == '统计有问题，先不判断'
+    assert verdict({'all': good, 'signal_minus_random': stat(n=101, mean=.1, t=3.)})['title'] == '统计有问题，先不判断'      # more pairs than trades
+    assert verdict({'all': good, 'signal_minus_random': good, 'unresolved': -1})['title'] == '统计有问题，先不判断'
+
+
+def test_an_open_result_forbids_only_a_favourable_verdict():
+    good, bad = stat(mean=.2, t=3.), stat(t=-3.)
+    assert verdict({'all': good, 'signal_minus_random': good, 'unresolved': 1})['title'] == '还不能判断'
+    assert verdict({'all': bad, 'signal_minus_random': bad, 'unresolved': 1})['title'] == '过去不赚钱'

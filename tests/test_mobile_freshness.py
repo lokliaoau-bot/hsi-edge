@@ -34,7 +34,7 @@ def test_snapshot_half_day_close():
 
 
 def test_snapshot_non_session_refused():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match='not a scheduled trading session'):
         snapshot_window('2026-12-12')
 
 
