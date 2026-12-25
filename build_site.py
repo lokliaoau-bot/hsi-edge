@@ -130,6 +130,47 @@ def only_the_open(f: pd.DataFrame, r) -> dict | None:
     return dict(gates=gates, open_range=None if gates else open_range(then.close, then.stop, r.side))
 
 
+def kept_signals(scan, announced: list[dict]) -> dict:
+    """{ticker: (signals, restored days)}: signals() with the READY days that lost their opening price after the page had shown them.
+
+    Yahoo has the open of a half-day that evening only. From the next morning on the rule cannot see that the day closed
+    beyond it, and a signal would vanish before the session it is meant for. The journal has what the program found with
+    the real open. While HKEX's report still gives the rest of the day (the newest day), the close must be the same and
+    the program must find every other condition met. Later Yahoo's one price is all there is, from before the closing
+    auction: then close, stop and target are those of that evening, which the reader was given, unless the price is far off.
+    For the cards of the page; the statistics never use it."""
+    out = {}
+    for r in announced:
+        t, date, side = r['ticker'], pd.Timestamp(r['data_date']), r['side']
+        f, told = scan.features.get(t, scan.left_out.get(t)), {k: num(r[k]) for k in ('close', 'stop', 'target', 'stop_pct', 'score')}
+        if f is None or date not in f.index or None in told.values():
+            continue
+        bar = f.loc[date]
+        sig, days = out.get(t) or (scan.signals[t] if t in scan.signals else signals(f), [])
+        at = sig.index[sig.date.eq(date) & sig.side.eq(side) & sig.state.eq('WATCH')]
+        if not len(at) or not (bar.est_bar or bar.get('open_unknown', False)):
+            continue
+        quoted = bar.get('close_raw', bar.close)
+        if abs(told['close'] / quoted - 1) > (.02 if bar.est_bar else 1e-4):
+            continue
+        if bar.est_bar:
+            then = sig.loc[at[0]].copy()
+            then['state'], then['failed_gates'], then['score'], then['stop_pct'] = 'READY', '', int(told['score']), told['stop_pct']
+            for k in ('close', 'stop', 'target'):
+                then[k] = told[k] * bar.close / quoted             # a dividend since then lowers all earlier prices
+        else:
+            then = if_opened(f.loc[:date], side)
+        if then is not None and then.state == 'READY':
+            sig = sig.copy()
+            sig.loc[at[0]] = then
+            out[t] = sig, [*days, (day(date), side)]
+    return out
+
+
+def mark_kept(rows: list[dict], days) -> list[dict]:
+    return [dict(x, kept=True) if (x['signal_date'], x['side']) in days else x for x in rows]
+
+
 def exit_reason(f: pd.DataFrame, r) -> str:
     """STOP_GAP says that the stop was jumped at the opening. A day with only a close has no opening to say that of."""
     return 'STOP_CLOSE' if r.reason == 'STOP_GAP' and 'est_bar' in f and f.est_bar[r.exit_date] else r.reason
@@ -190,12 +231,15 @@ def follow_up(f: pd.DataFrame, tr: pd.DataFrame, told=None, today=None) -> list[
     return rows
 
 
-def left_out_follow(features: dict, date, told=None, split=()) -> dict:
+def left_out_follow(features: dict, date, told=None, split=(), kept=None) -> dict:
     """follow_up() for stocks that today's scan leaves out: a position does not end because its stock did not trade.
     `until`: the last confirmed day, when today's price of the stock could not be confirmed. `today`: how many sessions the
     position would be old by now; the rule cannot still hold it long after its limit. `split`: the prices are from before one."""
     cfg = replace(Config(), reward_r=PLAN_REWARD)
-    rows = {t: follow_up(f, simulate(f, signals(f), cfg, PLAN_DAYS, **COSTS), told, date) for t, f in features.items()}
+    rows = {}
+    for t, f in features.items():
+        sig, days = (kept or {}).get(t) or (signals(f), ())
+        rows[t] = mark_kept(follow_up(f, simulate(f, sig, cfg, PLAN_DAYS, **COSTS), told, date), days)
     for t, f in features.items():
         if f.index[-1] < date:
             more = dict(until=day(f.index[-1]), **(dict(split=True) if t in split else {}))
@@ -204,7 +248,7 @@ def left_out_follow(features: dict, date, told=None, split=()) -> dict:
     return {t: r for t, r in rows.items() if r}
 
 
-def lost_signals(scan, announced: list[dict]) -> dict:
+def lost_signals(scan, announced: list[dict], kept=None) -> dict:
     """Signals the page once showed that the rule cannot follow any more, because the data has changed or is missing.
 
     Yahoo changes past rows (a half-day has real prices on the day and one flat price later), and every build starts
@@ -218,7 +262,8 @@ def lost_signals(scan, announced: list[dict]) -> dict:
     for t in said:
         f = scan.features.get(t, scan.left_out.get(t))
         if f is not None:
-            known[t] = f, simulate(f, scan.signals[t] if t in scan.signals else signals(f), cfg, PLAN_DAYS, **COSTS)
+            sig = kept[t][0] if kept and t in kept else scan.signals[t] if t in scan.signals else signals(f)
+            known[t] = f, simulate(f, sig, cfg, PLAN_DAYS, **COSTS)
     for t, found in said.items():
         for r in found:
             date, side, status, more = pd.Timestamp(r['data_date']), r['side'], 'NO_DATA' if t in listed else 'LEFT_INDEX', {}
@@ -263,8 +308,9 @@ def first_days(f: pd.DataFrame, sig: pd.DataFrame, since) -> list[dict]:
     return rows
 
 
-def stock_payload(f: pd.DataFrame, sig: pd.DataFrame, told=None, runs=None) -> dict:
-    """`runs`: this stock's simulate() results by setting, when the pooled statistics already have them."""
+def stock_payload(f: pd.DataFrame, sig: pd.DataFrame, told=None, runs=None, kept=None) -> dict:
+    """`runs`: this stock's simulate() results by setting, when the pooled statistics already have them. `kept`: kept_signals()."""
+    shown, days = kept or (sig, ())
     t = f.tail(BARS)
     p3 = lambda col: [num(x, 3) for x in col]
     bars = dict(d=[day(x) for x in t.index], o=p3(t.open.mask(t.open_unknown) if 'open_unknown' in t else t.open), h=p3(t.high), l=p3(t.low), c=p3(t.close),
@@ -274,14 +320,14 @@ def stock_payload(f: pd.DataFrame, sig: pd.DataFrame, told=None, runs=None) -> d
                 raw=p3(t.close_raw if 'close_raw' in t else t.close))
     signals = [dict(date=day(r.date), side=r.side, state=r.state, score=int(r.score),
                     stop=num(r.stop), target=num(r.target), gates=r.failed_gates or '')   # rounded like the rank rows
-               for r in sig.tail(30).itertuples()]
+               for r in shown.tail(30).itertuples()]
     bt = {}
     for h in HORIZONS:
         for rr in REWARDS:
             key = f'h{h}_r{int(rr)}'
             tr = runs[key] if runs else simulate(f, sig, replace(Config(), reward_r=rr), h, **COSTS)
             if (h, rr) == (PLAN_DAYS, PLAN_REWARD):
-                follow = follow_up(f, tr, told)
+                follow = mark_kept(follow_up(f, simulate(f, shown, replace(Config(), reward_r=rr), h, **COSTS) if kept else tr, told), days)
             bt[key] = dict(
                 metrics={k: (num(v, 6) if isinstance(v, float) else v) for k, v in metrics(tr).items()},
                 # only what the phone UI shows; full detail: research/pooled_backtest.py or webapp.py
@@ -289,7 +335,7 @@ def stock_payload(f: pd.DataFrame, sig: pd.DataFrame, told=None, runs=None) -> d
                              net_r=num(r.net_r, 3)) for r in pd.DataFrame(tr).itertuples()],      # without attrs, which are copied for every column
                 audit=[dict(signal=day(r.signal_date), status=r.status, reason=r.reason)
                        for r in tr.attrs['audit'].itertuples() if r.status != 'CLOSED'])
-    return dict(bars=bars, signals=signals, first_days=first_days(f, sig, t.index[0]), follow=follow, bt=bt)
+    return dict(bars=bars, signals=signals, first_days=first_days(f, shown, t.index[0]), follow=follow, bt=bt)
 
 
 def clean_json(obj, nd=4):
@@ -405,8 +451,19 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
     names = pd.read_csv(ROOT / 'data' / 'hkex_securities.csv', dtype={'code': str}).set_index('code')
     simple = lambda name: unicodedata.normalize('NFKC', name).translate(SIMPLIFIED)
     rank = scan.ranking.copy()
+    since = day(sessions(scan.date - pd.Timedelta(60, 'D'), scan.date)[-(PLAN_DAYS + 1)])            # a signal is held for PLAN_DAYS at most
+    # Longer for the restored ones: a suspension can put the exit off, and the page tells it afterwards. Not for ever: a missing
+    # day in the position would hide all later ones, as in simulate(). It also leaves the stock out for 61 sessions; 20 + 61 are 120 days.
+    shown = journal.announced(JOURNAL_DIR, day(scan.date - pd.Timedelta(120, 'D'))) if mode == 'live' else []
+    kept = kept_signals(scan, shown)
+    announced = [r for r in shown if r['data_date'] >= since]
     rows = []
     for r in rank.itertuples():
+        still = r.ticker in kept and (day(scan.date), r.side) in kept[r.ticker][1]
+        if still:
+            x = kept[r.ticker][0]
+            x = x[x.date.eq(scan.date) & x.side.eq(r.side)].iloc[0]
+            r = r._replace(**{k: x[k] for k in ('state', 'score', 'close', 'stop', 'stop_pct', 'target', 'failed_gates')})
         info = names.loc[r.code] if r.code in names.index else None
         gates = [g.strip() for g in str(r.failed_gates or '').split(';') if g.strip()]
         rows.append(dict(ticker=r.ticker, code=r.code, name=None if info is None else simple(info.name_zh),
@@ -418,7 +475,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                          rvol=num(getattr(r, 'rvol_break', None), 1), quiet=num(getattr(r, 'pullback_ratio', None), 2),
                          dropped=dropped(scan.features[r.ticker], scan.signals[r.ticker]) if r.state == 'NO_SETUP' else None,
                          open_range=open_range(r.close, r.stop, r.side) if r.state == 'READY' else None,
-                         if_open=only_the_open(scan.features[r.ticker], r),
+                         if_open=only_the_open(scan.features[r.ticker], r), kept=still,
                          board_lot=None if info is None else int(info.board_lot),
                          short_designated=None if info is None else info.short_designated))
     research, runs = {}, {}
@@ -450,16 +507,14 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                      cancelled=[day(d) for d in sorted(cancelled)]),
         rank=rows,
         sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
-        stocks={t: stock_payload(f, scan.signals[t], told, {key: done[t] for key, done in runs.items()}) for t, f in scan.features.items()},
-        left_out=left_out_follow(scan.left_out, scan.date, told, scan.split),
+        stocks={t: stock_payload(f, scan.signals[t], told, {key: done[t] for key, done in runs.items()}, kept.get(t)) for t, f in scan.features.items()},
+        left_out=left_out_follow(scan.left_out, scan.date, told, scan.split, kept),
         research=research, prereg=dict(h07=h07_runs(), ranking=ranking_runs()), caveats=CAVEATS, gates_zh=GATES_ZH)
-    since = day(sessions(scan.date - pd.Timedelta(60, 'D'), scan.date)[-(PLAN_DAYS + 1)])            # a signal is held for PLAN_DAYS at most
-    if mode == 'live' and (announced := journal.announced(JOURNAL_DIR, since)):
-        for t, rows in lost_signals(scan, announced).items():
-            if t in payload['stocks']:
-                payload['stocks'][t]['follow'] += rows
-            else:
-                payload['left_out'][t] = payload['left_out'].get(t, []) + rows
+    for t, rows in lost_signals(scan, announced, kept).items():
+        if t in payload['stocks']:
+            payload['stocks'][t]['follow'] += rows
+        else:
+            payload['left_out'][t] = payload['left_out'].get(t, []) + rows
     return clean_json(payload)
 
 

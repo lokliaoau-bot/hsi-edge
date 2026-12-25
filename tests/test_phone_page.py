@@ -210,7 +210,7 @@ def test_half_day_says_why_there_is_no_signal(live, phone):
                 b[k][-1] = v
         live['rank'][0]['if_open'] = None
         head = phone(live, text)[0]
-        assert '12 月 23 日只开半天，数据源过后不留真实的开盘价' in head and '不过就算知道开盘价，这天也没有新信号' in head and '没有信号很正常' not in head
+        assert '12 月 23 日只开半天，数据源过后不留真实的开盘价' in head and '不过就算知道开盘价，检查过的股票这天也没有新信号' in head and '没有信号很正常' not in head
         live['rank'][0]['if_open'] = dict(gates=[], open_range=[99., 101.])
         head, stock = phone(live, text)
         assert '就算知道开盘价' not in head and '只差开盘价：中国神华。' in head

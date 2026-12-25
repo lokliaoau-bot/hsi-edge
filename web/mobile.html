@@ -178,7 +178,7 @@ const fmt=(v,d=2)=>v==null||!isFinite(v)?'—':Number(v).toFixed(d);
 const price=v=>fmt(v,v<10?3:2);
 const pct=(v,d=1)=>v==null||!isFinite(v)?'—':(v*100).toFixed(d)+'%';
 const sgn=(v,d=2)=>v==null||!isFinite(v)?'—':(v>0?'+':'')+Number(v).toFixed(d);
-const change=v=>v==null||!isFinite(v)?'—':(v>0?'+':v<0?'−':'')+pct(Math.abs(v));
+const change=v=>{const p=v==null?'—':pct(Math.abs(v));return(p==='—'||p==='0.0%'?'':v>0?'+':'−')+p};   // never "−0.0%"
 const money=v=>v==null||!isFinite(v)?'—':Math.round(v).toLocaleString('zh-CN')+' 港元';
 const more=(v,up='强',down='弱')=>(v>=0?up:down)+' '+pct(Math.abs(v));
 const STATE={READY:'信号出现',WATCH:'还在等',NO_SETUP:'没有信号'};
@@ -328,7 +328,7 @@ function headline(){const rk=D.rank,ready=rk.filter(r=>r.state==='READY'),q=D.qu
  put($('headline'),
   D.meta.mode!=='live'?h('p',{class:'warn'},'⚠ 现在显示的是合成的假数据，不是真实行情，不能用来判断买卖。'):null,
   h('div',{class:'answer'},planIsDated()?'':zhDay(D.meta.data_date)+'：',ready.length?`${readySet.size} 只股票出现${buy&&sell?'买入或卖出':buy?'买入':'卖出'}信号`:'没有买入信号，也没有卖出信号'),
-  ready.length?null:h('p',{class:'muted'},noOpens()?`${zhDay(D.meta.data_date)}只开半天，数据源过后不留真实的开盘价，规则的最后一个条件没法判断，所以这里不会显示新信号。${onlyOpen().length?'':'不过就算知道开盘价，这天也没有新信号：要么收盘的方向不对，要么还差别的条件。'}下个交易日再看。`:bad.length>=10?null:'没有信号很正常，不用硬找。'),
+  ready.length?(ready.some(r=>r.kept)?h('p',{class:'muted'},`${zhDay(D.meta.data_date)}只开半天，数据源过后删了开盘价。下面是还有真实开盘价的时候算出来的信号。`):null):h('p',{class:'muted'},noOpens()?`${zhDay(D.meta.data_date)}只开半天，数据源过后不留真实的开盘价，规则的最后一个条件没法判断，所以这里不会显示新信号。${onlyOpen().length?'':'不过就算知道开盘价，检查过的股票这天也没有新信号：要么收盘的方向不对，要么还差别的条件。'}下个交易日再看。`:bad.length>=10?null:'没有信号很正常，不用硬找。'),
   onlyOpen().length?h('p',{},h('b',{class:'warn'},'只差开盘价：'),onlyOpen().flatMap((r,k)=>[k?'、':null,h('a',{href:link(r.ticker)},nameOf(r))]),'。点进去，可以自己填那天的开盘价，马上试算。'):null,
   bad.length>=10?h('p',{},h('b',{class:'warn'},`这次只检查了 ${q.covered} 只，另外 ${bad.length} 只没法检查。`),'它们有没有信号，这里看不出来。原因在说明页。'):null,
   h('div',{class:'tiles'},tile(buy,'▲ 买入信号','up'),tile(sell,'▼ 卖出信号','down'),tile(watchN,'还在等','')),
@@ -362,8 +362,8 @@ function planView(r){const L=r.side==='LONG',did=L?'买':'做空',at=L?'买入':
  const row=(t,...v)=>[h('dt',{},t),h('dd',{},...v)],held=(D.stocks[r.ticker].follow||[]).find(x=>x.status==='HELD');
  // Without an open position the record takes this very signal (PENDING), however long it has been there: the first day was not filled, or already over.
  const log=(D.stocks[r.ticker].bt[planKey()]||{}).audit||[],counted=log.some(a=>a.signal===D.meta.data_date&&a.status==='PENDING'),first=log.find(a=>a.signal===k.since&&a.status==='SKIPPED');
- const late=(k.days>1?`第 ${k.days} 天（${zhDay(k.since)}第一次出现）。`:'')+(!held?(!counted?'规则有一笔旧的因为缺行情没法结算，战绩不会算这一次。':k.days>1?(first?`那次没成交：${AUDIT[first.reason]||first.reason}。`:'')+(nextIsHalf()?'':'规则手上没有这只股票，战绩会按这次算。'):'')
-  :held.side===r.side?`规则 ${zhDay(held.entry_date)}开盘已经${did}了，止损 ${price(held.stop)}、目标 ${price(held.target)}，战绩按那次算。现在才${did}，结果会不一样。`:'规则手上还有一笔反方向的没离场，战绩不会算这一次。');
+ const late=(k.days>1?`第 ${k.days} 天（${zhDay(k.since)}第一次出现）。`:'')+(r.kept?`${zhDay(D.meta.data_date)}只开半天，数据源过后删了开盘价。这是还有真实开盘价的时候算出来的信号，战绩不会算这一次。`:'')+(!held?(r.kept?'':!counted?'规则有一笔旧的因为缺行情没法结算，战绩不会算这一次。':k.days>1?(first?`那次没成交：${AUDIT[first.reason]||first.reason}。`:'')+(nextIsHalf()?'':'规则手上没有这只股票，战绩会按这次算。'):'')
+  :held.side===r.side?`规则 ${zhDay(held.entry_date)}开盘已经${did}了，止损 ${price(held.stop)}、目标 ${price(held.target)}${held.kept?'':'，战绩按那次算'}。现在才${did}，结果会不一样。`:'规则手上还有一笔反方向的没离场，战绩不会算这一次。');
  return h('div',{},
   planIsDated()?null:h('p',{class:'warn'},'历史参考计划：原定的进场时间已经过了，或者没法确认数据是不是最新。只能当历史看，不是现在的机会。'),
   L?null:h('p',{class:'small'},'规则看跌。手里有这只股票：当作提醒，去复查要不要继续拿。手里没有：这是',term('做空',TIP.sell),'信号，普通股票账户做不了，新手可以跳过。'),
@@ -399,6 +399,7 @@ function followRow(x,named){const L=x.side==='LONG',P=D.meta.plan,did=L?'买入'
  return h('div',{class:'past'},h('div',{class:'line'},h('div',{},h('span',{class:L?'up':'down'},L?'▲ ':'▼ '),named?h('a',{href:link(x.ticker),style:'color:inherit'},h('b',{},nameAt(x.ticker)),nameAt(x.ticker)===code?null:h('span',{class:'cd'},code)):h('b',{},SIDE[x.side]+'信号')),
    h('span',{},h('b',{class:isNew?'warn':''},title),x.ret==null?null:h('b',{class:x.ret>=0?'up':'down'},' '+change(x.ret)))),
   h('div',{class:'small muted',style:'margin-top:3px'},text,missedExit(x)?'那天的结果没有更新出来，所以现在才说。':isNew&&x.unseen?`出现这个信号的那晚，页面可能没有更新出来；你没有照着${did}的话，不用理会。`:null,
+   x.kept?'信号那天只开半天，开盘价后来被数据源删了，所以战绩没有算这一次。':null,
    // The data source takes a dividend off all earlier prices, so these numbers are not the ones the reader was given or paid.
    // Only a position without an exit has a stop; the exit price of a finished one can be from after the dividend.
    x.paid?`信号出现以后除过息（约 ${pct(x.paid)}），除息日以前的价格都已经减掉股息，比当时看到的低。`+(x.stop?'照规则，止损价和目标价也跟着降；你在券商设的止损不一定会自动改，请核对。':''):null))}
