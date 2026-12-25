@@ -150,13 +150,23 @@ class Judge:
             for line, contexts in self.data.contexts_by_lineno(path).items():
                 per[line] = {c.rpartition('|')[0] for c in contexts if c}
             self.lines[next((n for n in ('build_site.py',) if path.endswith(n)), '/'.join(Path(path).parts[-2:]))] = per
-        texts = {p: p.read_text(encoding='utf-8') for p in (self.tree / 'tests').glob('test_*.py')}
         self.hits = defaultdict(int, {t: 20 for t in self.seconds if first and re.search(first, t)})
-        self.page = {f'tests/{p.name}' for p, t in texts.items() if re.search(r'\bphone\b|mobile\.html|TEMPLATE|phone_dom', t)}
+        self.page = {t for p in (self.tree / 'tests').glob('test_*.py') for t in self.page_tests(p)}
+
+    def page_tests(self, path):
+        """Tests that run the page's script: they, or a helper of theirs in the same file, ask for `phone` or read mobile.html."""
+        def runs(node, words):
+            return any(isinstance(n, ast.Name) and n.id in words or isinstance(n, ast.arg) and n.arg in words
+                       or isinstance(n, ast.Constant) and n.value in ('mobile.html', 'web/mobile.html') for n in ast.walk(node))
+        functions = [n for n in ast.parse(path.read_text(encoding='utf-8')).body if isinstance(n, ast.FunctionDef)]
+        words = {'phone', 'TEMPLATE'}
+        words |= {n.name for n in functions if runs(n, words)}
+        names = {f'tests/{path.name}::{n.name}' for n in functions if n.name in words or runs(n, words)}
+        return [t for t in self.seconds if t.partition('[')[0] in names]
 
     def first(self, m):
         if m['file'].endswith('.html'):
-            ids = {t for t in self.seconds if t.partition('::')[0] in self.page}
+            ids = self.page
         else:
             lines = self.lines.get(m['file'], {})
             ids = lines.get(m['line']) or set().union(*lines.values())     # a constant is read when the file is imported
@@ -164,7 +174,7 @@ class Judge:
 
     def second(self, m, tried):
         """The page's data is built once and kept: only the first test that asks for it is seen running the program's lines."""
-        ids = {t for t in self.seconds if t.partition('::')[0] in self.page} if m['file'] in ('build_site.py', 'edge/research.py') else set()
+        ids = self.page if m['file'] in ('build_site.py', 'edge/research.py') else set()
         return sorted(ids - set(tried), key=self.seconds.get)
 
     def tests(self, ids, limit):
