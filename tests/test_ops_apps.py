@@ -21,7 +21,7 @@ def test_streamlit_page_says_prices_are_dividend_adjusted():
 def test_streamlit_page_works_with_the_newest_streamlit_and_says_the_record():
     text = (ROOT / 'app.py').read_text(encoding='utf-8')
     assert 'use_container_width' not in text            # Streamlit removes it "after 2025-12-31"; full width is the default now
-    assert '不是买卖建议' in text and '过去是亏钱的' in text and '做多的成绩会偏好看，做空的会偏难看' in text
+    assert '不是买卖建议' in text and '过去是亏钱的' in text and '扣成本后平均每笔亏 0.30R' in text and '做多的成绩会偏好看，做空的会偏难看' in text
 
 
 def test_streamlit_page_runs(monkeypatch):
@@ -54,6 +54,7 @@ def test_the_core_list_has_every_package_the_code_and_the_tests_import():
             elif isinstance(node, ast.ImportFrom) and not node.level:
                 used.add(node.module.split('.')[0])
     core = {r.name: r.specifier for r in map(Requirement, listed('requirements-core.txt'))}
+    assert '-r requirements-core.txt' in (ROOT / 'requirements.txt').read_text(encoding='utf-8').splitlines()
     assert {names.get(n, n) for n in used - own - apart} <= set(core)
     locked = dict(line.rstrip(' \\').split('==') for line in listed('requirements-lock.txt') if '==' in line)
     assert all(locked[name] in versions for name, versions in core.items())
@@ -61,7 +62,7 @@ def test_the_core_list_has_every_package_the_code_and_the_tests_import():
 
 def test_the_command_line_creates_the_folder_and_says_why_a_scan_failed(monkeypatch, capsys, tmp_path):
     """A missing folder was only noticed after the whole download, and a failed download ended in a traceback."""
-    scan, out = scan_cli.scan_market, tmp_path / 'new' / 'scan.csv'
+    scan, out = scan_cli.scan_market, tmp_path / 'new' / 'folder' / 'scan.csv'
     monkeypatch.setattr(scan_cli, 'scan_market', lambda mode, refresh: scan(mode, ['0700.HK', '9988.HK'], refresh))
     monkeypatch.setattr(sys, 'argv', ['scan_cli.py', '--out', str(out)])
     assert scan_cli.main() == 0 and out.read_text(encoding='utf-8-sig').count('.HK') == 2

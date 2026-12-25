@@ -63,7 +63,7 @@ def current(ticker,snapshot_id):
 @app.get('/api/stock/{ticker}')
 def stock(ticker:str,snapshot_id:str,response:Response):
     response.headers['Cache-Control']='no-store'
-    s=current(ticker,snapshot_id); f=s.features[ticker].tail(150).rename_axis('date').reset_index(); return {'mode':s.mode,'date':str(s.date.date()),'bars':records(f[['date','open','high','low','close','volume','ma10','ma20','ma50']]),'signals':records(s.signals[ticker].tail(30))}
+    s=current(ticker,snapshot_id); f=s.features[ticker].tail(150).rename_axis('date').reset_index(); doubt=[c for c in ('est_bar','open_unknown') if c in f]; return {'mode':s.mode,'date':str(s.date.date()),'bars':records(f[['date','open','high','low','close','volume','ma10','ma20','ma50',*doubt]]),'signals':records(s.signals[ticker].tail(30))}
 @app.post('/api/backtest')
 def backtest(req:BacktestRequest):
     s=current(req.ticker,req.snapshot_id); t=simulate(s.features[req.ticker],s.signals[req.ticker],replace(Config(),reward_r=req.reward),req.horizon,req.fee,req.slip,req.carry/100,start=None if req.exploratory else '2026-12-07')
