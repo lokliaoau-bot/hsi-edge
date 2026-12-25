@@ -108,9 +108,11 @@ def git_sha() -> str:
 
 
 def open_range(close, stop, side) -> list[float]:
-    """entry_range() in cents, rounded inwards so that both numbers on the phone are opens the rule accepts."""
+    """entry_range() in the exchange's price steps, rounded inwards so that both numbers on the phone are opens the rule accepts.
+    Whole cents are enough above 10 dollars. Below, HKEX's step is half a cent since 3 August 2026, and 0.1 cent up to 0.25."""
+    steps = lambda price: 1000 if price <= .25 else 200 if price <= 10 else 100                   # per dollar
     low, high = entry_range(close, stop, 1 if side == 'LONG' else -1, slippage_bps=COSTS['slippage_bps'])
-    return [math.ceil(round(low * 100, 6)) / 100, math.floor(round(high * 100, 6)) / 100]
+    return [math.ceil(round(low * steps(low), 6)) / steps(low), math.floor(round(high * steps(high), 6)) / steps(high)]
 
 
 def exit_reason(f: pd.DataFrame, r) -> str:

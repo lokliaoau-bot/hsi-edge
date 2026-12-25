@@ -51,6 +51,13 @@ def test_shown_opening_range_is_exactly_what_the_simulation_buys(side, label):
     assert limits == {'END_OF_DATA', 'ENTRY_GAP', 'STOP_DISTANCE'}     # both limits were met in the sample
 
 
+@pytest.mark.parametrize('close, stop, label, shown', [(6.47, 6.627, 'SHORT', [6.28, 6.535]), (.255, .247, 'LONG', [.255, .26]), (.2, .19, 'LONG', [.194, .201]),
+                                                       (9.98, 10.4, 'SHORT', [9.825, 10.25]), (100., 95., 'LONG', [97., 100.96])])
+def test_the_opening_range_of_a_cheap_stock_is_in_its_own_price_steps(close, stop, label, shown):
+    """In whole cents the page told the reader to give up at 6.535, where the rule and its record still go in."""
+    assert build_site.open_range(close, stop, label) == shown
+
+
 def follow(f, sig):
     return build_site.follow_up(f, simulate(f, sig, replace(CFG, reward_r=build_site.PLAN_REWARD), build_site.PLAN_DAYS,
                                             session_index=f.index, **COSTS))
