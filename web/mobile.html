@@ -384,7 +384,9 @@ function followRow(x,named){const L=x.side==='LONG',P=D.meta.plan,did=L?'买入'
   :`${zhDay(x.entry_date)}开盘 ${fmt(x.entry)} ${did}，${zhDay(x.exit_date)}${EXIT[x.reason]||x.reason}，按 ${fmt(x.exit)} ${undo}。`;
  return h('div',{class:'past'},h('div',{class:'line'},h('div',{},h('span',{class:L?'up':'down'},L?'▲ ':'▼ '),named?h('a',{href:link(x.ticker),style:'color:inherit'},h('b',{},nameAt(x.ticker)),nameAt(x.ticker)===code?null:h('span',{class:'cd'},code)):h('b',{},SIDE[x.side]+'信号')),
    h('span',{},h('b',{class:isNew?'warn':''},title),x.ret==null?null:h('b',{class:x.ret>=0?'up':'down'},' '+change(x.ret)))),
-  h('div',{class:'small muted',style:'margin-top:3px'},text))}
+  h('div',{class:'small muted',style:'margin-top:3px'},text,
+   // The data source takes a dividend off all earlier prices, so these numbers are not the ones the reader was given or paid.
+   x.paid?`${did}以后除过息（约 ${pct(x.paid)}），上面的价格都已经减掉股息，比当时看到的低。照规则，止损价和目标价也跟着降；你在券商设的止损不一定会自动改，请核对。`:null))}
 const pastCard=rows=>rows.length?h('div',{class:'card'},h('h2',{},'之前的信号，现在怎么样了？'),seenUntil(),rows.map(x=>followRow(x,false)),caution(null,'这是规则的记录，不是买卖建议。')):null;
 function follow(){const all=earlier();$('follow').style.display=all.length?'':'none';
  put($('follow'),h('h2',{},'之前的信号，现在怎么样了？'),h('p',{class:'small muted'},'假设每次都照规则做：信号出现后，下个交易日开盘进场。已离场的扣了手续费，只留最近几天的。'),seenUntil(),all.map(x=>followRow(x,true)),caution(null,'这是规则的记录，不是买卖建议。'))}
@@ -592,7 +594,7 @@ function rankingView(){const box=$('ranking'),P=(D.prereg||{}).ranking||{},all=(
  put(box,h('h2',{},'做过的实验：能不能挑出后来跑赢的股票？'),h('p',{class:'plain'},text),h('details',{},h('summary',{},'看实验细节（预注册实验 X01、X02，专业版）'),
   h('p',{class:'small muted'},`每 ${P.hold} 个交易日把全部股票按一个指标排一次队，看排在前五分之一的，接下来 ${P.hold} 个交易日比全部股票的平均多涨多少。只用 2023 年底以前的数据；指标和及格线在看数据之前就写死了。`),
   all.map(v=>h('div',{style:'padding:9px 0;border-top:1px solid var(--line)'},h('div',{},h('b',{},v.name+' '),v.zh,' ',h('span',{class:'badge '+(v.passed?'up':'down')},v.passed?'过关':'没过关')),
-   h('div',{class:'small muted',style:'margin-top:3px'},`${v.periods} 期 · 平均多涨 ${p2(v.ahead)} · 扣掉买卖成本 ${p2(v.net)} · `,term('t',TIP.t),` ${fmt(v.t,1)}（要 ${P.t_min}）`))),
+   h('div',{class:'small muted',style:'margin-top:3px'},`${v.periods} 期 · 前五分之一平均多涨 ${p2(v.ahead)} · 扣掉买卖成本 ${p2(v.net)} · 全部股票排名的 `,term('t',TIP.t),` ${fmt(v.t,1)}（及格线 ${P.t_min}）`))),
   h('p',{class:'small muted'},P.runs.map(r=>`${r.study}：${r.loaded} 只股票，数据截至 ${r.data_date}，代码 ${r.code}`).join('；')+'。名单是今天的成分股，不是当时的名单，结果可能有偏差。')),
   h('p',{class:'small muted'},'研究记录只追加、不删改，失败的也保留：',h('a',{href:P.ledger_url,target:'_blank',rel:'noopener'},'查看全部记录'),'。这是历史研究，不是买卖建议。'))}
 
@@ -634,7 +636,7 @@ function about(){const m=D.meta,v=(D.research[planKey()]||{}).verdict||{title:'�
    q.upcoming_half_days&&q.upcoming_half_days.length?row('快到的半日市',q.upcoming_half_days.join('、')):null,
    row('版本',`v${m.app} · 代码 ${m.code} · 规则 ${m.strategy?m.strategy.version:'—'} · 生成于香港时间 ${m.built_hkt}`))),
   errs.length?h('div',{},h('h3',{},'这次没法检查的股票'),h('ul',{class:'small'},errs.map(([t,e])=>h('li',{},`${(q.error_names||{})[t]||''} ${t}：${e}`)))):h('p',{class:'small muted'},'所有股票都检查成功。'));
- put($('caveats'),...D.caveats.map(c=>h('li',{},c)),h('li',{},'没有接入新闻、行业主题和券商的实际做空/借券数据，这些都显示为“未核实”。'),h('li',{},'Yahoo 行情是非官方接口，可能延迟、缺失或被修正；缺数据时宁可不扫描，也不拿旧数据凑。'))}
+ put($('caveats'),...D.caveats.map(c=>h('li',{},c)),h('li',{},'没有接入新闻、行业主题和券商的实际做空/借券数据，这些都显示为“未核实”。'),h('li',{},'做空的战绩假设每只股票随时借得到、一开盘就能沽出。港交所规定做空的委托价不能低于当时的最低卖出价，所以真实的做空可能成交不了，或者价格不一样。'),h('li',{},'Yahoo 行情是非官方接口，可能延迟、缺失或被修正；缺数据时宁可不扫描，也不拿旧数据凑。'))}
 
 /** The latest bars against HKEX's own daily report; null when nothing was compared (demo, older data). */
 function officialText(o){if(!o||o.checked===undefined)return null;
