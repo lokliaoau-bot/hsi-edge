@@ -252,7 +252,7 @@ def index_lines(day):
     except ReportUnavailable as e:
         return print('读不到：', e)
     lines = text.splitlines()
-    for i in sorted({j for i, line in enumerate(lines) if re.search(r'DATE:|closing|HANG SENG INDEX', line, re.I) for j in (i - 1, i, i + 1) if 0 <= j < len(lines)}):
+    for i in sorted({j for k, line in enumerate(lines) if re.search(r'DATE:|closing|HANG SENG INDEX', line, re.I) for j in (k - 1, k, k + 1) if 0 <= j < len(lines)}):
         print(i, repr(lines[i][:160]))
     try:
         print('读出收盘', hsi_close(day))

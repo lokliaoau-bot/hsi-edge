@@ -3,7 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 from edge.scanner import scan_market
 from edge.data import demo
-from edge.strategy import sector_context,Config,features,signals
+from edge.strategy import features,signals
 from edge.backtest import simulate
 from test_edge import sample
 import webapp

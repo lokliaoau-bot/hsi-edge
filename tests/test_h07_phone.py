@@ -1,7 +1,6 @@
 """The phone app shows pre-registered H07 records exactly as the registered gates read them."""
 import json
 import shutil
-from pathlib import Path
 
 import pytest
 
