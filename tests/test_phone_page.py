@@ -201,12 +201,20 @@ def test_half_day_says_why_there_is_no_signal(live, phone):
     live['rank'] = live['rank'][2:]
     text = "go('#stock-1088');return[seen('headline'),seen('setup')]"
     head, stock = phone(live, text)
-    assert '没有信号很正常' in head and '只开半天' not in head + stock and '还没有。要等一天收涨，而且收盘高于开盘' in stock
-    for s in live['stocks'].values():
-        s['bars']['est'][-1] = 1                        # one price for the whole day, as Yahoo sends it
-    head, stock = phone(live, text)
-    assert '12 月 23 日只开半天，数据源没有真实的开盘价' in head and '这天不会有新信号' in head and '没有信号很正常' not in head
-    assert '12 月 23 日只开半天，没有真实的开盘价，没法判断。要等一天收涨' in stock
+    assert '没有信号很正常' in head and '只开半天' not in head + stock and '还没有：12 月 23 日收盘' in stock and '要等一天收涨，而且收盘高于开盘' in stock
+    live['meta']['half_day'] = True
+    bars = [s['bars'] for s in live['stocks'].values()]
+    for change in ({'est': 1}, {'est': 0, 'o': None}):  # one price for the whole day, as Yahoo sends it; the rest of it from HKEX, as on 24 December 2026
+        for b in bars:
+            for k, v in change.items():
+                b[k][-1] = v
+        live['rank'][0]['if_open'] = None
+        head = phone(live, text)[0]
+        assert '12 月 23 日只开半天，数据源过后不留真实的开盘价' in head and '不过就算知道开盘价，这天也没有新信号' in head and '没有信号很正常' not in head
+        live['rank'][0]['if_open'] = dict(gates=[], open_range=[99., 101.])
+        head, stock = phone(live, text)
+        assert '就算知道开盘价' not in head and '只差开盘价：中国神华。' in head
+        assert '这天只开半天，数据源过后不留真实的开盘价，所以程序没法判断。要等一天收涨' in stock
 
 
 def test_stock_page_shows_both_sides_signal_first(live, phone):

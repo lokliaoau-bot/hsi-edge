@@ -68,7 +68,7 @@ Map.prototype.getItem = function (k) { return this.has(k) ? this.get(k) : null; 
 Map.prototype.setItem = Map.prototype.set;
 const page = {
   Node, console, navigator: { onLine: true }, location: { hash: '', protocol: 'file:', reload() {} },
-  localStorage: { getItem: k => process.env[k === 'hsi-close' ? 'HSI_CLOSE' : 'HSI_UI'] ?? null, setItem() {} }, sessionStorage: new Map(), innerWidth: 375, innerHeight: 812, devicePixelRatio: 2,
+  localStorage: { getItem: k => process.env[{ 'hsi-close': 'HSI_CLOSE', 'hsi-open': 'HSI_OPEN' }[k] || 'HSI_UI'] ?? null, setItem() {} }, sessionStorage: new Map(), innerWidth: 375, innerHeight: 812, devicePixelRatio: 2,
   setInterval() {}, scrollTo() {}, addEventListener() {},
   document: {
     getElementById: id => ids[id] || null, createElement: tag => new El(tag), createTextNode: t => new Text(t),

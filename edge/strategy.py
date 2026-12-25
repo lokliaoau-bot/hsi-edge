@@ -164,9 +164,13 @@ def features_from_closes(frame, bench, cfg=Config(), half_days=None):
     week_key = f.index.to_period('W-FRI').end_time.normalize() - pd.Timedelta(days=7)
     for col in weekly:
         f[col] = weekly[col].reindex(week_key).to_numpy()
-    f['long_break'] = (c > f.prev_high) & (f.rvol >= cfg.volume_multiple) & (c > f.open)
-    f['short_break'] = (c < f.prev_low) & (f.rvol >= cfg.volume_multiple) & (c < f.open)
+    f['long_break'], f['short_break'] = _breaks(f, cfg)
     return f
+
+
+def _breaks(f, cfg):
+    loud = f.rvol >= cfg.volume_multiple
+    return (f.close > f.prev_high) & loud & (f.close > f.open), (f.close < f.prev_low) & loud & (f.close < f.open)
 
 
 SIGNAL_FIELDS = (
@@ -265,6 +269,19 @@ def signals(f, cfg=Config()):
             rows.append(dict(date=f.index[i], side=label, close=r.close, anchor=anchor,
                              break_date=f.index[last], rvol_break=br.rvol, catalyst='UNVERIFIED', **evidence))
     return pd.DataFrame(rows, columns=SIGNAL_FIELDS).sort_values(['date', 'side'], kind='stable', ignore_index=True)
+
+
+def if_opened(f, side, cfg=Config()):
+    """The newest row of signals() for one side, had that day opened on the other side of its close (below it for LONG).
+
+    For a day whose opening price is unknown. The rule only asks on which side of the close the open was, so this is its
+    answer for every such open. For the phone's trial with the reader's own number; no scan or backtest uses it."""
+    f = f.copy()
+    f.loc[f.index[-1], 'open'] = f.close.iloc[-1] * (.999 if side == 'LONG' else 1.001)
+    f['long_break'], f['short_break'] = _breaks(f, cfg)
+    s = signals(f, cfg)
+    s = s[(s.date == f.index[-1]) & (s.side == side)]
+    return s.iloc[0] if len(s) else None
 
 
 def sector_context(all_features, universe, date):

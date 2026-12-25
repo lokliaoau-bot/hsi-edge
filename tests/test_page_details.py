@@ -32,7 +32,7 @@ CASES = [
      '12 月 3 日开盘 100.00 {did}，12 月 22 日到了目标价，按 115.00 {undo}。'),
     ('没{did}', dict(BASE, status='SKIPPED', reason='ENTRY_GAP'), None),
     ('该{undo}了', dict(BASE, status='UNSETTLED', reason='UNKNOWN_EXIT_OPEN', exit_date='2026-12-22'),
-     '12 月 3 日开盘 100.00 {did}。12 月 22 日照规则该{undo}了（止损价 95.00），但数据源给的开盘价不对，没法确认是什么价，所以这一次不算进战绩。'),
+     '12 月 3 日开盘 100.00 {did}。12 月 22 日照规则该{undo}了（止损价 95.00），但那天没有可信的开盘价（只开半天，或数据源给错），没法确认是什么价，所以这一次不算进战绩。'),
     ('说不准', dict(BASE, status='UNSETTLED', reason='MISSING_HELD_BAR', gap='2026-12-22'), '12 月 3 日开盘 100.00 {did}。12 月 22 日缺行情，不知道那天有没有{lose} 95.00（止损）或'
      '{win} 115.00（目标），所以这一次不算进战绩，之后也不再跟踪。请自己看一眼行情。'),
     ('说不准', dict(BASE, status='REVISED'), LOST + '行情数据或规则后来有修正，重新算就不成立了，所以没法再跟踪。'),
