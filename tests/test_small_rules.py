@@ -137,6 +137,14 @@ def test_the_reason_names_at_most_five_missing_days():
 
 # ---------- prices ----------
 
+def test_the_tests_themselves_stay_offline():
+    yf, requests = pytest.importorskip('yfinance'), pytest.importorskip('requests')
+    with pytest.raises(requests.exceptions.ProxyError, match='127.0.0.1'):
+        requests.get('https://www.hkex.com.hk/', timeout=5)
+    with pytest.raises(Exception, match='over proxy 127.0.0.1'):
+        yf.Ticker('0700.HK').history(period='5d', raise_errors=True, timeout=5)
+
+
 def test_an_unknown_mode_never_gives_prices(tmp_path):
     for read in (lambda: data.get_prices('0700.HK', 'Live', db_path=tmp_path / 'p.sqlite'), lambda: data.get_history('0700.HK', '2026-01-05', mode='test')):
         with pytest.raises(ValueError, match='Unknown data mode'):

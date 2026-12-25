@@ -28,3 +28,13 @@ def no_real_journal(monkeypatch, tmp_path):
     stock that a test also uses changed the page of that test, and one failing test stops every later update."""
     import build_site
     monkeypatch.setattr(build_site, 'JOURNAL_DIR', tmp_path / 'no-journal')
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    """No test asks Yahoo or HKEX. If a program under test ever does so by mistake, the request ends on this machine."""
+    for name in ('HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY'):
+        monkeypatch.setenv(name, 'http://127.0.0.1:9')
+        monkeypatch.setenv(name.lower(), 'http://127.0.0.1:9')
+    for name in ('NO_PROXY', 'no_proxy'):
+        monkeypatch.delenv(name, raising=False)
