@@ -296,11 +296,13 @@ def test_paying_its_costs_needs_all_four_numbers(broken):
 
 @pytest.fixture(scope='module')
 def runner():
+    import functools
     import importlib.util
     from pathlib import Path
     spec = importlib.util.spec_from_file_location('x01_rank', Path(__file__).resolve().parents[1] / 'research' / 'x01_rank.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    module.demo_panel = functools.cache(module.demo_panel)     # invented, frozen, and only read
     return module
 
 

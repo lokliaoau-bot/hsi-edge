@@ -1,4 +1,5 @@
 """One damaged stock must be explained and must not touch the others; the 61-session window has exact ends."""
+import functools
 import statistics
 
 import numpy as np
@@ -76,8 +77,13 @@ def test_window_is_61_sessions_and_not_one_more():
     assert all(bool(out.features[t].calendar_complete.iloc[-1]) for t in outside)
 
 
+@functools.cache                                       # all 95 stocks take a second; tests/test_baseline_by_market.py reads them too
+def demo_scan():
+    return scan_market('demo')
+
+
 def test_order_is_score_then_ticker_then_long_first():
-    out = scan_market()
+    out = demo_scan()
     rows = list(zip(-out.ranking.score, out.ranking.ticker, out.ranking.side))
     assert rows == sorted(rows) and len(set(rows)) == len(rows) >= 95
     assert out.ranking.groupby('ticker').state.agg(lambda s: 'NO_SETUP' not in set(s) or len(s) == 1).all()

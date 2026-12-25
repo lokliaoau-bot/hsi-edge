@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 
 from edge.calendar import sessions
+from test_sig_scan import demo_scan
 
 spec = importlib.util.spec_from_file_location('by_market', Path(__file__).resolve().parents[1] / 'qa' / 'baseline_by_market.py')
 by_market = importlib.util.module_from_spec(spec)
@@ -34,7 +35,8 @@ def test_drawdown_counts_from_the_start_and_from_a_peak():
     assert by_market.drawdown(trades(1., 2.)) == 0
 
 
-def test_every_trade_is_in_exactly_one_state(capsys):
+def test_every_trade_is_in_exactly_one_state(monkeypatch, capsys):
+    monkeypatch.setattr(by_market, 'scan_market', lambda mode: {'demo': demo_scan}[mode]())
     assert by_market.main(['--mode', 'demo']) == 0
     out = capsys.readouterr().out
     totals = [int(x.split()[1]) for x in out.splitlines() if x.startswith('合计')]
