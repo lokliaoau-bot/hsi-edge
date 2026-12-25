@@ -28,13 +28,14 @@ def yahoo(ticker, days):
 
 
 EVE = pd.Timestamp('2026-12-24')
+MONDAY = pd.Timestamp('2026-12-28')              # the session after the half-day
 
 
 @pytest.fixture
 def night(request, monkeypatch, tmp_path):
     """Three stocks and the index as Yahoo had them in the evening; `blank()` is what it does after midnight."""
     last = getattr(request, 'param', DAY)
-    now = last + pd.Timedelta(days=1, hours=3) if last == EVE else NOW
+    now = NOW if last == DAY else last + pd.Timedelta(days=1, hours=3)
     days = sessions('2025-01-02', last)
     full = {t: yahoo(t, days) for t in [*STOCKS, data.BENCHMARK]}
     state = SimpleNamespace(full=full, now={t: f.copy() for t, f in full.items()}, asked=[], db=tmp_path / 'bars.sqlite')
@@ -163,6 +164,33 @@ def test_a_dividend_of_the_next_session_stays_in_a_completed_half_day(night):
     for t in STOCKS:
         was, now = (s.features[t].close.pct_change().iloc[-1] for s in (evening, late))
         assert now == pytest.approx(was, abs=2e-5)
+
+
+@pytest.mark.parametrize('night', [MONDAY], indirect=True)
+@pytest.mark.parametrize('off', [-.003, .003])
+@pytest.mark.parametrize('first_day', [MONDAY, MONDAY + pd.Timedelta(days=1)], ids=['today', 'tomorrow'])
+def test_a_small_dividend_right_after_a_half_day(night, first_day, off):
+    """Yahoo's close of the half-day is the price before the auction: here 0.3% off, more than the dividend of 0.2%."""
+    one_price(night, *STOCKS)
+    f = night.now['0700.HK']
+    f.loc[EVE, ['Open', 'High', 'Low', 'Close', 'Adj Close']] = night.full['0700.HK'].Close[EVE] * (1 + off)
+    dividend(night, '0700.HK', first_day, .002)
+    complete = night.scan().features['0700.HK']
+    night.blank(MONDAY)
+    night.asked.clear()
+    late = night.scan()
+    assert not late.errors and night.asked == [MONDAY, EVE]             # the earlier report once, for the one that needs it
+    np.testing.assert_allclose(late.features['0700.HK'].close, complete.close, rtol=2e-6)
+
+    good = night.quotes
+
+    def quotes(day, codes):
+        if day == EVE:
+            raise ReportUnavailable('HTTPError')
+        return good(day, codes)
+    night.quotes = quotes
+    late = night.scan()                                                 # not to be told apart: this stock waits
+    assert late.stale == ['0700.HK'] and '半日市' in late.errors['0700.HK'] and list(late.features) == ['0005.HK', '9988.HK']
 
 
 @pytest.mark.parametrize('blank', [False, True])

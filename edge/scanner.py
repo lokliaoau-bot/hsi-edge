@@ -106,8 +106,13 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
     # Freeze the exchange-session cutoff for the entire default scan.
     default_loader = loader is None
     if default_loader:
-        asof=pd.Timestamp.now(tz='UTC'); left=[RETRIES]
-        def official_day(day): return quotes if day==date else {}
+        asof=pd.Timestamp.now(tz='UTC'); left=[RETRIES]; earlier={}
+        def official_day(day, before=False):
+            if day==date: return quotes
+            if before and day not in earlier:     # needed only for a dividend right after a half-day
+                try: earlier[day]=stock_quotes(day,[int(c) for c in u.code])
+                except ReportUnavailable: earlier[day]={}
+            return earlier[day] if before else {}
         def loader(t, m, r):
             while True:
                 try: return get_prices(t,m,r,now=asof,official=official_day)

@@ -259,7 +259,8 @@ def _official_bars(raw, ticker, official):
     before the closing auction (24 Dec 2026: not the official close in 65 of 95 stocks). Then the open is unknown too.
     Only the newest row: an older one would need the dividends that followed it. When the next session is an ex-date
     and the scan runs that morning, Yahoo may already have lowered every Adj Close: see _dividend_factor.
-    `official(day)` gives {stock code: quote}, or {} when the report cannot be read: then nothing is filled.
+    `official(day)` gives {stock code: quote}, or {} when the report cannot be read: then nothing is filled. It answers
+    for the newest day only; `official(day, before=True)` reads the report of the session before.
     Returns the rows, what was filled ('BAR', 'BAR_WITHOUT_OPEN' or None) and, when the row had to stay empty, why."""
     if official is None or not set(DAILY_FIELDS) <= set(raw) or raw.empty:
         return raw, None, None
@@ -278,28 +279,38 @@ def _official_bars(raw, ticker, official):
     if not (low <= bar.low <= bar.high <= high and (unfinished or low <= bar.close <= high) and (one_price or least <= bar.volume <= most)):
         return raw, None, (f'{day.date()} Yahoo 剩下的最高 {bar.high:,.6g}、最低 {bar.low:,.6g}、成交量 {bar.volume:,.0f}，'
                          f'和官方的最高 {quote["high"]:,.10g}、最低 {quote["low"]:,.10g}、成交量 {quote["volume"]:,.0f} 对不上')
+    factor = _dividend_factor(raw, quote, lambda day: official(day, before=True).get(int(ticker[:-3])))
+    if factor is None:
+        return raw, None, f'{day.date()} 前后有除息，前一天是半日市，读不到那天的官方收盘价，分不清是哪一天除息'
     close, high, low = (float(np.float32(quote[k])) for k in ('close', 'high', 'low'))
     filled = raw.astype(dict.fromkeys(DAILY_FIELDS, float))
-    adjusted = float(np.float32(close * _dividend_factor(raw, quote)))
+    adjusted = float(np.float32(close * factor))
     filled.loc[day, ['close', 'adj close', 'high', 'low', 'volume']] = close, adjusted, high, low, quote['volume']
     if one_price:
         filled.loc[day, 'open'] = close                           # stands in for it: see _validated
     return filled, 'BAR_WITHOUT_OPEN' if one_price else 'BAR', None
 
 
-def _dividend_factor(raw, quote):
-    """Adj Close / Close of the newest day: 1 unless Yahoo already knows a dividend that comes after it.
+def _dividend_factor(raw, quote, earlier):
+    """Adj Close / Close of the newest day: 1 unless Yahoo already knows a dividend that comes after it. None: unclear.
 
     A row without a close does not show it, but the day before does, once it is clear whether its factor belongs to
     the newest day or to a later one: on an ex-date the previous close in HKEX's report is lowered by the dividend,
-    on any other day it is Yahoo's close (26 Oct to 24 Dec 2026: equal 4,164 times of 4,164, lower on all 16 ex-dates)."""
+    on any other day it is Yahoo's close (26 Oct to 24 Dec 2026: equal 4,164 times of 4,164, lower on all 16 ex-dates).
+    Yahoo's close of a half-day is the price before the closing auction, and that can be off by more than a dividend:
+    then `earlier(day)`, the official quote of the day before, takes its place."""
     newest, before = raw.iloc[-1], raw.iloc[-2]
     if newest.close > 0:
         return newest['adj close'] / newest.close
     factor = before['adj close'] / before.close
     if not quote['previous'] or not 0 < factor < 1:
         return 1.
-    ratio = quote['previous'] / before.close
+    closed = before.close
+    if raw.index[-2] in half_days():
+        closed = (earlier(raw.index[-2]) or {}).get('close')
+        if not closed:
+            return None
+    ratio = quote['previous'] / closed
     return factor if abs(ratio - 1) < abs(ratio - factor) else 1.
 
 

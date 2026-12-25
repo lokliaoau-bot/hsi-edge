@@ -251,7 +251,7 @@ def half_day_later(scan):
     # A repaired row is not stored, so those stocks are read again and completed the same way.
     quotes = stock_quotes(scan.date, [int(t[:-3]) for t in scan.requested]) if scan.bar_repairs else {}
     for t, s in scan.signals.items():
-        f = data.get_prices(t, 'live', official=lambda day: quotes)
+        f = data.get_prices(t, 'live', official=lambda day, before=False: {} if before else quotes)
         real += f.volume.iloc[-1] > 0
         today = s[s.date.eq(scan.date) & s.state.eq('READY')]
         f.loc[f.index[-1], ['open', 'high', 'low']] = f.close.iloc[-1]
