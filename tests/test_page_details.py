@@ -10,7 +10,7 @@ import pytest
 
 import build_site
 
-from test_phone_page import DAY, candidate, demo, live, phone  # noqa: F401  (fixtures)
+from test_phone_page import DAY, OPEN, candidate, demo, live, phone  # noqa: F401  (fixtures)
 
 BASE = dict(signal_date='2026-12-02', entry_date='2026-12-03', entry=100., stop=95., target=115.)
 HELD = dict(BASE, status='HELD', sessions=3, ret=.021)
@@ -37,7 +37,7 @@ CASES = [
      '{win} 115.00（目标），所以这一次不算进战绩，之后也不再跟踪。请自己看一眼行情。'),
     ('说不准', dict(BASE, status='REVISED'), LOST + '行情数据或规则后来有修正，重新算就不成立了，所以没法再跟踪。'),
     ('说不准', dict(BASE, status='NO_ENTRY'), LOST + '照规则要看12 月 3 日的开盘价才决定要不要{did}，但那个开盘价现在没法确认（只开半天，或数据源后来改了），所以没有跟踪这一次。'),
-    ('说不准', dict(BASE, status='NO_DATA'), LOST + '今天拿不到它的行情，不知道现在怎样了。'),
+    ('说不准', dict(BASE, status='NO_DATA'), LOST + '这次拿不到它的行情，不知道现在怎样了。'),
     ('说不准', dict(BASE, status='LEFT_INDEX'), LOST + '它已经不在恒生指数的名单里，软件不再看它的行情。'),
 ]
 WORDS = dict(LONG=dict(did='买入', undo='卖出', lose='跌到', win='涨到', signal='买入'), SHORT=dict(did='做空', undo='买回', lose='涨到', win='跌到', signal='卖出'))
@@ -387,3 +387,34 @@ def test_a_page_cut_off_in_the_download_says_so(live, phone):  # noqa: F811
     html = (build_site.OUT / 'index.html').read_text(encoding='utf-8')
     before_the_data = html[:html.index('id="hsi-data"')]
     assert '网页没有下载完：<a href="./">点这里重新打开</a>' in re.search(r'<p [^>]*id="freshness".*?</p>', before_the_data)[0]
+
+
+def test_half_cent_prices_are_shown_as_they_are(live, phone):
+    """Since 3 August 2026 stocks from 0.50 to 10 dollars trade in steps of half a cent. A close of 4.275 was shown as 4.28, one of 0.255 as 0.26."""
+    for close, stop, target in ((4.275, 4.167, 4.599), (.255, .247, .279)):
+        for r in live['rank'][:2]:
+            r.update(candidate(r['ticker'], 'LONG', 'READY', close=close, stop=stop, target=target, anchor=close - .005))
+        live['stocks']['0700.HK']['follow'] = [dict(HELD, side='LONG', entry=close, stop=stop, target=target)]
+        b = live['stocks']['0700.HK']['bars']
+        b.update({k: [close] * 120 for k in ('o', 'h', 'l', 'c', 'raw')})
+        card, page, row = phone(live, "go('#stock-0700');return[$('ready').kids[0].seen,seen('v-stock'),seen('follow')]")
+        for text, times in ((card, 3), (page, 8), (row, 1)):
+            assert text.count(f'{close:.3f}') >= times and not re.search(rf'(?<![\d.]){close:.2f}(?!\d)', text), text
+        assert f'跌到 {stop:.3f}' in card and f'放量涨破 {close - .005:.3f}' in card and f'涨到 {target:.3f}' in row
+    assert phone(live, "return[9.995,10,10.5,99.999,null].map(price)") == ['9.995', '10.00', '10.50', '100.00', '—']
+
+
+def test_an_explanation_works_without_a_finger_and_goes_away_with_a_scroll(live, phone):
+    """It stayed over the text while the page moved under it, and neither a keyboard nor a screen reader could find the words with one."""
+    got = phone(live, """const on={},tip=$('tip'),out=[];addEventListener=(k,f)=>on[k]=f;tipSetup();const words=[...$('aboutText').all(e=>e.classList.contains('term')),...$('v-sector').all(e=>e.classList.contains('term'))];
+        words[0].click=()=>document.body.fire('click',{target:words[0]});
+        for(const go of[()=>document.body.fire('keydown',{key:'Enter',target:words[0]}),()=>on.scroll(),()=>document.body.fire('keydown',{key:' ',target:words[0]}),()=>document.body.fire('keydown',{key:'Escape',target:words[0]}),
+          ()=>document.body.fire('keydown',{key:'Enter',target:$('headline')})]){go();out.push(tip.style.display)}
+        return[out,words.map(w=>[w.attrs.role,String(w.attrs.tabindex)])]""")
+    assert got[0] == ['block', 'none', 'block', 'none', 'none'] and len(got[1]) > 5 and all(w == ['button', '0'] for w in got[1])
+
+
+def test_the_opening_does_not_wipe_a_half_typed_name(live, phone):
+    """The page redraws the stock by itself when its state changes; that emptied the field somebody was typing in."""
+    got = phone(live, f"go('#stock-0700');$('stockSearch').value='华';at('{OPEN}');const a=[snapshotState,$('stockSearch').value];go('#stock-9988');return[...a,$('stockSearch').value]")
+    assert got == ['historical', '华', '']

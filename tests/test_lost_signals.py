@@ -73,7 +73,7 @@ def test_a_signal_that_today_s_data_no_longer_has_is_still_named(page):
 def test_a_signal_of_a_stock_without_data_is_still_named(page):
     rows, text = page(('9988.HK', '2026-12-09', 'SHORT'), without=['9988.HK'])
     assert [r['status'] for r in rows['9988.HK']] == ['NO_DATA']
-    assert '12 月 9 日收盘后出现过卖出信号' in text and '今天拿不到它的行情' in text and '如果你照着做空了' in text
+    assert '12 月 9 日收盘后出现过卖出信号' in text and '这次拿不到它的行情' in text and '如果你照着做空了' in text
 
 
 def test_only_signals_that_could_still_be_held_are_named(page):
@@ -197,7 +197,7 @@ def test_a_stock_that_left_the_index_is_said_to_have_left(phone, live):  # noqa:
     assert [rows[t][0]['status'] for t in ('9876.HK', '0700.HK')] == ['LEFT_INDEX', 'NO_DATA']
     live['left_out'] = {'9876.HK': rows['9876.HK']}
     text = phone(live, "return seen('follow')")
-    assert '已经不在恒生指数的名单里' in text and '今天拿不到' not in text
+    assert '已经不在恒生指数的名单里' in text and '这次拿不到' not in text
     assert text.count('9876') == 1 and '止损价是 67.36' in text and '请自己看行情' in text
 
 
@@ -238,6 +238,25 @@ def test_a_stop_seen_only_at_the_close_is_not_called_a_gap_at_the_opening(live, 
     assert [build_site.exit_reason(f, r) for r in trades.itertuples()] == ['STOP_GAP']
 
 
+def test_an_exit_of_an_evening_without_a_page_is_announced_first(live, phone):  # noqa: F811
+    """The last page had said "still held". The next one, days later, listed the exit last, as long over, and its headline said nothing."""
+    f = pd.DataFrame({'open': 100., 'high': 101., 'low': 99., 'close': 100., 'volume': 1e6}, index=sessions('2026-11-02', '2026-12-23'))
+    f.loc['2026-12-17', 'low'] = 94.
+    sig = pd.DataFrame([dict(date=pd.Timestamp('2026-12-01'), side='LONG', state='READY', score=90, close=100., stop=95.)])
+    rows = lambda told: build_site.follow_up(f, build_site.simulate(f, sig, build_site.Config(), build_site.PLAN_DAYS, **build_site.COSTS), told)
+    held = dict(status='HELD', side='LONG', signal_date='2026-12-21', entry_date='2026-12-22', entry=99., stop=94.5, target=112.5, sessions=2, ret=.01)
+    got = {}
+    for told in ('2026-12-15', '2026-12-17', None):
+        live['stocks']['0700.HK']['follow'], live['stocks']['1088.HK']['follow'] = rows(told), [held]
+        got[told] = phone(live, "return[seen('headline'),withClass('follow','past').map(r=>r.seen)]")
+    head, (first, second) = got['2026-12-15']
+    assert '旧信号该离场了：腾讯控股（12 月 17 日碰到止损价），看下面' in head
+    assert '该卖出了' in first and '12 月 17 日碰到止损价，按 95.00 卖出。那天的结果没有更新出来，所以现在才说。' in first and '还拿着' in second
+    for told in ('2026-12-17', None):                          # said on that evening: over
+        head, (first, second) = got[told]
+        assert '旧信号该离场了' not in head and '还拿着' in first and '12 月 17 日已卖出' in second and '现在才说' not in second
+
+
 def test_what_happened_while_the_page_was_not_updated_is_told_afterwards(page, monkeypatch):
     """12 runs in a row failed from 16 to 22 December. A position that ended on the first of six such evenings was
     on the last page as "still held" and never mentioned again; so was a signal that was not filled."""
@@ -250,6 +269,7 @@ def test_what_happened_while_the_page_was_not_updated_is_told_afterwards(page, m
     told = lambda last: [r['status'] for r in build_site.follow_up(f, tr, last)]
     assert told(days[-8]) == ['CLOSED', 'SKIPPED']             # no page since the day before: both are news
     assert told(days[-7]) == told(days[-2]) == told(None) == []            # already said that evening
+    assert build_site.follow_up(f, tr, days[-8])[0]['unsaid'] is True
     tr.attrs['audit']['reason'] = 'ESTIMATED_ENTRY_BAR'
     assert told(days[-8]) == ['CLOSED']                        # lost_signals() says that one
     seen = []
