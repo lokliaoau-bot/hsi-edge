@@ -274,3 +274,10 @@ def test_one_stock_cannot_be_recorded_twice_on_a_side(tmp_path):
             with pytest.raises(ValueError, match='duplicate journal candidate'):
                 journal.append(data_, folder, now=pd.Timestamp(day['built_utc']).to_pydatetime())
             assert not (folder / 'signals.csv').exists()
+
+
+def test_the_plain_sentence_names_the_right_comparison():
+    says = lambda all_, gap: verdict({'all': all_, 'signal_minus_random': gap})['plain']
+    assert says(stat(t=-3.), stat(mean=-.1, t=-2.5)).endswith('照着做过 100 次，每 100 次约有 30 次赚钱。要是每次最多准备亏 1,000 港元，算上手续费平均每次亏 200 港元，还不如随便挑日子进场。')
+    assert says(stat(t=-3.), stat(mean=-.1)).endswith('平均每次亏 200 港元，和随便挑日子进场没有可靠差别。')
+    assert '平均每次赚 200 港元' in says(stat(mean=.2, t=3.), stat(mean=.1, t=3.)) and '也比随便挑日子进场好' in says(stat(mean=.2, t=3.), stat(mean=.1, t=3.))

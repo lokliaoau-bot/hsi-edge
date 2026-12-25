@@ -230,6 +230,18 @@ def test_past_trades_of_a_stock_are_counted_and_listed_newest_first(live, phone,
     assert '25%' in own and '−200' in own and (f'只有 {n} 笔（少于 30 笔）' in own) == (n < 30)
 
 
+def test_orders_that_led_to_no_trade_are_listed_with_their_reason(live, phone):
+    live['stocks']['0700.HK']['bt']['h20_r3'].update(trades=[], metrics=dict(trades=0, win_rate=None, mean_r=None, small_sample=True), audit=[
+        dict(signal='2026-12-01', status='SKIPPED', reason='OVERLAP'), dict(signal='2026-12-02', status='UNRESOLVED', reason='END_OF_DATA'), dict(signal=DAY, status='PENDING', reason='AWAITING_NEXT_SESSION')])
+    look = f"go('#stock-0700');go('#research');return[seen('stockBt'),{cells('stockBt')},withClass('stockBt','tile').map(t=>[t.kids[0].seen,t.kids[0].className])]"
+    text, rows, tiles = phone(live, look)
+    assert '腾讯控股 的战绩' in text and '跳过 / 未了结 / 待执行（3）' in text and tiles == [['0', ''], ['—', ''], ['—', '']]
+    assert rows == [['2026-12-01', '跳过', '已有持仓，跳过'], ['2026-12-02', '未了结', '还在持仓中（未平仓）'], [DAY, '待执行', '等下一个交易日开盘']]
+    for mean, shown in ((.35, ['+350', 'up']), (-.35, ['−350', 'down'])):
+        live['stocks']['0700.HK']['bt']['h20_r3']['metrics'].update(trades=40, win_rate=.4, mean_r=mean)
+        assert phone(live, look)[2] == [['40', ''], ['40%', ''], shown]
+
+
 def test_raw_records_are_newest_first(live, phone):
     live['stocks']['0700.HK']['signals'] = [dict(date='2026-12-21', side='SHORT', state='WATCH', score=65, stop=105., target=85., gates='quiet; trend'),
                                             dict(date=DAY, side='LONG', state='READY', score=100, stop=95., target=115., gates='')]
@@ -281,9 +293,11 @@ def test_each_outcome_of_the_exit_experiment_has_its_own_words(live, phone, chan
 def test_the_quality_table_tells_what_was_not_checked(live, phone):
     text = phone(live, "return seen('quality')")
     assert '快到的半日市' in text and '2026-12-24、2026-12-31' in text and '恒安国际 1044.HK：近 61 个交易日缺 1 天行情' in text and '所有股票都检查成功' not in text
+    assert '价格口径synthetic' in text.replace('\n', '')
+    live['meta']['basis'] = 'dividend_adjusted_v1'
     live['quality'].update(errors={}, upcoming_half_days=[])
     text = phone(live, "return seen('quality')")
-    assert '快到的半日市' not in text and '所有股票都检查成功' in text and '这次没法检查' not in text
+    assert '价格口径分红复权' in text.replace('\n', '') and '快到的半日市' not in text and '所有股票都检查成功' in text and '这次没法检查' not in text
 
 
 def test_the_ladder_marks_the_price_between_stop_and_target(live, phone):
@@ -323,6 +337,7 @@ def test_colours_agree_with_signs_and_words_everywhere(live, phone):
     """Green is a rise, a gain or a buy; red is a fall, a loss or a sale. Checked on every tab and every stock page."""
     live['stocks']['0700.HK']['follow'] = [dict(HELD, side='LONG'), dict(HELD, side='SHORT', ret=-.03)]
     live['stocks']['0700.HK']['bt']['h20_r3'].update(trades=trades(9))
+    live['prereg']['h07']['runs'][0]['variants'][1]['own']['mean'] = .12                    # invented: all real ones are losses
     got = phone(live, """const out=[],look=()=>out.push(...document.body.all(e=>/^(up|down)$|(^| )(up|down)( |$)/.test(e.className)).map(e=>[e.classList.contains('up'),e.textContent.trim()]));
         S.all=true;list();for(const v of['radar','sector','research','about','stock-0700','stock-9988','stock-1088']){go('#'+v);look()}return out""")
     good, bad = ('+', '赚', '买入', '▲', '及格', '过关'), ('−', '-', '亏', '卖出', '做空', '▼', '不及格', '没过关')
@@ -334,6 +349,7 @@ def test_colours_agree_with_signs_and_words_everywhere(live, phone):
 def test_a_stock_outside_the_index_is_said_to_be_outside(live, phone):
     text, cards = phone(live, "go('#stock-1234');return[seen('stockHead')+seen('setup'),['chartCard','sizer','history','sigCard'].map(id=>$(id).style.display)]")
     assert text.split() == ['没有这只股票的数据。只收录恒生指数的', '95', '只成分股。'] and cards == ['none'] * 4
+    assert phone(live, "go('#stock-1044');return seen('stockHead')").strip() == '恒安国际这次没法检查：近 61 个交易日缺 1 天行情'
     text, cards = phone(live, "go('#stock-1044');go('#stock-0700');return[seen('stockHead'),['chartCard','sizer','history','sigCard'].map(id=>$(id).style.display)]")
     assert '腾讯控股' in text and cards == [''] * 4
 

@@ -98,7 +98,7 @@ def test_every_page_renders_without_holes(demo, live, phone, now):
     for payload in (demo, live):
         for name, text in phone(payload, EVERYTHING, now=now).items():
             assert len(text) > 20, name
-            hole = re.search(r'undefined|NaN|null|\[object|Infinity', text)
+            hole = re.search(r'undefined|NaN|null|\[object|Infinity|显示不出来', text)     # the last: a part that stopped with an error
             assert not hole, (name, text[max(0, hole.start() - 60):hole.end() + 20])
 
 
