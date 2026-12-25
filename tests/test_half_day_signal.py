@@ -145,3 +145,29 @@ def test_it_is_followed_through_a_suspension_and_beside_a_new_signal(page, phone
     now['rank'].insert(0, dict(row(page(DAY)), kept=False))                 # the same side is there again
     text = phone(now, "go('#stock-0066');return seen('setup')", now=f'{end.date()}T12:00:00Z')
     assert '规则 5 月 29 日开盘已经买了' in text and '。现在才买，结果会不一样。' in text and '战绩按那次算' not in text
+
+
+@pytest.mark.parametrize('away', [0, 6])
+def test_its_time_exit_is_still_told_afterwards(page, away):
+    """Codex, PR #40: the journal was read back for the days of a position only, so the exit was gone the day after it."""
+    at = prices('^HSI').index
+    first = at.get_loc(DAY) + 1
+    last = first + 19                                                      # the 20th session
+    page(DAY, record=True)
+
+    def quiet(b):                                                          # neither the stop nor the target is touched
+        b['volume'] = b.volume.astype(float)
+        level = b.close[DAY] * 1.001
+        b.loc[b.index.isin(at[first:]), ['open', 'high', 'low', 'close']] = [level, level * 1.002, level * .998, level]
+        closed = b.index.isin(at[last:last + away])                        # suspended from its last day on: out at the next opening
+        b.loc[closed, ['open', 'high', 'low', 'close']], b.loc[closed, 'volume'] = level, 0
+        return b
+
+    def told(payload):
+        rows = {**payload['left_out'], **{t: s['follow'] for t, s in payload['stocks'].items()}}['0066.HK']
+        return [x for x in rows if x['signal_date'] == '2026-05-28']
+    for later in (0, 1, 2):
+        end = at[last + away + later]
+        got, = told(page(end, gone=[DAY], change=quiet))
+        real, = told(page(end, change=quiet))
+        assert got == dict(real, kept=True) and (got['status'], got['exit_date']) == ('CLOSED', str(at[last + away].date())), later

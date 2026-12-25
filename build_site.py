@@ -452,8 +452,11 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
     simple = lambda name: unicodedata.normalize('NFKC', name).translate(SIMPLIFIED)
     rank = scan.ranking.copy()
     since = day(sessions(scan.date - pd.Timedelta(60, 'D'), scan.date)[-(PLAN_DAYS + 1)])            # a signal is held for PLAN_DAYS at most
-    announced = journal.announced(JOURNAL_DIR, since) if mode == 'live' else []
-    kept = kept_signals(scan, announced)
+    # Longer for the restored ones: a suspension can put the exit off, and the page tells it afterwards. Not for ever: a missing
+    # day in the position would hide all later ones, as in simulate(). It also leaves the stock out for 61 sessions; 20 + 61 are 120 days.
+    shown = journal.announced(JOURNAL_DIR, day(scan.date - pd.Timedelta(120, 'D'))) if mode == 'live' else []
+    kept = kept_signals(scan, shown)
+    announced = [r for r in shown if r['data_date'] >= since]
     rows = []
     for r in rank.itertuples():
         still = r.ticker in kept and (day(scan.date), r.side) in kept[r.ticker][1]
