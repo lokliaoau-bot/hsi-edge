@@ -133,7 +133,7 @@ def dividend_since(f: pd.DataFrame, date) -> dict:
     return dict(paid=num(paid)) if paid > .0005 else {}     # less is the rounding of a price to four decimals
 
 
-def follow_up(f: pd.DataFrame, tr: pd.DataFrame, told=None) -> list[dict]:
+def follow_up(f: pd.DataFrame, tr: pd.DataFrame, told=None, today=None) -> list[dict]:
     """What the rule did with earlier signals: still held, finished within RECENT sessions, or not filled today.
 
     Read from the same simulate() result as the track record, so "when to sell" on the phone cannot differ
@@ -143,13 +143,13 @@ def follow_up(f: pd.DataFrame, tr: pd.DataFrame, told=None) -> list[dict]:
     told: the last session before today that had a page. What ended or was skipped after it has not been said yet.
     unsaid: the page has to announce this exit: every one of today, and an earlier one that no page has told although one
     showed the signal. unseen: by the record no page showed the signal. The record can miss a page, so today's exit is
-    announced all the same, with a word for those who never bought."""
+    announced all the same, with a word for those who never bought. today: the date of the page, when `f` ends before it."""
     slip, last = COSTS['slippage_bps'] / 10000, f.index[-1]
     unsaid = f.index[f.index > pd.Timestamp(told)][-PLAN_DAYS:] if told else f.index[-1:]
     recent = min([f.index[-RECENT:][0], *unsaid[:1]])
     quote = lambda price, side: num(price / (1 + side * slip), 3)
     sign = lambda side: 1 if side == 'LONG' else -1
-    ends = lambda date, signal: dict(exit_date=day(date), **(dict(unsaid=bool(date > pd.Timestamp(told) and (date == last or signal <= pd.Timestamp(told))), **(dict(unseen=True) if signal > pd.Timestamp(told) else {})) if told else {}))
+    ends = lambda date, signal: dict(exit_date=day(date), **(dict(unsaid=bool(date > pd.Timestamp(told) and (date == (today or last) or signal <= pd.Timestamp(told))), **(dict(unseen=True) if signal > pd.Timestamp(told) else {})) if told else {}))
     rows = [dict(status='CLOSED', side=r.side, signal_date=day(r.signal_date), entry_date=day(r.entry_date),
                  entry=quote(r.entry, sign(r.side)), **ends(r.exit_date, r.signal_date), exit=quote(r.exit, -sign(r.side)),
                  reason=exit_reason(f, r), ret=num(r.net_return), **dividend_since(f, r.signal_date))
@@ -180,7 +180,7 @@ def left_out_follow(features: dict, date, told=None, split=()) -> dict:
     `until`: the last confirmed day, when today's price of the stock could not be confirmed. `today`: how many sessions the
     position would be old by now; the rule cannot still hold it long after its limit. `split`: the prices are from before one."""
     cfg = replace(Config(), reward_r=PLAN_REWARD)
-    rows = {t: follow_up(f, simulate(f, signals(f), cfg, PLAN_DAYS, **COSTS), told) for t, f in features.items()}
+    rows = {t: follow_up(f, simulate(f, signals(f), cfg, PLAN_DAYS, **COSTS), told, date) for t, f in features.items()}
     for t, f in features.items():
         if f.index[-1] < date:
             more = dict(until=day(f.index[-1]), **(dict(split=True) if t in split else {}))

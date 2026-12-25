@@ -279,7 +279,7 @@ def test_an_exit_is_not_announced_for_a_signal_that_no_page_showed(live, phone, 
     # Two days later the stock has no price: what was said on its last evening is not news again.
     told = lambda day: build_site.left_out_follow({'0700.HK': f.assign(est_bar=False)}, pd.Timestamp('2026-12-28'), day)
     monkeypatch.setattr(build_site, 'signals', lambda f: sig)
-    assert [told(day)['0700.HK'][0]['unsaid'] for day in ('2026-12-23', '2026-12-22')] == [False, True]
+    assert [told(day)['0700.HK'][0]['unsaid'] for day in ('2026-12-23', '2026-12-22', '2026-12-15')] == [False, True, False]     # the last: no page had the signal
 
 
 def test_what_happened_while_the_page_was_not_updated_is_told_afterwards(page, monkeypatch):
