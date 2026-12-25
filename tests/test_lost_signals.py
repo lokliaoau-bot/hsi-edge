@@ -257,7 +257,7 @@ def test_an_exit_of_an_evening_without_a_page_is_announced_first(live, phone):  
         assert '旧信号该离场了' not in head and '还拿着' in first and '12 月 17 日已卖出' in second and '现在才说' not in second
 
 
-def test_an_exit_is_not_announced_for_a_signal_that_no_page_showed(live, phone):  # noqa: F811
+def test_an_exit_is_not_announced_for_a_signal_that_no_page_showed(live, phone, monkeypatch):  # noqa: F811
     """Signal, purchase and stop all fell between two pages: "it is time to sell" went to a reader who was never told to buy."""
     f = pd.DataFrame({'open': 100., 'high': 101., 'low': 99., 'close': 100., 'volume': 1e6, 'open_unknown': False}, index=sessions('2026-11-02', '2026-12-23'))
     f.loc['2026-12-21', 'low'] = 94.
@@ -271,10 +271,15 @@ def test_an_exit_is_not_announced_for_a_signal_that_no_page_showed(live, phone):
             assert (rows[0].get('unsaid', False), '旧信号该离场了' in head, '现在才说' in row) == (announced,) * 3
             assert announced or title in row
     f.loc['2026-12-21':, ['low', 'open_unknown']] = [[99., False], [99., False], [94., False]]     # the stop falls on the day of this page
-    for told, announced in (('2026-12-15', False), ('2026-12-16', True), (None, True)):
+    for told, unseen in (('2026-12-15', True), ('2026-12-16', False), (None, False)):
+        # The record can miss a page: its step failed that evening. A call to sell that is not needed does less harm than a missing one.
         live['stocks']['0700.HK']['follow'] = build_site.follow_up(f, build_site.simulate(f, sig, build_site.Config(), build_site.PLAN_DAYS, **build_site.COSTS), told)
         head, row = phone(live, "return[seen('headline'),seen('follow')]")
-        assert ('旧信号该离场了' in head, '该卖出了' in row, '12 月 23 日已卖出' in row, '现在才说' in row) == (announced, announced, not announced, False)
+        assert '旧信号该离场了' in head and '该卖出了' in row and '现在才说' not in row and ('你没有照着买入的话，不用理会' in row) == unseen
+    # Two days later the stock has no price: what was said on its last evening is not news again.
+    told = lambda day: build_site.left_out_follow({'0700.HK': f.assign(est_bar=False)}, pd.Timestamp('2026-12-28'), day)
+    monkeypatch.setattr(build_site, 'signals', lambda f: sig)
+    assert [told(day)['0700.HK'][0]['unsaid'] for day in ('2026-12-23', '2026-12-22')] == [False, True]
 
 
 def test_what_happened_while_the_page_was_not_updated_is_told_afterwards(page, monkeypatch):

@@ -265,11 +265,11 @@ rules:
   - id: DATA06
     name_zh: 拆股、合股、派送以后 Yahoo 还没调整历史价格时，这只股票不用
     evidence: E
-    formula: 官方日报的前收盘价在除权除息日会按比例调低。它和 Yahoo 前一天收盘价（按 Yahoo 自己记的分红换算以后）相差超过 5% → 当天不采用这只股票，算缺行情；手上的旧信号照旧显示到除权的前一天。最近 40 个交易日里，收盘价一天变动超过 15% 的那些天，也读那天的日报核对一次，因为 Yahoo 可能晚几天才调整；那天以后 Yahoo 又正常调整过别的拆股，先按那天的官方收盘价换算。以前的日报最多读 60 秒，读不完的不判断。读不到日报、前一天不是上一个交易日 → 不判断
+    formula: 官方日报的前收盘价在除权除息日会按比例调低。它和 Yahoo 前一天收盘价（按 Yahoo 自己记的分红换算以后）相差超过 5% → 当天不采用这只股票，算缺行情；手上的旧信号照旧显示到除权的前一天。最近 40 个交易日里，收盘价一天变动超过 15% 的那些天，也读那天的日报核对一次，因为 Yahoo 可能晚几天才调整；那天以后 Yahoo 又正常调整过别的拆股，先按那天的官方收盘价换算。以前的日报最多读 60 秒，读不完的不判断（半日市那天的日报一定读，分红要靠它）。查出的是以前某天的问题 → 同样不采用，但最新价格没有疑问，不算缺行情，不占“最多缺 2 只”的名额。手上的旧信号写明价格是拆股以前的，超过 20 个交易日就说该离场了。读不到日报、前一天不是上一个交易日 → 不判断
     params:
       MAX_UNEXPLAINED: {value: 0.05, source: const}
       JUMP: {value: 0.15, source: const}
       EARLIER: {value: 60, source: const}
     code: edge/scanner.py unadjusted_history() late_adjustment()
-    tests: [test_a_split_that_yahoo_has_not_applied_keeps_the_stock_out, test_dividends_do_not_look_like_a_split, test_a_split_that_yahoo_applies_days_late_keeps_the_stock_out_until_then, test_a_real_crash_is_no_split_even_when_a_split_follows, test_slow_reports_of_earlier_days_do_not_use_up_the_time_of_the_build]
-    known_issues: [2026-10-26 至 12-24 实测 4180 个股票日没有一次超过，最大 1.6%；那段时间没有拆股，所以还没有遇到过真的, 15%、40 天、60 秒是判断值；比 15% 小的送股晚调整两天以上仍然查不出；日报大约只保留两个月, 用美元派息的股票（例如 0005、9999、9901）Yahoo 没有把分红换算成港元，历史价格的分红调整偏小，这一条不处理]
+    tests: [test_a_split_that_yahoo_has_not_applied_keeps_the_stock_out, test_dividends_do_not_look_like_a_split, test_a_split_that_yahoo_applies_days_late_keeps_the_stock_out_until_then, test_a_real_crash_is_no_split_even_when_a_split_follows, test_slow_reports_of_earlier_days_do_not_use_up_the_time_of_the_build, test_a_late_split_makes_no_false_exit_when_today_is_missing_as_well, test_a_split_on_a_half_day_is_found_the_next_day, test_the_half_day_report_is_read_even_when_the_time_for_others_is_over, test_a_wrong_newest_close_is_not_called_a_split, test_a_position_from_before_a_late_split_says_that_its_prices_are_old]
+    known_issues: [2026-10-26 至 12-24 实测 4180 个股票日没有一次超过，最大 1.6%；那段时间没有拆股，所以还没有遇到过真的, 15%、40 天、60 秒是判断值；比 15% 小的送股晚调整两天以上仍然查不出；日报大约只保留两个月；除权当天、日报还没出来时查不出, 用美元派息的股票（例如 0005、9999、9901）Yahoo 没有把分红换算成港元，历史价格的分红调整偏小，这一条不处理]

@@ -141,14 +141,15 @@ def follow_up(f: pd.DataFrame, tr: pd.DataFrame, told=None) -> list[dict]:
     close_only: days of an open position of which only the close is known. Yahoo drops the range of a half-day
     overnight, so a stop that was touched, and that the page announced that evening, is no longer seen.
     told: the last session before today that had a page. What ended or was skipped after it has not been said yet.
-    unsaid: the page has to announce this exit. False when it was said on its evening, or when no page has shown its signal:
-    nobody was told to buy, so nobody has to be told to sell. Without `told` the page announces the exits of its data date."""
+    unsaid: the page has to announce this exit: every one of today, and an earlier one that no page has told although one
+    showed the signal. unseen: by the record no page showed the signal. The record can miss a page, so today's exit is
+    announced all the same, with a word for those who never bought."""
     slip, last = COSTS['slippage_bps'] / 10000, f.index[-1]
     unsaid = f.index[f.index > pd.Timestamp(told)][-PLAN_DAYS:] if told else f.index[-1:]
     recent = min([f.index[-RECENT:][0], *unsaid[:1]])
     quote = lambda price, side: num(price / (1 + side * slip), 3)
     sign = lambda side: 1 if side == 'LONG' else -1
-    ends = lambda date, signal: dict(exit_date=day(date), **(dict(unsaid=bool(signal <= pd.Timestamp(told) < date)) if told else {}))
+    ends = lambda date, signal: dict(exit_date=day(date), **(dict(unsaid=bool(date > pd.Timestamp(told) and (date == last or signal <= pd.Timestamp(told))), **(dict(unseen=True) if signal > pd.Timestamp(told) else {})) if told else {}))
     rows = [dict(status='CLOSED', side=r.side, signal_date=day(r.signal_date), entry_date=day(r.entry_date),
                  entry=quote(r.entry, sign(r.side)), **ends(r.exit_date, r.signal_date), exit=quote(r.exit, -sign(r.side)),
                  reason=exit_reason(f, r), ret=num(r.net_return), **dividend_since(f, r.signal_date))
@@ -174,13 +175,18 @@ def follow_up(f: pd.DataFrame, tr: pd.DataFrame, told=None) -> list[dict]:
     return rows
 
 
-def left_out_follow(features: dict, date, told=None) -> dict:
+def left_out_follow(features: dict, date, told=None, split=()) -> dict:
     """follow_up() for stocks that today's scan leaves out: a position does not end because its stock did not trade.
-    `until`: the last confirmed day, when today's price of the stock could not be confirmed."""
+    `until`: the last confirmed day, when today's price of the stock could not be confirmed. `today`: how many sessions the
+    position would be old by now; the rule cannot still hold it long after its limit. `split`: the prices are from before one."""
     cfg = replace(Config(), reward_r=PLAN_REWARD)
     rows = {t: follow_up(f, simulate(f, signals(f), cfg, PLAN_DAYS, **COSTS), told) for t, f in features.items()}
-    late = {t: dict(until=day(f.index[-1])) for t, f in features.items() if f.index[-1] < date}
-    return {t: [dict(x, **late.get(t, {})) for x in r] for t, r in rows.items() if r}
+    for t, f in features.items():
+        if f.index[-1] < date:
+            more = dict(until=day(f.index[-1]), **(dict(split=True) if t in split else {}))
+            rows[t] = [dict(x, **more, today=len(sessions(x['entry_date'], date))) for x in rows[t]]
+            rows[t] = [x for x in rows[t] if x['status'] != 'HELD' or x['today'] <= PLAN_DAYS + RECENT]
+    return {t: r for t, r in rows.items() if r}
 
 
 def lost_signals(scan, announced: list[dict]) -> dict:
@@ -429,7 +435,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
         rank=rows,
         sectors=[{k: (num(v) if isinstance(v, float) else v) for k, v in rec.items()} for rec in scan.sectors.to_dict('records')],
         stocks={t: stock_payload(f, scan.signals[t], told, {key: done[t] for key, done in runs.items()}) for t, f in scan.features.items()},
-        left_out=left_out_follow(scan.left_out, scan.date, told),
+        left_out=left_out_follow(scan.left_out, scan.date, told, scan.split),
         research=research, prereg=dict(h07=h07_runs(), ranking=ranking_runs()), caveats=CAVEATS, gates_zh=GATES_ZH)
     since = day(sessions(scan.date - pd.Timedelta(60, 'D'), scan.date)[-(PLAN_DAYS + 1)])            # a signal is held for PLAN_DAYS at most
     if mode == 'live' and (announced := journal.announced(JOURNAL_DIR, since)):

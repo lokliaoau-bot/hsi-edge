@@ -25,6 +25,7 @@ class Scan:
     official:dict=field(default_factory=dict)  # latest bars against HKEX's daily report: checked, close_only, unread, filled
     bar_repairs:dict=field(default_factory=dict)  # stock -> what HKEX's report completed in the latest bar (edge/data.py _official_bars)
     left_out:dict=field(default_factory=dict)  # features of stocks with a reason in errors: not scanned, but a position in them stays open
+    split:list=field(default_factory=list)   # of those, the ones known only up to a split or bonus that Yahoo has not applied
 
     @property
     def source(self):
@@ -89,9 +90,9 @@ MAX_UNEXPLAINED=.05  # largest real one on 4,180 stock-days: 1.6%, a dividend in
 def late_adjustment(bars, ticker, date, report):
     """unadjusted_history() of `date`, today, and of every jump in the last 40 sessions: why, and the rows before that day.
     Yahoo can need more than a day, and the report of the next day no longer shows a split. `report(day)`: its quotes."""
-    jumps=bars.index[bars.close.pct_change().abs().gt(JUMP)&(bars.volume>0)].intersection(bars.index[-41:])
+    jumps=bars.index[bars.close.pct_change().abs().gt(JUMP)].intersection(bars.index[-41:])
     for d in [*bars.index[-1:].intersection([date]),*jumps.difference([date])]:
-        problem=unadjusted_history(bars.loc[:d],report(d),ticker)
+        problem=unadjusted_history(bars.loc[:d],report(d),ticker,earlier=d!=date)
         if problem: return problem,bars.loc[:d].iloc[:-1]
     return None,bars
 
@@ -106,7 +107,7 @@ def without_a_trade(bars, quote):
     return bars
 
 
-def unadjusted_history(bars, quotes, ticker):
+def unadjusted_history(bars, quotes, ticker, earlier=False):
     """Why the history before the latest bar is on another basis: a split, bonus or special dividend Yahoo has not
     applied yet. HKEX's report lowers the previous close for it on the first day; Yahoo's own close must then have
     been adjusted by about as much. None when that holds, or when the report cannot tell."""
@@ -115,7 +116,7 @@ def unadjusted_history(bars, quotes, ticker):
     if bars.index[-2]!=sessions(day-pd.Timedelta(days=20),day)[-2]: return None
     factor=bars.close/bars.close_raw; before=bars.close_raw.iloc[-2]
     known=before*factor.iloc[-2]/factor.iloc[-1]
-    split=quote['close']/bars.close_raw.iloc[-1] if quote.get('close') else 1.     # one after this day that Yahoo has applied to both
+    split=quote['close']/bars.close_raw.iloc[-1] if earlier and quote.get('close') else 1.     # one after that day that Yahoo has applied to both
     if abs(split-1)<=MAX_UNEXPLAINED: split=1.
     if abs(quote['previous']/split/known-1)<=MAX_UNEXPLAINED: return None
     return (f'{day.date()} 官方的前收盘价是 {quote["previous"]:,.10g}，Yahoo 前一天收盘 {before:,.6g}，差得太多：'
@@ -135,7 +136,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
             if day==date: return quotes
             if before and day not in earlier:     # for a dividend right after a half-day, and for a jump (late_adjustment)
                 start=time.monotonic()
-                try: earlier[day]=stock_quotes(day,[int(c) for c in u.code]) if patience[0]>0 else {}
+                try: earlier[day]=stock_quotes(day,[int(c) for c in u.code]) if patience[0]>0 or day in half_days() else {}
                 except ReportUnavailable: earlier[day]={}
                 patience[0]-=time.monotonic()-start
             return earlier[day] if before else {}
@@ -174,7 +175,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
     quotes,unread=official_quotes(date,float(bench.close.iloc[-1]),u) if default_loader and mode=='live' else ({},None)
     official=dict(checked=0,close_only=0,unread=unread) if default_loader and mode=='live' else {}
     report=(lambda day: official_day(day,before=True)) if default_loader and mode=='live' else lambda day: {}
-    bar_repairs={}; fs={}; ss={}; errors={}; stale=[]; failed=[]; rows=[]; no_volume=[]; left_out={}; full_day=date not in half_days()
+    bar_repairs={}; fs={}; ss={}; errors={}; stale=[]; split=[]; failed=[]; rows=[]; no_volume=[]; left_out={}; full_day=date not in half_days()
     for i,t in enumerate(selected):
         try:
             # Missing data and ordinary exclusions are different release conditions.
@@ -189,7 +190,9 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
                 errors[t]=str(e) or type(e).__name__
                 (no_volume if isinstance(e,Suspended) else stale).append(t)
                 known=getattr(e,'bars',None)      # a position in it is still open: follow it as far as it is known
-                if known is not None: known=late_adjustment(known,t,date,report)[1]
+                if known is not None:
+                    problem,known=late_adjustment(known,t,date,report)
+                    if problem: split.append(t)
                 if known is not None and len(known): left_out[t]=features_from_closes(known,benchmark_closes,cfg)
                 continue
             if not bars.index.isin(sessions(bars.index[0],date)).all():
@@ -200,13 +203,15 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
             if bars.volume.iloc[-1]<=0 and (full_day or quote.iloc[-1]==quote.shift().iloc[-1]):
                 no_volume.append(t)           # before the repair estimates one; a half-day never has volume
             problem,known=late_adjustment(bars,t,date,report)
-            if not problem and not repaired:                  # a repaired bar proves nothing
+            today=not problem or len(known)==len(bars)-1      # an earlier split says nothing against the newest price
+            if problem: split.append(t)
+            elif not repaired:                                # a repaired bar proves nothing
                 problem=check_official(t,bars,quotes,official); known=bars.iloc[:-1]
             if problem:                       # a position is still open: follow it up to the last confirmed day
                 errors[t]=problem
                 if len(known): left_out[t]=features_from_closes(known,benchmark_closes,cfg)
                 # Only a half-day placeholder that repeats the previous close has its own gate (no_volume).
-                if full_day or t not in no_volume: stale.append(t)
+                if today and (full_day or t not in no_volume): stale.append(t)
                 continue
             f=features_from_closes(bars,benchmark_closes,cfg)
             if f.empty:
@@ -234,4 +239,4 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
     if bar_repairs: official['filled']=len(bar_repairs)
     rank=pd.DataFrame(rows) if rows else pd.DataFrame(columns=['ticker','date','side','score','state','close','catalyst','failed_gates'])
     rank=rank.merge(u,on='ticker').assign(data_mode=mode,short_availability='UNVERIFIED').sort_values(['score','ticker','side'],ascending=[False,True,True]).reset_index(drop=True)
-    return Scan(mode,date,selected,fs,ss,errors,rank,sector_context(fs,u,date),stale,failed,repairs,no_volume,official,bar_repairs,left_out)
+    return Scan(mode,date,selected,fs,ss,errors,rank,sector_context(fs,u,date),stale,failed,repairs,no_volume,official,bar_repairs,left_out,split)
