@@ -40,7 +40,7 @@ def page(check):
     assert done.returncode == 0, done.stderr
 
 
-TESTED = "{mode:'demo',exploratory:false,metrics:{trades:1,skipped:0,unresolved:0,win_rate:1,mean_r:2.5},trades:[],audit:[]}"
+TESTED = "{mode:'demo',exploratory:false,metrics:{trades:1,skipped:0,unresolved:0,pending:4,win_rate:1,mean_r:2.5},trades:[],audit:[]}"
 
 
 def test_an_empty_cost_is_not_a_cost_of_zero():
@@ -99,3 +99,8 @@ def test_a_ready_stock_never_stands_without_the_losing_record():
     for said in ('不是买卖建议', '不是 J Law 的规则', '过去是亏钱的', '做多的成绩会偏好看，做空的会偏难看', '价格已按分红复权'):
         assert said in text, said
     assert '未处理完整公司行动' not in text and 'v0.2' not in text and '数据失败' not in HTML     # a suspended stock is no failure
+
+
+def test_a_signal_of_the_last_day_is_counted_too():
+    """A stock that is READY today showed only zeros above a table with one row."""
+    page(f"""reply=()=>json(200,{TESTED});await bt();assert.match($('btmetrics').textContent,/等开盘进场 4/)""")
