@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 import build_site
-from edge import data, scanner
+from edge import data, hkex, scanner
 from edge.hkex import ReportUnavailable, _parse_quotes, disagreement, stock_quotes
 from test_phone_page import demo, live, phone  # noqa: F401  (fixtures)
 
@@ -87,6 +87,40 @@ def test_the_download_stops_after_the_last_stock_wanted(monkeypatch):
     assert len(sent) * 4096 < len(body) * .4
     for last in range(9000, 9040):                             # wherever a 4 KB piece happens to end
         assert last in stock_quotes(DAY, [700, last])
+
+
+@pytest.mark.parametrize('junk', ['<' * 100_000, '1 x' + ' ' * 30_000 + 'y', '1 x' + ' HKD' * 25_000, '1 ' + 'x' * 100_000])
+def test_a_broken_report_is_refused_quickly(junk):
+    import time
+    start = time.monotonic()
+    assert _parse_quotes(REPORT[:REPORT.index('PRV.CLO./') + 9] + '\n' + junk + '\n', DAY, [1]) == {}
+    assert time.monotonic() - start < 1
+
+
+def test_a_server_that_trickles_does_not_stop_the_scan(monkeypatch):
+    """No single wait is long, so the timeouts of `requests` never fire: the try as a whole must end."""
+    import time
+
+    import requests
+    asked = []
+
+    class Response:
+        status_code = 200
+        def __enter__(self): return self
+        def __exit__(self, *_): pass
+        def raise_for_status(self): pass
+        def iter_content(self, chunk_size):
+            asked.append(1)
+            for _ in range(60):
+                time.sleep(.05)
+                yield b'x'
+    monkeypatch.setattr(requests, 'get', lambda *a, **kw: Response())
+    monkeypatch.setattr(hkex, 'LIMIT', .2, raising=False)
+    monkeypatch.setattr(hkex, 'PAUSE', 0)
+    start = time.monotonic()
+    with pytest.raises(ReportUnavailable, match='还没下载完'):
+        hkex.hsi_close(DAY)
+    assert time.monotonic() - start < 5 and len(asked) == hkex.TRIES      # asked again, like after a dropped connection
 
 
 @pytest.mark.parametrize('change, wrong', [

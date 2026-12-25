@@ -29,14 +29,14 @@ jobs:
     outputs:
       overdue: ${{ steps.overdue.outputs.overdue }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
       - name: 读取前瞻记录（只读，用来在手机版显示记录了多少天）
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
         continue-on-error: true
         with:
           ref: journal
           path: journal
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with:
           python-version: "3.13"
           cache: pip
@@ -50,10 +50,10 @@ jobs:
         id: overdue
         if: failure() && github.event_name != 'push'
         run: python -m edge.journal overdue journal >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa  # v3.0.1
         with:
           path: site
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: journal-input
           path: build/journal_input.json
@@ -70,7 +70,7 @@ jobs:
       url: ${{ steps.pages.outputs.page_url }}
     steps:
       - id: pages
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e  # v4.0.5
   journal:
     # 前瞻记录：把今天的候选追加到 journal 分支。同一交易日只记第一次，旧记录永远不改。
     # 只有这一步能写仓库，而且只写 journal 分支；生成网页的那一步是只读的。
@@ -80,17 +80,17 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
         with:
           ref: journal
           path: journal
           fetch-depth: 0             # 最后一步要核对全部提交历史
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           name: journal-input
           path: build
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with:
           python-version: "3.13"
       - name: 追加今天的候选（只用 Python 标准库）
@@ -106,6 +106,15 @@ jobs:
           git push origin HEAD:journal
       - name: 核对全部旧记录有没有被改过（今天的已经记好，这里不过只是让人知道）
         run: python -m edge.journal verify journal
+      - name: 备份前瞻记录和研究记录（核对通过才备份；恢复方法见 docs/RUNBOOK.md）
+        working-directory: journal
+        run: git bundle create ../build/records.bundle origin/journal origin/research-ledger
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        continue-on-error: true         # 明天的备份包含今天的全部内容，偶尔传不上去不用提醒
+        with:
+          name: records-backup
+          path: build/records.bundle
+          retention-days: 90
   alert:
     # 出问题时开一个 Issue 指派给仓库主人（被指派的人会收到 GitHub 通知），最多每天提醒一次；恢复后自动关闭。
     # 12 月 16–22 日连续 12 次失败，只在 Actions 页面留下红叉，没有人知道。
@@ -135,7 +144,7 @@ jobs:
             text=""
           fi
           found=$(gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D" \
-            --jq 'map(select(.title == env.TITLE)) | .[0] // empty | "\(.number) \(.updated_at)"')
+            --jq 'map(select(.title == env.TITLE)) | .[0] // empty | "\(.number) \(.created_at)"')
           number=${found% *}
           if [ -z "$text" ]; then
             if [ -n "$number" ]; then gh issue close "$number" --comment "已经恢复正常：$RUN"; fi
@@ -145,9 +154,13 @@ jobs:
 
           原因写在这次运行的页面上：$RUN
 
-          下一个时段会自动再试。想马上再试：Actions → 上线手机版 → Run workflow。恢复以后这条提醒会自动关闭。"
+          下一个时段会自动再试。想马上再试：Actions → 上线手机版 → Run workflow。恢复以后这条提醒会自动关闭。
+          其他情况怎么办、怎么回到上一版：$GITHUB_SERVER_URL/$GH_REPO/blob/main/docs/RUNBOOK.md"
           if [ -z "$number" ]; then
             gh issue create --title "$TITLE" --assignee "$OWNER" --body "$body"
-          elif [[ "${found#* }" < "$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)" ]]; then
-            gh issue comment "$number" --body "$body"
+          elif day=$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ); [[ "${found#* }" < "$day" ]]; then
+            # 只看自己上次提醒的时间：Issue 是公开的，别人留言不能让提醒停下来
+            own=$(gh api "repos/$GH_REPO/issues/$number/comments?since=$day&per_page=100" \
+              --jq 'map(select(.user.login == "github-actions[bot]")) | length')
+            if [ "$own" = 0 ]; then gh issue comment "$number" --body "$body"; fi
           fi

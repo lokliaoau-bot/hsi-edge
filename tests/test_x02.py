@@ -45,7 +45,8 @@ def test_the_file_as_published():
 
 @pytest.mark.parametrize('text,why', [
     (HEAD + ROWS.replace('18/12', '11/12', 1), '日期'), (HEAD + ROWS + ROWS, '两次'), (HEAD + ROWS.replace(',0,0', ',0,-5'), '无效'),
-    (HEAD + ROWS.replace(',0,0', ',0'), '缺栏'), (ROWS, '表头'), ('<html>Not found</html>', '表头'), (HEAD, '没有数据'), ('', '表头')])
+    (HEAD + ROWS.replace(',0,0', ',0'), '缺栏'), (ROWS, '表头'), ('<html>Not found</html>', '表头'), (HEAD, '没有数据'), ('', '表头'),
+    (HEAD + ROWS.replace(',0,0', ',0,2²'), '无效'), ('<html lang="' + 'x' * 140_000, '不是 CSV')])      # both used to stop the whole study
 def test_a_file_that_does_not_fit_is_refused_whole(text, why):
     with pytest.raises(sfc.BadFile, match=why):
         sfc.parse(text, '2026-12-18')

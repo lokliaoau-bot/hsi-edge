@@ -36,7 +36,10 @@ def reporting_days(end) -> pd.DatetimeIndex:
 def parse(text: str, day) -> pd.Series:
     """Short position in HK$ by Yahoo ticker. A stock that is not listed is unknown, not zero."""
     day = pd.Timestamp(day)
-    rows = [r for r in csv.reader(io.StringIO(text.lstrip('\ufeff'))) if any(cell.strip() for cell in r)]
+    try:
+        rows = [r for r in csv.reader(io.StringIO(text.lstrip('\ufeff'))) if any(cell.strip() for cell in r)]
+    except csv.Error as e:
+        raise BadFile(f'{day.date()}：不是 CSV（{e}）') from e
     if not rows or [c.strip() for c in rows[0]] != COLUMNS:
         raise BadFile(f'{day.date()}：表头不对')
     out = {}
@@ -46,7 +49,7 @@ def parse(text: str, day) -> pd.Series:
         date, code, _, shares, value = (c.strip().replace(',', '') for c in r)
         if date != f'{day:%d/%m/%Y}':
             raise BadFile(f'{day.date()}：文件里的日期是 {date}')
-        if not (code.isdigit() and shares.isdigit() and value.isdigit()):
+        if not (code.isdecimal() and shares.isdigit() and value.isdecimal()):         # isdigit() is also true for ²
             raise BadFile(f'{day.date()}：代号或数字无效（{code}）')
         ticker = f'{int(code):04d}.HK'
         if ticker in out:

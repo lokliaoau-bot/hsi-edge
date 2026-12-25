@@ -56,6 +56,33 @@ def test_a_landed_push_is_recognised_even_if_the_next_read_fails(tmp_path, monke
     assert lost == ['reply', 'check'] and [r['run_id'] for r in led.rows()] == [rid]
 
 
+@pytest.mark.parametrize('outage', [2, 3])
+def test_a_short_outage_after_the_push_does_not_spend_the_locked_test(tmp_path, monkeypatch, outage):
+    """The reservation arrived, the reply did not, and the next `outage` reads fail too. Giving up at once would spend
+    the only locked test without reading a price; if the ledger stays away, the message must say what may have happened."""
+    _, work = make_remote(tmp_path)
+    led, real, failed = Ledger(work), ledger._git, []
+
+    def flaky(cwd, *args, check=True):
+        if args[0] == 'push' and not failed:
+            real(cwd, *args, check=False)
+            failed.append('push')
+            return SimpleNamespace(returncode=1, stdout='', stderr='connection reset')
+        if args[0] == 'fetch' and 0 < len(failed) <= outage:
+            failed.append('fetch')
+            return SimpleNamespace(returncode=128, stdout='', stderr='could not resolve host')
+        return real(cwd, *args, check=check)
+    monkeypatch.setattr(ledger, '_git', flaky)
+    monkeypatch.setattr(ledger, 'PAUSE', 0, raising=False)
+    if outage == 2:
+        rid = led.reserve('H07', 'test', META)
+        assert [r['run_id'] for r in led.rows()] == [rid]
+    else:
+        with pytest.raises(LedgerError, match='可能已经写进去'):
+            led.reserve('H07', 'test', META)
+        assert len(led.rows()) == 1
+
+
 def test_result_is_kept_when_the_ledger_cannot_be_reached(tmp_path, monkeypatch, capsys):
     _, work = make_remote(tmp_path)
     led = Ledger(work)

@@ -52,7 +52,7 @@ def _read(path: Path) -> list[dict]:
     if not path.exists():
         return []
     with path.open(newline='', encoding='utf-8') as fh:
-        return list(csv.DictReader(fh))
+        return list(csv.DictReader(fh, strict=True))       # an unclosed quote would swallow every later line
 
 
 def _append(path: Path, cols: list[str], rows: list[dict]) -> None:
@@ -62,6 +62,13 @@ def _append(path: Path, cols: list[str], rows: list[dict]) -> None:
         if new:
             w.writeheader()
         w.writerows({k: ('' if v is None else v) for k, v in r.items()} for r in rows)
+
+
+def _is_day(text: str) -> bool:
+    try:
+        return datetime.fromisoformat(text).date().isoformat() == text
+    except ValueError:
+        return False
 
 
 def problems(journal_dir) -> list[str]:
@@ -84,12 +91,18 @@ def problems(journal_dir) -> list[str]:
             found.append(f'{name}：表头和程序的字段不一致')
         if not data.endswith(b'\n'):
             found.append(f'{name}：最后一行不完整')
-        if any(None in r or None in r.values() for r in _read(path)):
-            found.append(f'{name}：有的行字段数不对')
+        try:
+            if any(None in r or None in r.values() for r in _read(path)):
+                found.append(f'{name}：有的行字段数不对')
+        except csv.Error:
+            found.append(f'{name}：引号不成对，读不出来')
     if found:
         return found                                        # the columns cannot be read by name
     signals = _read(d / 'signals.csv')
     all_runs = _read(d / 'runs.csv')
+    for name, rows in (('signals.csv', signals), ('runs.csv', all_runs)):
+        if not all(_is_day(r['data_date']) for r in rows):
+            found.append(f'{name}：有的日期不合法')              # the page build would stop at it
     if any(r['mode'] != 'live' for r in all_runs):
         found.append('runs.csv：有的运行不是使用真实行情')
     if any(r['status'] not in RUN_STATUSES for r in all_runs):
