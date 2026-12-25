@@ -44,7 +44,7 @@ Yahoo → 本机缓存（或在内存里补齐）→ 校验、复权 → 指标 
 | S-09 | P2 | 两个只追加的分支没有备份 | `deploy.yml` | ✅ 每天备份，留 90 天 |
 | S-10 | P2 | GitHub 上的 Claude 会读陌生人的留言 | `claude.yml` | ✅ |
 | S-11 | P2 | 没有回到上一版的说明 | `docs/RUNBOOK.md` | ✅ |
-| T-01–T-04 | P2 | 手机页、规则界线、记录去重、结论门槛的错误，测试发现不了 | `tests/` | ✅ 加 198 个 |
+| T-01–T-04 | P2 | 手机页、规则界线、记录去重、结论门槛的错误，测试发现不了 | `tests/` | ✅ |
 | Q-02、Q-04、Q-06、Q-08 | P3 | 页面句子会误导：t 值的对象、做空的假设、11 项条件其实 9 项起作用、逐年差别多是运气 | 手机页 | ✅ |
 | A-03、S-04、S-07、S-08、S-13、T-05 | P3 | 报错看不懂、坏文本处理慢、坏文件中断研究、别人留言会停掉提醒、旧界面对外监听、大字体溢出 | 多处 | ✅ |
 | Q-07 | P3 | 价格刚好等于界线时，后来的分红会让极少数信号变（合成 6/4,986） | `edge/strategy.py` | 📝 改了会动战绩 |
@@ -54,6 +54,29 @@ Yahoo → 本机缓存（或在内存里补齐）→ 校验、复权 → 指标 
 | R-02 | P3 | 如果 Yahoo 晚一天才记分红，而同一天有 3 只派息超过约 5%，整页会停更一次。不挡的话会出现假的大跌 | `edge/scanner.py` | 📝 宁可停更 |
 | A-06 | P3 | Yahoo 回答里没有复权价时，分红会悄悄不调整 | `edge/data.py` | 📝 没见过真的发生 |
 | A-07 | P3 | 5 次重试由全部股票共用，一只查不到的股票会用光 | `edge/scanner.py` | 📝 分开计会让断线时更差 |
+
+### P1 和 P2 的原因、修法和验收
+验收栏写的是对应的回归测试，全部通过。
+
+| 编号 | 根本原因 | 修法 | 副作用 | 验收 |
+| --- | --- | --- | --- | --- |
+| A-01 | 补最新一天时，把复权因子一律当成 1 | 用官方前收盘价判断分红属于哪一天 | 没有 | `test_a_dividend_around_the_empty_day_goes_where_it_belongs` |
+| C-01 | 拿来比较的半日市收盘价是竞价以前的价格 | 改用那天官方日报的收盘价 | 要多读一份日报；读不到时那只股票不用 | `test_a_small_dividend_right_after_a_half_day` |
+| S-12 | 仓库从来没有设过保护 | 你在 GitHub 上设规则 | 不能再直接推 `main` | 设好以后看 GitHub 显示“已保护” |
+| Q-05 / A-05 | 拆股、派送只靠 Yahoo 调整 | 和官方前收盘价差 5% 以上就不用 | 见 R-02 | `test_a_split_that_yahoo_has_not_applied_keeps_the_stock_out` |
+| A-02 | 缓存只看日期，不看当时是不是最终数据 | 和官方日报不同就重新下载 | 只影响电脑版，多下载一次 | `test_an_early_snapshot_is_read_again_once_the_report_disagrees` |
+| A-04 | 平的恒指价格也算一个交易日 | 没有成交量又重复旧收盘，就当缺一天，等官方确认 | 没有 | `test_a_row_that_repeats_the_last_close_is_a_missing_day_too` |
+| Q-01 | 复权会改掉以前的价格，页面没说 | 写明除过息、请核对券商止损 | 多一句话 | `test_an_open_position_says_that_a_dividend_moved_its_prices` |
+| Q-03 | 只说有偏差，没说方向 | 用 40 个模拟市场量出方向，写进说明 | 没有 | `test_the_direction_of_the_survivorship_bias_is_said` |
+| S-01 | Actions 用标签，标签可以指向别的代码 | 固定到提交 | 升级要手动改 | `test_actions_are_pinned_to_a_commit` |
+| S-02 | 依赖只锁版本，没锁内容 | 每个包带哈希 | 研究代码的指纹变了；没有已通过的方案，所以不受影响 | `test_every_installed_package_is_checked_against_a_hash` |
+| S-03 | 时限只管每次等待，不管总时间 | 每次读取最多 45 秒 | 很慢但正常的网络会当成读不到，再试两次 | `test_a_server_that_trickles_does_not_stop_the_scan` |
+| S-05 | 坏引号的错误没有接住 | 页面写明记录有问题，照常更新 | 没有 | `test_damage_is_reported_and_does_not_stop_the_page` |
+| S-06 | 推送后读不到结果就马上放弃 | 等一等，再读 | 断线时多等一会 | `test_a_short_outage_after_the_push_does_not_spend_the_locked_test` |
+| S-09 | 记录只存在于两个没有保护的分支 | 每天打包备份，留 90 天 | 没有 | `test_both_append_only_branches_can_be_restored_from_the_daily_backup` |
+| S-10 | 有写权限的任务会收到所有人的留言 | 只给它看仓库主人和已知机器人的 | 别人的留言它看不到 | `test_claude_with_write_access_never_reads_what_a_stranger_wrote` |
+| S-11 | 没有写过恢复步骤 | `docs/RUNBOOK.md`，步骤试过一遍 | 没有 | 审查员照着恢复了一份副本 |
+| T-01–T-04 | 有些测试怎么改程序都会过 | 换成检查行为的测试 | 测试多了 203 个，时间没有变长（约 150 秒） | 同一批埋错的发现率 72% → 92% |
 
 静态检查说 `edge/ledger.py` 第 184 行用了不存在的变量，查过是误报。
 
