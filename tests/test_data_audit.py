@@ -44,8 +44,8 @@ def test_the_audit_runs_and_reports_a_planted_difference(monkeypatch, tmp_path, 
     monkeypatch.setattr(audit, 'PAUSE', 0)
 
     def quotes(day, codes):
-        rows = {c: history(f'{c:04d}.HK', '2000-01-01', end + pd.Timedelta(days=1)).loc[day] for c in codes}
-        got = {c: dict(previous=1., close=r.Close, high=r.High, low=r.Low, volume=r.Volume, turnover=1.) for c, r in rows.items()}
+        rows = {c: history(f'{c:04d}.HK', '2000-01-01', end + pd.Timedelta(days=1)).assign(before=lambda f: f.Close.shift()).loc[day] for c in codes}
+        got = {c: dict(previous=r.before, close=r.Close, high=r.High, low=r.Low, volume=r.Volume, turnover=1.) for c, r in rows.items()}
         if day == idx[-2]:
             got[5]['close'] += .05
         return got

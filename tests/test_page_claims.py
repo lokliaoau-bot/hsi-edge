@@ -209,7 +209,7 @@ def test_an_unconfirmed_price_does_not_hide_an_open_position(phone, monkeypatch,
 
     def official(date, codes):
         quotes = {int(t[:4]): get_prices(t).loc[day] for t in (ticker, '0700.HK')}
-        return {c: dict(previous=1., turnover=1., close=q.close * (1.01 if c == 9901 else 1), high=q.high, low=q.low, volume=float(q.volume))
+        return {c: dict(previous=float(get_prices(f'{c:04d}.HK').close.loc[:day].iloc[-2]), turnover=1., close=q.close * (1.01 if c == 9901 else 1), high=q.high, low=q.low, volume=float(q.volume))
                 for c, q in quotes.items()}
     monkeypatch.setattr(scanner, 'get_prices', bars_until)
     monkeypatch.setattr(scanner, 'stock_quotes', official)

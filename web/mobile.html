@@ -554,6 +554,7 @@ function pooledView(){const res=research(),v=res.verdict||{level:'none',title:'�
   res.ready!=null?h('p',{class:'small muted'},`信号记录 ${res.ready} 次：完成 ${a.n||0}，跳过 ${Object.values(res.skipped||{}).reduce((x,y)=>x+y,0)}，未了结 ${res.unresolved||0}，待下一交易日 ${res.pending||0}。收益只统计完成交易。`):null,
   res.random_control_requested!=null?h('p',{class:'small muted'},`随机对照完成 ${res.random_control_completed||0}/${res.random_control_requested} 次；有效配对 ${gap&&gap.n||0}/${a.n||0} 笔。未完成对照不计入。`):null,
   a.ci95?h('p',{class:'small muted'},`平均每笔 95% 区间：${sgn(a.ci95[0])}R ~ ${sgn(a.ci95[1])}R（按进场月份聚类，正态近似）。`+(gap&&gap.ci95?`策略 − 随机：${sgn(gap.ci95[0])}R ~ ${sgn(gap.ci95[1])}R。`:'')):null,
+  yr.length?h('p',{class:'small muted'},'每年的差别大多可能只是运气：就算规则完全没有优势，最好和最差的一年平均也会差 0.5R 左右，不能看出哪种行情适合。'):null,
   yr.length?h('table',{},h('thead',{},h('tr',{},['年份','笔数','平均R','胜率'].map(c=>h('th',{},c)))),h('tbody',{},yr.map(([y,s])=>h('tr',{},h('td',{},y),h('td',{},s.n),h('td',{class:s.mean>0?'up':'down'},sgn(s.mean)),h('td',{},pct(s.win_rate,0)))))):null))}
 
 function h07View(){const box=$('h07'),P=(D.prereg||{}).h07||{},runs=P.runs||[],g=P.gate||{};

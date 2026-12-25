@@ -9,7 +9,7 @@ import yaml
 from edge.backtest import simulate
 from edge.research import COSTS
 import build_site
-from edge import data
+from edge import data, scanner
 from edge.strategy import STRATEGY_ID, STRATEGY_VERSION, Config
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,7 +42,7 @@ def test_registered_parameters_equal_code_defaults():
                 actual = sim[name].default
             else:
                 assert src == 'const', (r['id'], name, src)
-                for module in (data, build_site):
+                for module in (data, build_site, scanner):
                     if hasattr(module, name):
                         assert getattr(module, name) == value, f"{r['id']}.{name}"
                 continue

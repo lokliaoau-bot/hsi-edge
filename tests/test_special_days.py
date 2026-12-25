@@ -65,8 +65,8 @@ class World:
         text = (f'DATE: {day.day} {hkex._MONTHS[day.month - 1]} {day.year}\n Morning  Afternoon  Prev  Change  %change\n Closing  Closing\n'
                 f'HANG SENG INDEX {close:.2f} {afternoon} {before:.2f} {close - before:+.2f} {100 * (close - before) / before:+.{2 if day in calendar.half_days() else 3}f}\nPRV.CLO./\n')
         for t in list(SEEDS)[1:]:
-            r = self.bars[t].loc[day]
-            text += (f'{int(t[:-3]):>6} STOCK            HKD {1:8.2f} {r.Close:8.2f} {r.High:8.2f} {r.Volume:20,.0f}\n'
+            r, before = self.bars[t].loc[day], self.bars[t].Close.loc[:day].iloc[-2]
+            text += (f'{int(t[:-3]):>6} STOCK            HKD {before:8.2f} {r.Close:8.2f} {r.High:8.2f} {r.Volume:20,.0f}\n'
                      f'                            {r.Close:8.2f} {r.Close:8.2f} {r.Low:8.2f} {1e6:20,.0f}\n')
         return text
 
