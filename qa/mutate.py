@@ -7,9 +7,8 @@
     python qa/mutate.py report result.jsonl
 
 A Python error is judged by the tests that run its line, an error in the page's script by every test that runs the page:
-first the quick ones and those that noticed other errors, up to --budget seconds. `run --again result.jsonl --budget 1e9`
-gives the survivors all of them, and the rest of the test files too: a cached fixture hides which later tests depend on a
-line. Needs pytest-cov and node; not part of the test suite.
+first the quick ones and those that noticed other errors, up to --budget seconds. `run --again result.jsonl --budget 999`
+gives the survivors all of them. Needs pytest-cov and node; not part of the test suite.
 """
 import argparse
 import ast
@@ -159,14 +158,14 @@ class Judge:
         if m['file'].endswith('.html'):
             ids = {t for t in self.seconds if t.partition('::')[0] in self.page}
         else:
-            ids = self.lines.get(m['file'], {}).get(m['line'], set())
+            lines = self.lines.get(m['file'], {})
+            ids = lines.get(m['line']) or set().union(*lines.values())     # a constant is read when the file is imported
         return sorted(ids, key=lambda t: self.seconds.get(t, 9) / (1 + 5 * self.hits[t]))
 
     def second(self, m, tried):
-        if m['file'].endswith('.html'):
-            return []
-        files = {t.partition('::')[0] for t in tried} | (self.page if m['file'] == 'build_site.py' else set())
-        return sorted((t for t in self.seconds if t.partition('::')[0] in files and t not in set(tried)), key=self.seconds.get)
+        """The page's data is built once and kept: only the first test that asks for it is seen running the program's lines."""
+        ids = {t for t in self.seconds if t.partition('::')[0] in self.page} if m['file'] in ('build_site.py', 'edge/research.py') else set()
+        return sorted(ids - set(tried), key=self.seconds.get)
 
     def tests(self, ids, limit):
         """(noticed, how) for the tree as it is now."""
@@ -209,7 +208,7 @@ class Judge:
                 total += self.seconds.get(t, 1)
                 if total <= budget or not chosen:
                     chosen.append(t)
-            for part in (chosen[:10], chosen[10:], self.second(m, ids) if len(chosen) == len(ids) and budget > 1e6 else []):
+            for part in (chosen[:10], chosen[10:], self.second(m, ids) if len(chosen) == len(ids) else []):
                 if part:
                     noticed, how = self.tests(part, limit(part))
                     if noticed:
