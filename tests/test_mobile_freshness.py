@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from edge.calendar import snapshot_window
+from test_phone_page import demo, live, phone  # noqa: F401  (fixtures)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -33,7 +34,7 @@ def test_snapshot_half_day_close():
 
 
 def test_snapshot_non_session_refused():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match='not a scheduled trading session'):
         snapshot_window('2026-12-12')
 
 
@@ -57,12 +58,13 @@ console.log(JSON.stringify(out));
         'dated','offline','dated','historical','historical','stale','unknown','unknown','demo']
 
 
-def test_expired_plan_cannot_prefill_quotes():
-    html = (ROOT/'web'/'mobile.html').read_text(encoding='utf-8')
-    assert 'const entry0=planIsDated()?' in html
-    assert 'const stop0=planIsDated()&&' in html
-    assert '历史参考计划' in html and '现在的状态' not in html
-    assert "setInterval(updateFreshness,30000)" in html
+def test_expired_plan_cannot_prefill_quotes(live, phone):
+    """The page looks at the clock by itself, twice a minute, and then empties the calculator."""
+    prices = """const timers=[];setInterval=(f,ms)=>timers.push([f,ms]);init();go('#stock-0700');
+        const read=()=>$('sizer').all(e=>e.tag==='input').slice(2,4).map(i=>i.value),before=read();
+        Date.now=()=>Date.parse('2026-12-24T01:30:00Z');for(const[f,ms]of timers)if(ms<=30000)f();return[before,read()]"""
+    before, after = phone(live, prices)
+    assert float(before[0]) > float(before[1]) > 0 and after == ['', '']
 
 
 def test_service_worker_only_caches_own_document():

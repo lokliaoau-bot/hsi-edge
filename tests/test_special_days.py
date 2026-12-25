@@ -80,13 +80,16 @@ def evening(monkeypatch, tmp_path):
     monkeypatch.setattr(data, 'DB', tmp_path / 'prices.sqlite')
     monkeypatch.setattr(data, 'last_completed', lambda now=None: calendar.last_completed(world.now.tz_localize('Asia/Hong_Kong')))
     monkeypatch.setattr(build_site, 'JOURNAL_DIR', tmp_path / 'journal')
+    monkeypatch.setattr(build_site, 'HORIZONS', (build_site.PLAN_DAYS,))       # only what the first page shows: half the time
+    monkeypatch.setattr(build_site, 'REWARDS', (build_site.PLAN_REWARD,))
     monkeypatch.setattr(build_site, 'scan_market', lambda mode, refresh: real_scan(mode, list(SEEDS)[1:], refresh))
 
     def run(at):
         """One workflow run in a fresh process: the payload and what the journal said; None twice when it is refused."""
         world.now = pd.Timestamp(at)
-        calendar.cancelled.clear()
-        calendar.calendar.cache_clear()
+        if calendar.cancelled:                               # otherwise the calendar is as a new process builds it
+            calendar.cancelled.clear()
+            calendar.calendar.cache_clear()
         try:
             payload = build_site.build('live', True, 0)
         except data.StaleDataError:

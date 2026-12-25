@@ -1,0 +1,20 @@
+# Real errors only, no style: names that do not exist, code that cannot run, asserts and comparisons without effect,
+# closures over a loop variable, an except that hides the cause, and local clock times (the exchange is in Hong Kong).
+# `python -m pip install ruff==0.17.8 && ruff check .`; tests/test_lint.py does the same wherever ruff is installed.
+target-version = "py313"
+
+[lint]
+select = ["F", "E9", "PLE", "B002", "B003", "B005", "B006", "B012", "B015", "B016", "B017", "B018", "B020", "B021", "B022", "B023",
+          "B025", "B026", "B029", "B030", "B031", "B033", "B035", "B039", "B904", "PLR0124", "PLW0127", "PLW0128", "PLW0129", "PLW0131",
+          "DTZ002", "DTZ003", "DTZ004", "DTZ005", "DTZ006", "DTZ011", "DTZ012", "RUF016"]
+
+[lint.per-file-ignores]
+"tests/*" = ["F811"]                       # a fixture imported from another test file; tests/test_lint.py looks for repeated test names
+# Harmless today, each checked by hand. Remove a line when its file is changed anyway.
+"app.py" = ["F401"]                        # lines 1, 4, 5: unused imports
+"edge/accuracy.py" = ["F401"]              # line 12: reconcile, imported from here by research/accuracy_demo.py and a test
+"edge/backtest.py" = ["B023"]              # line 159: record() is called in the same turn of the loop
+"edge/x01.py" = ["B023"]                   # lines 56 and 384: flag() and raw() are called in the same turn of the loop
+"edge/ledger.py" = ["F821"]                # line 184: new_rows exists whenever `sent` is set, one turn earlier
+"research/h07_exits.py" = ["B904"]         # line 141: the message already carries the cause
+"research/x01_rank.py" = ["B904", "F841"]  # lines 159 and 126 (top is never used)

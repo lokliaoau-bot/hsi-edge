@@ -1,11 +1,11 @@
 """The phone app shows pre-registered H07 records exactly as the registered gates read them."""
 import json
 import shutil
-from pathlib import Path
 
 import pytest
 
 import build_site
+from test_phone_page import demo, phone  # noqa: F401  (fixtures)
 
 RECORD = 'H07-dev-20261214T051401Z-d4a9fd'
 SOURCE = build_site.RESULTS / f'{RECORD}.json'
@@ -71,11 +71,9 @@ def test_no_records_shows_nothing(tmp_path):
     assert build_site.h07_runs(tmp_path)['runs'] == []
 
 
-def test_template_renders_h07_card():
-    html = build_site.TEMPLATE.read_text(encoding='utf-8')
-    assert html.count('id="h07"') == 1 and 'function h07View()' in html
-    assert "if(v==='research'){part('ranking',rankingView);part('h07',h07View);" in html
-    assert '不是买卖建议' in html[html.index('function h07View()'):html.index('function stockBtView()')]
+def test_template_renders_h07_card(demo, phone):
+    card = phone(demo, "go('#research');return seen('h07')")
+    assert '没有一种卖法及格' in card and '这是历史研究，不是买卖建议。' in card and '显示不出来' not in card
 
 
 def test_h07_card_reads_payload_in_node():

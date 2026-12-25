@@ -5,7 +5,6 @@ Every test uses a local bare git repository as the remote; nothing touches GitHu
 import functools
 import hashlib
 import importlib.util
-import json
 import shutil
 import subprocess
 import tempfile

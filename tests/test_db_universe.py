@@ -1,5 +1,4 @@
 """Bundled stock list: the two files must describe the same 95 stocks, and an outdated list must be noticed."""
-import re
 import sys
 from types import SimpleNamespace
 
@@ -9,6 +8,7 @@ import pytest
 from edge import data
 from edge.calendar import half_days, sessions
 from edge.history import MembershipHistory
+from test_phone_page import demo, phone  # noqa: F401  (fixtures)
 
 SECURITIES = pd.read_csv(data.ROOT / 'data' / 'hkex_securities.csv', dtype=str, keep_default_na=False)
 
@@ -24,10 +24,10 @@ def test_both_files_list_the_same_stocks_with_usable_fields():
     assert SECURITIES.as_of.nunique() == 1
 
 
-def test_the_phone_page_states_the_date_of_the_bundled_list():
-    source = (data.ROOT / 'build_site.py').read_text(encoding='utf-8')
-    stated = re.findall(r"universe_asof='(\d{4}-\d\d-\d\d)'", source)
-    assert not stated or stated == [data.universe().effective_date.iloc[0]]
+def test_the_phone_page_states_the_date_of_the_bundled_list(demo, phone):
+    listed = data.universe().effective_date.iloc[0]
+    assert demo['meta']['universe_asof'] == listed
+    assert f'恒指 {listed} 快照（95 只）' in phone(demo, "return seen('quality')")
 
 
 def test_review_dates_match_the_officially_dated_lists():

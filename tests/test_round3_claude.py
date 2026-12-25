@@ -19,7 +19,7 @@ from edge.backtest import simulate, metrics
 from edge.calendar import sessions, half_days
 from edge.data import adjust_dividends, get_prices
 from edge.scanner import scan_market, exclusion_reason
-from edge.strategy import features, signals, repair_volume_defects
+from edge.strategy import features, repair_volume_defects
 from test_edge import sample
 
 

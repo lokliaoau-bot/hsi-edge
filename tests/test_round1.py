@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 from edge.calendar import sessions,last_completed
 from edge.data import demo
-from edge.strategy import clean,features,signals,Config
+from edge.strategy import clean,features,Config
 from edge.backtest import simulate,metrics,size_position
 from test_edge import sample
 
