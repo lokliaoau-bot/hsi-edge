@@ -108,7 +108,7 @@ def test_desktop_page_binds_requests_and_clears_stale_scan():
 const assert=require('node:assert/strict');
 const elements=new Map(),calls=[];
 global.document={getElementById(id){
-    if(!elements.has(id))elements.set(id,{value:'',min:0,max:1000,valueAsNumber:15,hidden:false,replaceChildren(){this.textContent=''},
+    if(!elements.has(id))elements.set(id,{value:'15',min:0,max:1000,hidden:false,replaceChildren(){this.textContent=''},
         removeAttribute(name){delete this[name]}, getContext(){return {clearRect(){}}}});
     return elements.get(id);
 }};

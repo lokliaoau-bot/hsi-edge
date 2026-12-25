@@ -16,7 +16,6 @@ BROWSER = """
 const assert=require('node:assert/strict');
 class El{constructor(a={}){this.children=[];this.own='';this.value='';Object.assign(this,a)}
  get textContent(){return this.own+this.children.map(c=>c.textContent).join(' ')} set textContent(v){this.children=[];this.own=String(v)}
- get valueAsNumber(){return this.value===''?NaN:Number(this.value)}
  replaceChildren(){this.children=[];this.own=''} append(...c){this.children.push(...c)} removeAttribute(k){delete this[k]}
  make(){let e=new El();this.append(e);return e} createTHead(){return this.make()} createTBody(){return this.make()} insertRow(){return this.make()} insertCell(){return this.make()}
  getContext(){return new Proxy({},{get:(t,k)=>k in t?t[k]:(...a)=>drawn.push([k,...a]),set:(t,k,v)=>{t[k]=v;return true}})}}
@@ -111,3 +110,11 @@ def test_half_cent_prices_are_shown_as_they_are():
     page("""result.rank=[{code:'00001',close:4.275}];$('side').value=$('state').value='all';radar();assert.match($('rank').textContent,/ 4\\.275 /);
       reply=()=>json(200,{mode:'demo',date:'2026-12-11',bars:[],signals:[{date:'2026-12-11',anchor:9.995,stop:4.205,target:10.5}]});
       await detail();assert.match($('signals').textContent,/ 9\\.995 4\\.205 10\\.50 /)""")
+
+
+def test_a_comma_in_a_cost_is_refused_not_dropped():
+    """Chromium drops it from a number box: 5,5 became 55 % a year, and 0。5 from a Chinese keyboard 5 bps, without a word."""
+    page(f"""reply=()=>json(200,{TESTED});const type=(id,s)=>$(id).value=$(id).type==='number'?s.replace(/[^\\d.eE+-]/g,''):s;
+      for(const [id,s] of [['carry','5,5'],['fee','0。5'],['slip','1 0'],['fee','abc']]){{
+        const old=$(id).value;type(id,s);await bt();$(id).value=old;assert.equal(calls.length,0,s);assert.match($('btstatus').textContent,/之间的数字，小数点用/)}}
+      for(const [s,v] of [['0.5',.5],[' １５ ',15],['0',0],['1000',1000]]){{calls.length=0;type('fee',s);await bt();assert.equal(calls[0]?.[1].fee,v,s)}}""")
