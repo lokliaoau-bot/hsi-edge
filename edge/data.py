@@ -180,9 +180,9 @@ def _opened(raw):
     return raw.loc[~closed | pd.to_numeric(raw.volume, errors='coerce').gt(0)] if closed.any() else raw
 
 
-def _did_not_open(day, previous, later):
-    """Whether HKEX cancelled the planned session `day` (a storm, a breakdown): its next report still calls
-    `previous`, the close before `day`, the last one. An index does not close on the same cent twice."""
+def _did_not_open(previous, later):
+    """Whether HKEX cancelled a planned session (a storm, a breakdown): a report of the days after it (`later`) still
+    calls `previous`, the close before it, the last one. An index does not close on the same cent twice."""
     for after in later:
         try:
             hsi_close(after, previous)
@@ -231,7 +231,7 @@ def _index_closes(raw, validated, expected):
             try:
                 closes.at[day, 'close'], source = _hourly_close(day, closes.close), 'YAHOO_1H'
             except Exception as hourly:
-                if _did_not_open(day, previous, planned[planned > day]):
+                if _did_not_open(previous, planned[planned > day]):
                     cancel(day)
                     logging.getLogger(__name__).warning('港交所 %s 临时没有开市，按休市处理', day.date())
                     return _index_closes(_opened(raw), validated, expected)
