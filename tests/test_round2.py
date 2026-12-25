@@ -108,10 +108,11 @@ def test_desktop_page_binds_requests_and_clears_stale_scan():
 const assert=require('node:assert/strict');
 const elements=new Map(),calls=[];
 global.document={getElementById(id){
-    if(!elements.has(id))elements.set(id,{value:'',hidden:false,replaceChildren(){this.textContent=''},
+    if(!elements.has(id))elements.set(id,{value:'',min:0,max:1000,valueAsNumber:15,hidden:false,replaceChildren(){this.textContent=''},
         removeAttribute(name){delete this[name]}, getContext(){return {clearRect(){}}}});
     return elements.get(id);
 }};
+global.addEventListener=()=>{};
 global.fetch=async(path,opts)=>{calls.push([path,opts]);return {ok:false,status:409,
     json:async()=>({detail:'扫描快照已失效，请重新扫描'})}};
 """
