@@ -386,7 +386,8 @@ function followRow(x,named){const L=x.side==='LONG',P=D.meta.plan,did=L?'买入'
    h('span',{},h('b',{class:isNew?'warn':''},title),x.ret==null?null:h('b',{class:x.ret>=0?'up':'down'},' '+change(x.ret)))),
   h('div',{class:'small muted',style:'margin-top:3px'},text,
    // The data source takes a dividend off all earlier prices, so these numbers are not the ones the reader was given or paid.
-   x.paid?`${did}以后除过息（约 ${pct(x.paid)}），上面的价格都已经减掉股息，比当时看到的低。照规则，止损价和目标价也跟着降；你在券商设的止损不一定会自动改，请核对。`:null))}
+   // Only a position without an exit has a stop; the exit price of a finished one can be from after the dividend.
+   x.paid?`${did}以后除过息（约 ${pct(x.paid)}），除息日以前的价格都已经减掉股息，比当时看到的低。`+(x.stop?'照规则，止损价和目标价也跟着降；你在券商设的止损不一定会自动改，请核对。':''):null))}
 const pastCard=rows=>rows.length?h('div',{class:'card'},h('h2',{},'之前的信号，现在怎么样了？'),seenUntil(),rows.map(x=>followRow(x,false)),caution(null,'这是规则的记录，不是买卖建议。')):null;
 function follow(){const all=earlier();$('follow').style.display=all.length?'':'none';
  put($('follow'),h('h2',{},'之前的信号，现在怎么样了？'),h('p',{class:'small muted'},'假设每次都照规则做：信号出现后，下个交易日开盘进场。已离场的扣了手续费，只留最近几天的。'),seenUntil(),all.map(x=>followRow(x,true)),caution(null,'这是规则的记录，不是买卖建议。'))}

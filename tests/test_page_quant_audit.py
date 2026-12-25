@@ -34,6 +34,15 @@ def test_an_open_position_says_that_a_dividend_moved_its_prices(live, phone):  #
     assert '跌到 89.30' in said[1] and '除过息（约 6.0%）' in said[1] and '止损价和目标价' in said[1]
 
 
+def test_a_finished_trade_does_not_talk_about_a_stop_at_the_broker(live, phone):  # noqa: F811
+    """Bought at 100, ex-dividend 6 on day 5, sold on day 20 at 94: the entry was moved, the exit price is the real one."""
+    done = followed(21)
+    assert [(r['status'], r['entry'], r['exit'], r['paid']) for r in done] == [('CLOSED', 94, 94, .06)]
+    live['stocks']['0700.HK']['follow'] = done
+    said = phone(live, "return seen('follow')")
+    assert '除息日以前的价格都已经减掉股息' in said and '券商' not in said
+
+
 def test_no_dividend_no_sentence():
     assert 'paid' not in followed(7, dividend=0.)[0]                      # nothing went ex
     f = bars([100] * 7)                                                    # synthetic prices have no quoted close

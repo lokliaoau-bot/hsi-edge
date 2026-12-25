@@ -23,12 +23,13 @@
 
 ## 记录坏了
 
-`journal`（前瞻记录）和 `research-ledger`（研究记录）每次上线后都有备份，留 90 天：Actions → 上线手机版 → 一次绿色的运行 → Artifacts → `records-backup`。先保存一份到电脑。恢复要强推，只有你明确同意才能做，交给 AI：
+`journal`（前瞻记录）和 `research-ledger`（研究记录）每次上线后会备份，留 90 天（偶尔传不上去，那次的运行仍是绿色，找前后一次的就行）：Actions → 上线手机版 → 一次绿色的运行 → Artifacts → `records-backup`。先保存一份到电脑。恢复要强推，只有你明确同意才能做，交给 AI：
 
 ```bash
 git fetch records.bundle 'refs/remotes/origin/*:refs/heads/restored/*'
 git log --stat restored/journal            # 先看清楚丢了什么、是谁改的
-git push --force origin restored/journal:journal
+git push --force origin restored/journal:journal                      # 前瞻记录坏了，只用这一句
+git push --force origin restored/research-ledger:research-ledger      # 研究记录坏了，只用这一句
 ```
 
 用一次普通提交改回去没有用：核对的是每一次提交，会一直报错。
