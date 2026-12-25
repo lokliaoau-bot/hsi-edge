@@ -1,0 +1,166 @@
+"""Small rules that no other test would miss: each one was broken on purpose (qa/mutate.py) and every test still passed."""
+import sys
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from edge import data, journal
+from edge.backtest import metrics, simulate, size_position
+from edge.calendar import journal_window, last_completed, sessions, snapshot_window
+from edge.data import demo
+from edge.scanner import scan_market
+from edge.strategy import Config, repair_volume_defects
+from test_edge import sample
+from test_ops_journal import add
+
+
+@pytest.mark.parametrize('field, allowed, refused', [
+    ('breakout_window', [2], [1]), ('max_age', [3], [2]), ('volume_multiple', [.01], [0., -1.]), ('pullback_volume_ratio', [.01, 1.], [0., 1.01]),
+    ('zone_atr', [.01], [0.]), ('min_score', [0, 100], [-1, 101]), ('min_stop_pct', [.001, .06], [0., .0601]), ('max_stop_pct', [.015, .99], [.0149, 1.]),
+    ('min_turnover', [0.], [-1.]), ('risk_fraction', [.0001, 1.], [0., 1.01]), ('reward_r', [.1], [0.])])
+def test_each_setting_has_its_range(field, allowed, refused):
+    for value in allowed:
+        assert getattr(Config(**{field: value}), field) == value
+    for value in refused:
+        with pytest.raises(ValueError, match='Invalid strategy configuration'):
+            Config(**{field: value})
+
+
+def result(*net_r):
+    return pd.DataFrame(dict(net_r=list(net_r)))
+
+
+def test_the_summary_of_one_stock_is_right():
+    got = metrics(result(3., -1., -1., 0., 2.))
+    assert (got['trades'], got['win_rate'], got['mean_r'], got['profit_factor']) == (5, .4, pytest.approx(.6), 2.5)       # a zero is not a win
+    assert metrics(result(1., 2.))['profit_factor'] is None                                                              # no loss: no ratio
+    assert [metrics(result(*[1.] * n))['small_sample'] for n in (29, 30)] == [True, False]
+    assert metrics(result())['win_rate'] is None
+
+
+def test_of_two_signals_on_one_day_the_better_score_is_taken():
+    f, s = sample()
+    both = pd.concat([s.assign(score=80), s.assign(side='SHORT', stop=103., score=90)])
+    for order in (both, both.iloc[::-1]):
+        log = simulate(f, order, horizon=3).attrs['audit']
+        assert list(zip(log.side, log.reason)) == [('SHORT', 'TIME'), ('LONG', 'OVERLAP')]
+
+
+def test_a_signal_without_a_day_or_a_side_is_not_traded():
+    f, s = sample()
+    for wrong, cal in ((s.assign(side='HOLD'), None), (s.assign(date=pd.Timestamp('2026-01-04')), None), (s.assign(date=pd.NaT), None), (s, f.index)):
+        frame = f.drop(f.index[0]) if cal is not None else f                                    # a session without a bar of this stock
+        out = simulate(frame, wrong, session_index=cal)
+        assert out.empty and out.attrs['audit'].reason.tolist() == ['INVALID_SIGNAL']
+
+
+@pytest.mark.parametrize('average', [np.nan, 0., -1., np.inf])
+def test_an_average_that_is_no_price_leaves_the_trade_unresolved(average):
+    f, s = sample()
+    f['ma10'] = 90.
+    f.loc[f.index[2], 'ma10'] = average
+    out = simulate(f, s, horizon=4, exit_rule='ma10')
+    assert out.empty and out.attrs['unsettled']['reason'] == 'INVALID_TREND_MA' and out.attrs['unsettled']['date'] == f.index[2]
+
+
+def test_the_sizing_default_is_the_registered_risk():
+    assert size_position(1_000_000, 100, 90) == int(1_000_000 * Config().risk_fraction / 10) == 300
+
+
+def test_only_a_flat_bar_without_any_trade_is_repaired():
+    f = demo('0700.HK').iloc[:40].astype(float)
+    flat = f.copy()
+    flat.iloc[-1, :4] = f.close.iloc[-1]
+    for volume, repaired in ((0., True), (1., False)):
+        flat.iloc[-1, 4] = volume
+        assert repair_volume_defects(flat).est_bar.iloc[-1] == repaired
+    flat.iloc[-1, 4] = 0.
+    flat.iloc[-21:-1, 4] = 0.                                    # moved, but never a share: there is no usual volume to estimate from
+    assert not repair_volume_defects(flat).est_bar.any()
+
+
+# ---------- the scan ----------
+
+def short_scan(ticker, bars, bench=None):
+    return scan_market(tickers=[ticker], loader=lambda t, *a: (demo(t).iloc[-bars:] if t == ticker else demo(t) if bench is None else demo(t).iloc[-bench:]))
+
+
+def test_a_newly_listed_stock_is_called_new_not_incomplete():
+    assert short_scan('0700.HK', 64).errors == {'0700.HK': '历史不足（64 根日线，至少需要 65 根）'}
+    assert short_scan('0700.HK', 65).errors == {}
+
+
+def test_a_scan_needs_an_index_history_and_a_stock():
+    with pytest.raises(ValueError, match='Benchmark history insufficient'):
+        short_scan('0700.HK', 200, bench=60)
+    with pytest.raises(ValueError, match='没有选择股票'):
+        scan_market(tickers=[], loader=lambda t, *a: demo(t))
+
+
+def test_the_reason_names_at_most_five_missing_days():
+    full = demo('0700.HK')
+    scan = scan_market(tickers=['0700.HK'], loader=lambda t, *a: full.drop(full.index[-30:-23]) if t == '0700.HK' else demo(t))
+    assert scan.errors['0700.HK'] == '近 61 个交易日缺 7 天行情（数据源漏数据，不代表走弱）：' + '、'.join(str(d.date()) for d in full.index[-30:-25])
+
+
+# ---------- prices ----------
+
+def test_an_unknown_mode_never_gives_prices(tmp_path):
+    for read in (lambda: data.get_prices('0700.HK', 'Live', db_path=tmp_path / 'p.sqlite'), lambda: data.get_history('0700.HK', '2026-01-05', mode='test')):
+        with pytest.raises(ValueError, match='Unknown data mode'):
+            read()
+
+
+def test_a_review_month_that_starts_on_a_saturday():
+    """March 2025: the first Friday is the 7th, so the review took effect on Monday the 10th, not on the 3rd."""
+    assert str(data.next_review('2024-12-09').date()) == '2025-03-10'
+
+
+def test_a_stock_without_one_usable_row_is_reported_as_such(monkeypatch):
+    days = sessions('2020-01-02', '2020-03-31')
+    empty = pd.DataFrame(np.nan, index=days, columns=['Open', 'High', 'Low', 'Close', 'Adj Close', 'Volume'])
+    monkeypatch.setitem(sys.modules, 'yfinance', SimpleNamespace(Ticker=lambda t: SimpleNamespace(history=lambda **kw: empty.copy())))
+    with pytest.raises(data.StaleDataError, match='以前没有可用行情'):
+        data.long_history('0700.HK', '2020-03-31', '2020-01-01')
+
+
+def test_the_hourly_close_asks_for_the_day_itself(monkeypatch):
+    """Yahoo leaves out the day named as the end: asking until `day` would never return `day`."""
+    day, asked = pd.Timestamp('2026-12-15'), {}
+    days = sessions('2026-12-01', day)
+
+    def history(start, end, **_):
+        asked.update(start=pd.Timestamp(start), end=pd.Timestamp(end))
+        shown = days[(days >= asked['start']) & (days < asked['end'])]
+        return pd.DataFrame(dict(Close=22000. + shown.day), index=(shown + pd.Timedelta(hours=15.5)).tz_localize('Asia/Hong_Kong'))
+    monkeypatch.setitem(sys.modules, 'yfinance', SimpleNamespace(Ticker=lambda t: SimpleNamespace(history=history)))
+    known = pd.Series(22000. + days[:-1].day, index=days[:-1])
+    assert data._hourly_close(day, known) == 22015. and asked['start'] <= day - pd.Timedelta(days=7)      # a week, even over a holiday
+
+
+# ---------- the calendar and the journal ----------
+
+def test_a_day_the_exchange_is_closed_has_no_window():
+    for window, words in ((journal_window, 'Journal date'), (snapshot_window, 'Snapshot date')):
+        for closed in ('2026-12-12', '2026-12-25'):
+            with pytest.raises(ValueError, match=words):
+                window(closed)
+
+
+def test_a_clock_without_a_time_zone_is_refused():
+    with pytest.raises(ValueError, match='timezone-aware'):
+        last_completed('2026-12-11 18:00')
+
+
+def test_a_period_that_ends_before_it_starts_has_no_sessions():
+    assert len(sessions('2026-12-11', '2026-12-10')) == 0 and len(sessions('2026-12-11', '2026-12-11')) == 1
+
+
+def test_a_damaged_journal_does_not_say_when_the_last_page_was_built(tmp_path):
+    add(tmp_path)
+    assert journal.last_built(tmp_path, '2026-12-16') == '2026-12-15' and journal.last_built(tmp_path, '2026-12-15') is None
+    path = tmp_path / 'runs.csv'
+    path.write_bytes(path.read_bytes()[:-1])
+    assert journal.last_built(tmp_path, '2026-12-16') is None
