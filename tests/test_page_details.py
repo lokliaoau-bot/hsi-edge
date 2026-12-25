@@ -411,7 +411,7 @@ def test_an_explanation_works_without_a_finger_and_goes_away_with_a_scroll(live,
     """It stayed over the text while the page moved under it, and neither a keyboard nor a screen reader could find the words with one."""
     got = phone(live, """const on={},tip=$('tip'),out=[];addEventListener=(k,f)=>on[k]=f;tipSetup();const words=[...$('aboutText').all(e=>e.classList.contains('term')),...$('v-sector').all(e=>e.classList.contains('term'))];
         words[0].click=()=>document.body.fire('click',{target:words[0]});
-        for(const go of[()=>document.body.fire('keydown',{key:'Enter',target:words[0]}),()=>on.scroll(),()=>document.body.fire('keydown',{key:' ',target:words[0]}),()=>document.body.fire('keydown',{key:'Escape',target:words[0]}),
+        for(const go of[()=>document.body.fire('keydown',{key:'Enter',target:words[0]}),()=>on.scroll(),()=>{let kept=true;document.body.fire('keydown',{key:' ',target:words[0],preventDefault(){kept=false}});if(kept)on.scroll()},()=>document.body.fire('keydown',{key:'Escape',target:words[0]}),
           ()=>document.body.fire('keydown',{key:'Enter',target:$('headline')})]){go();out.push(tip.style.display)}
         return[out,words.map(w=>[w.attrs.role,String(w.attrs.tabindex)])]""")
     assert got[0] == ['block', 'none', 'block', 'none', 'none'] and len(got[1]) > 5 and all(w == ['button', '0'] for w in got[1])
