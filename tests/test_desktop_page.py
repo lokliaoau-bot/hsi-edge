@@ -127,3 +127,28 @@ def test_a_button_far_down_answers_where_it_is():
         result={snapshot_id:'a',rank:[]};reply=()=>json(409,{detail:'-'});await act();assert.equal(result,null);
         for(const id of ['status',out])assert.match($(id).textContent,/别的窗口.*重新扫描/,id);
         calls.length=0;await act();assert.equal(calls.length,0);assert.match($(out).textContent,/先.*开始扫描/)}""")
+
+
+def test_a_half_day_is_not_drawn_as_a_real_day(monkeypatch):
+    """Of a half-day Yahoo keeps one price. The chart drew the program's estimate of its range as a candle like any other, and an
+    opening price known to be wrong as a real one; the phone page marks both."""
+    from fastapi.testclient import TestClient
+    import webapp
+    scan = webapp.scan_market
+
+    def marked(*a):
+        s = scan(*a)
+        f = s.features['0700.HK']
+        f.loc[f.index[-2:], 'est_bar'] = [True, False]
+        f['open_unknown'] = f.index == f.index[-1]
+        return s
+    monkeypatch.setattr(webapp, 'scan_market', marked)
+    c = TestClient(webapp.app)
+    token = c.post('/api/scan', json=dict(tickers=['0700.HK'])).json()['snapshot_id']
+    bars = c.get('/api/stock/0700.HK', params=dict(snapshot_id=token)).json()['bars']
+    assert [[b['est_bar'], b['open_unknown']] for b in bars[-3:]] == [[False, False], [True, False], [False, True]]
+    page("""Object.assign($('chart'),{clientWidth:350,clientHeight:320});const day=(more={})=>({date:'2026-12-24',open:104,close:102,low:100,high:105,ma20:102,...more});
+      const show=async bars=>{drawn.length=0;reply=()=>json(200,{mode:'live',date:'2026-12-24',bars,signals:[]});await detail();return [drawn.filter(d=>d[0]==='fillRect'),drawn.filter(d=>d[0]==='strokeRect'),drawn.filter(d=>d[0]==='setLineDash').map(d=>d[1].length)]};
+      let [body,box,dash]=await show([day(),day({est_bar:true})]);assert.equal(body.length,1);assert.equal(box.length,1);assert.deepEqual(dash,[2,0]);
+      assert(Math.abs(box[0][2]-15)<1e-9&&Math.abs(box[0][4]-275)<1e-9);assert.match($('stockstatus').textContent,/虚线框.*半日市，只有收盘价是真的/);
+      [body,box]=await show([day(),day({open_unknown:true})]);assert(body[0][4]>50);assert.equal(body[1][4],1);assert.equal(box.length,0);assert.doesNotMatch($('stockstatus').textContent,/虚线框/)""")
