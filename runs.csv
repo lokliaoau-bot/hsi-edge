@@ -22,3 +22,4 @@ run_utc,data_date,mode,strategy_version,code_sha,requested,covered,n_ready,n_wat
 2026-12-25T16:42:24+00:00,2026-12-24,live,B3-v0.2-r6,45d4213,95,95,0,15,duplicate
 2026-12-25T19:05:26+00:00,2026-12-24,live,B3-v0.2-r6,45d4213,95,95,0,15,duplicate
 2026-12-25T20:43:12+00:00,2026-12-24,live,B3-v0.2-r6,45d4213,95,95,0,15,duplicate
+2026-12-25T23:58:44+00:00,2026-12-24,live,B3-v0.2-r6,bf0cfe2,95,95,0,15,duplicate
