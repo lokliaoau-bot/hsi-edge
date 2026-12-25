@@ -37,7 +37,7 @@ CASES = [
      '{win} 115.00（目标），所以这一次不算进战绩，之后也不再跟踪。请自己看一眼行情。'),
     ('说不准', dict(BASE, status='REVISED'), LOST + '行情数据或规则后来有修正，重新算就不成立了，所以没法再跟踪。'),
     ('说不准', dict(BASE, status='NO_ENTRY'), LOST + '照规则要看12 月 3 日的开盘价才决定要不要{did}，但那个开盘价现在没法确认（只开半天，或数据源后来改了），所以没有跟踪这一次。'),
-    ('说不准', dict(BASE, status='NO_DATA'), LOST + '今天拿不到它的行情，不知道现在怎样了。'),
+    ('说不准', dict(BASE, status='NO_DATA'), LOST + '这次拿不到它的行情，不知道现在怎样了。'),
     ('说不准', dict(BASE, status='LEFT_INDEX'), LOST + '它已经不在恒生指数的名单里，软件不再看它的行情。'),
 ]
 WORDS = dict(LONG=dict(did='买入', undo='卖出', lose='跌到', win='涨到', signal='买入'), SHORT=dict(did='做空', undo='买回', lose='涨到', win='跌到', signal='卖出'))

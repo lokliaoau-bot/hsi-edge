@@ -325,10 +325,10 @@ function headline(){const rk=D.rank,ready=rk.filter(r=>r.state==='READY'),q=D.qu
   D.meta.mode!=='live'?h('p',{class:'warn'},'⚠ 现在显示的是合成的假数据，不是真实行情，不能用来判断买卖。'):null,
   h('div',{class:'answer'},planIsDated()?'':zhDay(D.meta.data_date)+'：',ready.length?`${readySet.size} 只股票出现${buy&&sell?'买入或卖出':buy?'买入':'卖出'}信号`:'没有买入信号，也没有卖出信号'),
   ready.length?null:h('p',{class:'muted'},noOpens()?`${zhDay(D.meta.data_date)}只开半天，数据源没有真实的开盘价，规则的最后一个条件没法判断，所以这天不会有新信号。下个交易日再看。`:bad.length>=10?null:'没有信号很正常，不用硬找。'),
-  bad.length>=10?h('p',{},h('b',{class:'warn'},`今天只检查了 ${q.covered} 只，另外 ${bad.length} 只没法检查。`),'它们有没有信号，这里看不出来。原因在说明页。'):null,
+  bad.length>=10?h('p',{},h('b',{class:'warn'},`这次只检查了 ${q.covered} 只，另外 ${bad.length} 只没法检查。`),'它们有没有信号，这里看不出来。原因在说明页。'):null,
   h('div',{class:'tiles'},tile(buy,'▲ 买入信号','up'),tile(sell,'▼ 卖出信号','down'),tile(watchN,'还在等','')),
   exits.length?h('p',{},h('b',{class:'warn'},'旧信号该离场了：'),exits.map(x=>`${nameAt(x.ticker)}（${missedExit(x)?zhDay(x.exit_date):''}${EXIT[x.reason]||x.reason}）`).join('、')+'，看下面。'):null,
-  blind.length?h('p',{},h('b',{class:'warn'},'旧信号还拿着，但今天的价格没法确认：'),blind.map(x=>nameAt(x.ticker)).join('、')+'。该不该离场要自己看行情，看下面。'):null,
+  blind.length?h('p',{},h('b',{class:'warn'},`旧信号还拿着，但${zhDay(D.meta.data_date)}的价格没法确认：`),blind.map(x=>nameAt(x.ticker)).join('、')+'。该不该离场要自己看行情，看下面。'):null,
   late.length?h('p',{},h('b',{class:'warn'},'下次有成交时，一开盘就该离场：'),late.map(x=>nameAt(x.ticker)).join('、')+`（已经拿满 ${D.meta.plan.days} 个交易日），看下面。`):null,
   ending.length?h('p',{},h('b',{class:'warn'},`${zhDay(nextDay())}${nextIsHalf()?'（只开半天）':''}收盘前该离场：`),ending.map(x=>nameAt(x.ticker)).join('、')+`（到时拿满 ${D.meta.plan.days} 个交易日），看下面。`):null,
   h('div',{class:'trust lvl-'+(v.level||'none')},h('b',{},'这套规则靠得住吗？'+v.title+'。'),h('p',{},v.plain),
@@ -383,7 +383,7 @@ function signalCard(r){const k=streak(r),L=r.side==='LONG';
 function followRow(x,named){const L=x.side==='LONG',P=D.meta.plan,did=L?'买入':'做空',undo=L?'卖出':'买回',isNew=isNews(x);
  const gone=GONE.includes(x.status),code=x.ticker.replace('.HK',''),shown=(x.close_only||[]).map(d=>zhDay(d)).join('、');
  const title=x.status==='HELD'?'还拿着':x.status==='SKIPPED'?`没${did}`:x.gap||gone?'说不准':isNew||x.status==='UNSETTLED'?`该${undo}了`:`${zhDay(x.exit_date)}已${undo}`;
- const text=gone?`${zhDay(x.signal_date)}收盘后出现过${SIDE[x.side]}信号。`+(x.status==='REVISED'?'行情数据或规则后来有修正，重新算就不成立了，所以没法再跟踪。':x.status==='NO_ENTRY'?`照规则要看${zhDay(x.entry_date)}的开盘价才决定要不要${did}，但那个开盘价现在没法确认（只开半天，或数据源后来改了），所以没有跟踪这一次。`:x.status==='LEFT_INDEX'?'它已经不在恒生指数的名单里，软件不再看它的行情。':'今天拿不到它的行情，不知道现在怎样了。')+`当时写的止损价是 ${price(x.stop)}，目标价是 ${price(x.target)}。如果你照着${did}了，请自己看行情决定。`
+ const text=gone?`${zhDay(x.signal_date)}收盘后出现过${SIDE[x.side]}信号。`+(x.status==='REVISED'?'行情数据或规则后来有修正，重新算就不成立了，所以没法再跟踪。':x.status==='NO_ENTRY'?`照规则要看${zhDay(x.entry_date)}的开盘价才决定要不要${did}，但那个开盘价现在没法确认（只开半天，或数据源后来改了），所以没有跟踪这一次。`:x.status==='LEFT_INDEX'?'它已经不在恒生指数的名单里，软件不再看它的行情。':'这次拿不到它的行情，不知道现在怎样了。')+`当时写的止损价是 ${price(x.stop)}，目标价是 ${price(x.target)}。如果你照着${did}了，请自己看行情决定。`
   :unsure(x)?`${zhDay(x.entry_date)}开盘 ${price(x.entry)} ${did}，${zhDay(x.until)}收盘时还拿着（第 ${x.sessions} 天）。${zhDay(D.meta.data_date)}的价格没法确认，有没有${L?'跌到':'涨到'} ${price(x.stop)} 或${L?'涨到':'跌到'} ${price(x.target)} 还不知道，请自己看一眼行情。`+(x.sessions>=P.days-1?`照规则，这天收盘前也该${undo}。`:'')
   :x.status==='HELD'?`${zhDay(x.entry_date)}开盘 ${price(x.entry)} ${did}，已经第 ${x.sessions} 天（最多 ${P.days} 天）。`+(overdue(x)?`${zhDay(D.meta.data_date)}看不出有没有成交（停牌，或者只开半天），所以改成下次有成交时一开盘就${undo}，不管赚亏。`:`${L?'跌到':'涨到'} ${price(x.stop)} 或${L?'涨到':'跌到'} ${price(x.target)} 就${undo}。`)+(lastDay(x)?`都没碰到，${zhDay(nextDay())}${nextIsHalf()?'（只开半天）':''}收盘前也要${undo}，不管赚亏。`:'')+(shown?`${shown}的行情现在只有收盘价，看不出盘中有没有碰到这两个价；要是那天的页面说过该${undo}，以那天为准。`:'')
   :x.gap?`${zhDay(x.entry_date)}开盘 ${price(x.entry)} ${did}。${zhDay(x.gap)}缺行情，不知道那天有没有${L?'跌到':'涨到'} ${price(x.stop)}（止损）或${L?'涨到':'跌到'} ${price(x.target)}（目标），所以这一次不算进战绩，之后也不再跟踪。请自己看一眼行情。`

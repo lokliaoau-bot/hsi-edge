@@ -73,7 +73,7 @@ def test_a_signal_that_today_s_data_no_longer_has_is_still_named(page):
 def test_a_signal_of_a_stock_without_data_is_still_named(page):
     rows, text = page(('9988.HK', '2026-12-09', 'SHORT'), without=['9988.HK'])
     assert [r['status'] for r in rows['9988.HK']] == ['NO_DATA']
-    assert '12 月 9 日收盘后出现过卖出信号' in text and '今天拿不到它的行情' in text and '如果你照着做空了' in text
+    assert '12 月 9 日收盘后出现过卖出信号' in text and '这次拿不到它的行情' in text and '如果你照着做空了' in text
 
 
 def test_only_signals_that_could_still_be_held_are_named(page):
@@ -197,7 +197,7 @@ def test_a_stock_that_left_the_index_is_said_to_have_left(phone, live):  # noqa:
     assert [rows[t][0]['status'] for t in ('9876.HK', '0700.HK')] == ['LEFT_INDEX', 'NO_DATA']
     live['left_out'] = {'9876.HK': rows['9876.HK']}
     text = phone(live, "return seen('follow')")
-    assert '已经不在恒生指数的名单里' in text and '今天拿不到' not in text
+    assert '已经不在恒生指数的名单里' in text and '这次拿不到' not in text
     assert text.count('9876') == 1 and '止损价是 67.36' in text and '请自己看行情' in text
 
 
