@@ -536,16 +536,16 @@ function verdict(t,C,rows){const b=D.stocks[t].bars,n=b.c.length-1,step=C/b.raw[
    ||`收盘没碰到止损价 ${price(x.stop)}，也没到目标价 ${price(x.target)}。盘中有没有碰到过，要看券商里当天的最高价和最低价；都没碰到，就还没到离场的时候。`,`按这个价，这笔约 ${change((L?1:-1)*(C/x.entry-1))}（没算手续费）。`))}
  const q=j.ready;
  if(q){const L=q.side==='LONG',did=L?'买入':'做空',undo=L?'卖出':'买回';
-  say.push(li(h('b',{},`上次的${SIDE[q.side]}信号：`),`照规则是这天开盘${did}。你要是照着做了，`,{STOP:`收盘已经${L?'跌到':'涨到'}止损价 ${price(q.stop)} 或更${L?'低':'高'}，照规则该${undo}了。`,TARGET:`收盘已经到了目标价，照规则该${undo}了。（当天要是先碰过止损价，规则会算成止损。）`,
+  say.push(li(h('b',{},`上次的${SIDE[q.side]}信号：`),`${q.open_range?`规则只在这天的开盘价落在 ${price(q.open_range[0])} 到 ${price(q.open_range[1])} 之间时才${did}，不在就放弃。`:''}你要是照着${did}了，`,{STOP:`收盘已经${L?'跌到':'涨到'}止损价 ${price(q.stop)} 或更${L?'低':'高'}，照规则该${undo}了。`,TARGET:`收盘已经到了目标价，照规则该${undo}了。（当天要是先碰过止损价，规则会算成止损。）`,
    NEAR:`有可能已经到了目标价，要看你的${did}价：把它填进下面的“进场价”，会算出你的目标价。`}[j.plan]||`收盘没碰到止损价 ${price(q.stop)}，也还没到目标价。盘中有没有碰到过，要看券商里当天的最高价和最低价。`))}
  let maybe=null;                                                   // while it holds one, the rule takes no new signal
  if(!q&&!x)for(const r of rows){const L=r.side==='LONG',why=j.signal[r.side];if(!why)continue;if(why==='MAYBE')maybe=r.side;
   say.push(li(h('b',{},`新的${SIDE[r.side]}信号：`),{EARLY:`这天还不会有。${zhDay(r.break_date)}才${L?'突破':'跌破'}，规则要先等 3 天。`,OLD:`这天不会有。${zhDay(r.break_date)}的${L?'突破':'跌破'}已经超过 15 个交易日，不算了。`,
    TRIGGER:`这天不会有。规则要求收盘比前一天的 ${price(b.c[n])} ${L?'高':'低'}。`,TREND:`这天不会有。按这个价算，均线的方向还不对（20 日均线要在 50 日均线${L?'上面，而且往上':'下面，而且往下'}走）。`,
    MAYBE:`有可能，但现在不能确定。还要看这天的开盘价、成交量，和恒指比谁强。等正式更新。`}[why]))}
- if(!x&&j.broke){const L=j.broke==='LONG';say.push(li(h('b',{},L?'突破：':'跌破：'),`收盘${L?'高过':'低过'}近 20 天的最${L?'高':'低'}价 ${price(L?j.high:j.low)}。成交量要是也有平时的 1.5 倍以上，规则就会开始盯它，但最快也要再等 3 个交易日才可能有信号。`))}
+ if(!x&&j.broke){const L=j.broke==='LONG';say.push(li(h('b',{},L?'突破：':'跌破：'),`收盘${L?'高过':'低过'}近 20 天的最${L?'高':'低'}价 ${price(L?j.high:j.low)}。但要当天收盘也${L?'高':'低'}过开盘价，成交量也有平时的 1.5 倍以上，规则才会开始盯它；就算这样，最快也要再等 3 个交易日才可能有信号。`))}
  else if(!x&&rows.every(r=>r.state==='NO_SETUP'))say.push(li(h('b',{},'新的信号：'),`这天不会有。收盘还在近 20 天的最低价 ${price(j.low)} 和最高价 ${price(j.high)} 之间，没有突破，也没有跌破。`));
- return h('div',{},h('p',{},`按你填的 ${price(C)} 算（比上一个收盘 ${change(step)}）：`),h('ul',{class:'plain',style:'margin:6px 0;padding-left:20px'},say),maybe?caution(maybe):null)}
+ return h('div',{},h('p',{},`按你填的 ${price(C)} 算（比上一个收盘 ${change(step)}）：`),h('ul',{class:'plain',style:'margin:6px 0;padding-left:20px'},say),x||q||maybe?caution(x?x.side:q?q.side:maybe,'以上只是按你填的价试算，不是买卖建议。'):null)}
 function manual(t,rows,keep){const box=$('manual'),had=document.activeElement;if(keep&&had&&had.id==='myClose')return;   // being typed in
  const n=missed(Date.now()),kept=myCloses()[t],out=h('div',{role:'status'}),day=zhDay(nextDay(),true),noon=nextIsHalf();
  const en=h('input',{id:'myClose',type:'text',inputmode:'decimal',autocomplete:'off',value:n===1&&kept?String(kept):'',placeholder:n===1?'例如 '+price(D.stocks[t].bars.raw.at(-1)):'收盘后才能填',...(n===1?{}:{disabled:''})});

@@ -82,6 +82,30 @@ def test_an_open_position(live, phone, side, close, sessions_held, said):  # noq
     s['follow'] = [dict(held(side), sessions=sessions_held)]
     text = phone(live, TYPE % ('1088', json.dumps(str(close))), now=AFTER)
     assert said in text and '新的' not in text and not re.search('undefined|NaN|null', text)
+    assert '照这套规则' in text and '不是买卖建议' in text
+
+
+@pytest.mark.parametrize('ticker, close, said', [('0700', 101, '收盘没碰到止损价 95.00，也还没到目标价'), ('0700', 95, '收盘已经跌到止损价 95.00 或更低，照规则该卖出了'), ('0700', 124, '收盘已经到了目标价，照规则该卖出了'),
+                                                 ('0700', 110, '有可能已经到了目标价，要看你的买入价'), ('9988', 105, '收盘已经涨到止损价 105.00 或更高，照规则该买回了'), ('9988', 76, '收盘已经到了目标价，照规则该买回了')])
+def test_the_signal_of_the_day_before_was_only_perhaps_bought(live, phone, ticker, close, said):  # noqa: F811
+    """Codex, PR #38: an open outside the range is given up, and one closing price does not show the open."""
+    live['stocks'][ticker + '.HK']['bars']['raw'][-1] = 100.
+    low, high = next(r['open_range'] for r in live['rank'] if r['ticker'] == ticker + '.HK')
+    text = phone(live, TYPE % (ticker, f'"{close}"'), now=AFTER)
+    did = '买入' if ticker == '0700' else '做空'
+    assert f'规则只在这天的开盘价落在 {low:.2f} 到 {high:.2f} 之间时才{did}，不在就放弃。你要是照着{did}了，' in text and said in text
+    assert ('照这套规则买过 308 次' if ticker == '0700' else '照这套规则做空过 245 次') in text and '不是买卖建议' in text
+
+
+def test_a_close_beyond_the_range_is_not_yet_a_breakout(live, phone):  # noqa: F811
+    """The rule also asks for a close beyond the open of that day, and for volume."""
+    b = live['stocks']['1088.HK']['bars']
+    b['c'], b['raw'], b['h'], b['l'] = ([100.] * len(b['c']) for _ in range(4))
+    live['rank'] = [dict(r, state='NO_SETUP', dropped=None) for r in live['rank'] if r['ticker'] == '1088.HK'][:1]
+    for close, higher in ((101, '高'), (99, '低')):
+        text = phone(live, TYPE % ('1088', f'"{close}"'), now=AFTER)
+        assert f'收盘{higher}过近 20 天的最{higher}价 100.00。但要当天收盘也{higher}过开盘价，成交量也有平时的 1.5 倍以上，规则才会开始盯它' in text
+    assert '没有突破，也没有跌破' in phone(live, TYPE % ('1088', '"100"'), now=AFTER)
 
 
 @pytest.mark.parametrize('typed, said', [('512.5', '按你填的 512.50 算'), ('５１２．５', '按你填的 512.50 算'), (' 512.5 ', '按你填的 512.50 算'), ('512,5', '请只填数字'), ('abc', '请只填数字'),
