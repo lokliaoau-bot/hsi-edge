@@ -119,10 +119,11 @@ def exit_reason(f: pd.DataFrame, r) -> str:
 
 
 def dividend_since(f: pd.DataFrame, date) -> dict:
-    """{'paid': share of the price} when the stock went ex-dividend after `date`; {} otherwise.
+    """{'paid': share of the price} when the stock went ex-dividend after `date`, the day of the signal; {} otherwise.
 
-    Yahoo then takes the dividend off every earlier price, so the entry, stop and target of a position read lower
-    than on the evening before. The rule's stop moves with them; a stop order at a broker usually does not."""
+    Yahoo then takes the dividend off every earlier price, so the stop and target of a position (and its entry, unless
+    that was the ex-date) read lower than on the page with the signal. The rule's stop moves with them; a stop order
+    at a broker usually does not."""
     if 'close_raw' not in f:
         return {}
     kept = f.close / f.close_raw
@@ -145,7 +146,7 @@ def follow_up(f: pd.DataFrame, tr: pd.DataFrame, told=None) -> list[dict]:
     sign = lambda side: 1 if side == 'LONG' else -1
     rows = [dict(status='CLOSED', side=r.side, signal_date=day(r.signal_date), entry_date=day(r.entry_date),
                  entry=quote(r.entry, sign(r.side)), exit_date=day(r.exit_date), exit=quote(r.exit, -sign(r.side)),
-                 reason=exit_reason(f, r), ret=num(r.net_return), **dividend_since(f, r.entry_date))
+                 reason=exit_reason(f, r), ret=num(r.net_return), **dividend_since(f, r.signal_date))
             for r in tr.itertuples() if r.exit_date >= recent]
     held = tr.attrs['open']
     if held:
@@ -153,7 +154,7 @@ def follow_up(f: pd.DataFrame, tr: pd.DataFrame, told=None) -> list[dict]:
         close_only = [day(d) for d in f.index[f.index >= held['entry_date']] if 'est_bar' in f and f.est_bar[d]]
         rows.append(dict(status='HELD', side=held['side'], signal_date=day(held['signal_date']), entry_date=day(held['entry_date']),
                          entry=entry, stop=num(held['stop'], 3), target=num(held['target'], 3), sessions=held['sessions'],
-                         ret=num(side * (f.close.iloc[-1] / entry - 1)), **dividend_since(f, held['entry_date']),
+                         ret=num(side * (f.close.iloc[-1] / entry - 1)), **dividend_since(f, held['signal_date']),
                          **(dict(close_only=close_only) if close_only else {})))
     lost = tr.attrs['unsettled']
     if lost:                                    # its end is unknown: say so, as long as the rule could still have held it
@@ -161,7 +162,7 @@ def follow_up(f: pd.DataFrame, tr: pd.DataFrame, told=None) -> list[dict]:
         if lost['date'] >= recent if ended else len(sessions(lost['entry_date'], last)) <= PLAN_DAYS + RECENT:
             rows.append(dict(status='UNSETTLED', side=lost['side'], signal_date=day(lost['signal_date']), entry_date=day(lost['entry_date']),
                              entry=quote(lost['entry'], sign(lost['side'])), stop=num(lost['stop'], 3), target=num(lost['target'], 3),
-                             reason=lost['reason'], **dividend_since(f, lost['entry_date']), **{'exit_date' if ended else 'gap': day(lost['date'])}))
+                             reason=lost['reason'], **dividend_since(f, lost['signal_date']), **{'exit_date' if ended else 'gap': day(lost['date'])}))
     rows += [dict(status='SKIPPED', side=r.side, signal_date=day(r.signal_date), entry_date=day(r.entry_date), reason=r.reason)
              for r in tr.attrs['audit'].itertuples() if r.status == 'SKIPPED' and r.reason != 'OVERLAP'
              and (r.entry_date == last or r.entry_date in unsaid and r.reason not in NO_ENTRY)]     # lost_signals names those

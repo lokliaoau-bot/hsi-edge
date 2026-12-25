@@ -43,6 +43,14 @@ def test_a_finished_trade_does_not_talk_about_a_stop_at_the_broker(live, phone):
     assert '除息日以前的价格都已经减掉股息' in said and '券商' not in said
 
 
+def test_a_dividend_on_the_day_of_the_purchase_is_named_too(live, phone):  # noqa: F811
+    """The card of the evening before said "stop 95". The stock opened ex-dividend, and the page then said "falls to 89.30" without a reason."""
+    row, = followed(3, ex=1)
+    assert (row['status'], row['entry'], row['stop']) == ('HELD', 94, 89.3)           # bought at the real price of that day
+    live['stocks']['0700.HK']['follow'] = [row]
+    assert '信号出现以后除过息（约 6.0%）' in phone(live, "return seen('follow')")
+
+
 def test_no_dividend_no_sentence():
     assert 'paid' not in followed(7, dividend=0.)[0]                      # nothing went ex
     f = bars([100] * 7)                                                    # synthetic prices have no quoted close
