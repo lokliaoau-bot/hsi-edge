@@ -15,11 +15,15 @@ BENCHMARK='^HSI'
 DB=ROOT/'data'/'prices.sqlite'
 
 class StaleDataError(ValueError):
-    """The source has no bar for the latest completed session (never filled from old data)."""
+    """The source has no bar for the latest completed session (never filled from old data).
+    `bars`: what is known up to the last confirmed day, or None. Never scanned, but a position in the stock is still open."""
+    def __init__(self, reason, bars=None):
+        super().__init__(reason)
+        self.bars = bars
 
 
 class Suspended(StaleDataError):
-    """No bar because the stock did not trade: HKEX's report says that it was suspended."""
+    """No bar because the stock did not trade: HKEX's report says so."""
 
 
 def no_answer(exc):
@@ -501,15 +505,20 @@ def _live_prices(ticker, refresh, expected, db, official=None):
             reason = f'{ticker}：数据源还没有 {expected.date()} 的行情，不用旧数据代替（missing latest completed session）'
             if ticker == BENCHMARK:
                 raise StaleDataError(reason)
+            known = _since_listing(f) if len(f) and f.index.isin(sessions(f.index[0], expected)).all() else None
             # After midnight a suspended stock has no close either. In the evening it has the old one without a volume.
-            if official is not None and official(expected).get(int(ticker[:-3]), 0) is None and not raw.volume.get(expected, 0) > 0:
-                raise Suspended(f'{expected.date()} 停牌（港交所官方日报写明）')
+            quote = official(expected).get(int(ticker[:-3]), {}) if official is not None else {}
+            if (quote is None or quote and not quote['volume']) and not raw.volume.get(expected, 0) > 0:
+                if known is not None and len(sessions(known.index[-1], expected)) == 2:
+                    last = known.iloc[[-1]].set_axis([expected])
+                    known = pd.concat([known, last.assign(open=last.close, high=last.close, low=last.close, volume=0)])
+                raise Suspended(f'{expected.date()} {"停牌（港交所官方日报写明）" if quote is None else "没有成交（港交所官方日报）"}', known)
             try:
                 raw, f, daily_retry = _retry_stock_daily(history, raw, f, expected)
             except Exception as exc:
                 if no_answer(exc): raise  # scan_market retries it
                 if unrepaired: reason += f'；用官方日报补不上：{unrepaired}'
-                raise StaleDataError(f'{reason}；短区间重取未通过：{str(exc) or type(exc).__name__}') from exc
+                raise StaleDataError(f'{reason}；短区间重取未通过：{str(exc) or type(exc).__name__}', known) from exc
         if not f.index.isin(sessions(f.index[0],expected)).all(): raise ValueError('Unexpected non-session bar')
         fetched=pd.Timestamp.now(tz='UTC').isoformat()
         if repaired:

@@ -161,6 +161,8 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
             except Exception as e:
                 errors[t]=str(e) or type(e).__name__
                 (no_volume if isinstance(e,Suspended) else stale).append(t)
+                known=getattr(e,'bars',None)      # a position in it is still open: follow it as far as it is known
+                if known is not None: left_out[t]=features_from_closes(known,benchmark_closes,cfg)
                 continue
             if not bars.index.isin(sessions(bars.index[0],date)).all():
                 raise ValueError('股票行情含非交易日记录')
