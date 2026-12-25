@@ -180,9 +180,9 @@ def _opened(raw):
     return raw.loc[~closed | pd.to_numeric(raw.volume, errors='coerce').gt(0)] if closed.any() else raw
 
 
-def _did_not_open(day, previous, later):
-    """Whether HKEX cancelled the planned session `day` (a storm, a breakdown): its next report still calls
-    `previous`, the close before `day`, the last one. An index does not close on the same cent twice."""
+def _did_not_open(previous, later):
+    """Whether HKEX cancelled a planned session (a storm, a breakdown): a report of the days after it (`later`) still
+    calls `previous`, the close before it, the last one. An index does not close on the same cent twice."""
     for after in later:
         try:
             hsi_close(after, previous)
@@ -208,6 +208,9 @@ def _index_closes(raw, validated, expected):
     planned = sessions(raw.index[0], expected)
     if not raw.index.isin(planned).all():
         raise ValueError('Unexpected non-session bar in ^HSI')
+    # To the cent, an index never closes where it closed the day before: without any volume, that is no session yet.
+    again = validated.index[validated.close.eq(validated.close.shift()) & validated.volume.le(0)].intersection(planned[-MAX_INDEX_GAPS:])
+    raw, validated = raw.drop(again), validated.drop(again)
     gaps = planned.difference(validated.index)
     if not len(gaps):
         return None  # Unchanged, complete Yahoo OHLCV snapshot.
@@ -228,7 +231,7 @@ def _index_closes(raw, validated, expected):
             try:
                 closes.at[day, 'close'], source = _hourly_close(day, closes.close), 'YAHOO_1H'
             except Exception as hourly:
-                if _did_not_open(day, previous, planned[planned > day]):
+                if _did_not_open(previous, planned[planned > day]):
                     cancel(day)
                     logging.getLogger(__name__).warning('港交所 %s 临时没有开市，按休市处理', day.date())
                     return _index_closes(_opened(raw), validated, expected)
@@ -281,6 +284,14 @@ def _official_bars(raw, ticker, official):
     if one_price:
         filled.loc[day, 'open'] = close                           # stands in for it: see _validated
     return filled, 'BAR_WITHOUT_OPEN' if one_price else 'BAR', None
+
+
+def _was_not_final(cached, ticker, official):
+    """Whether HKEX's report, published since the snapshot was stored, has other numbers for its newest day."""
+    if official is None or ticker == BENCHMARK:
+        return False
+    quote = official(cached.index[-1]).get(int(ticker[:-3]))
+    return bool(quote and quote['volume'] and disagreement(cached.iloc[-1], quote))
 
 
 # Yahoo sometimes drops the most recent finished daily row from long-range requests.
@@ -433,7 +444,7 @@ def _live_prices(ticker, refresh, expected, db, official=None):
                 except (ValueError, KeyError, TypeError):
                     f=pd.DataFrame()  # invalid cached snapshot: try a fresh download, never fall back
                 # Only validated rows are ever stored, so a row that no longer validates is damage: refetch.
-                if (len(f)==len(cached) and f.index[-1]==expected
+                if (len(f)==len(cached) and f.index[-1]==expected and not _was_not_final(cached, ticker, official)
                         and f.index.isin(sessions(f.index[0],expected)).all()
                         and (ticker != BENCHMARK or f.index.equals(sessions(cached.index[0], expected)))):
                     if ticker != BENCHMARK: f = _since_listing(f)
@@ -452,6 +463,7 @@ def _live_prices(ticker, refresh, expected, db, official=None):
             if closes is not None:
                 _check_concurrent_snapshot(conn, ticker, expected)
                 return closes
+            raw=_opened(raw); f=f.loc[f.index.isin(raw.index)]      # a day may just have proved to be no session
         daily_retry = []
         if f.empty or f.index[-1] != expected:
             reason = f'{ticker}：数据源还没有 {expected.date()} 的行情，不用旧数据代替（missing latest completed session）'

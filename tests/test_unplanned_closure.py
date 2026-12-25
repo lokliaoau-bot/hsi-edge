@@ -63,6 +63,20 @@ def test_a_late_run_finds_the_closure_and_the_blank_index_row_together(feed):  #
     assert result.attrs['index_repairs'] == {'2026-12-17': 'HKEX'}
 
 
+def test_a_row_that_repeats_the_last_close_is_a_missing_day_too(feed):  # noqa: F811
+    """Taken for a session, it left all 95 stocks with a day without trades: no page for the next 61 sessions."""
+    feed.raw.loc[STORM] = [22126.36] * 4 + [0, 22126.36]
+    result = prices(now=EVENING)
+    assert STORM not in result.index and result.index[-1] == AFTER and calendar.unplanned() == [STORM]
+
+
+def test_a_close_that_the_report_repeats_as_well_is_a_session(feed):  # noqa: F811
+    feed.raw.loc[STORM] = [22126.36] * 4 + [0, 22126.36]
+    feed.report['d261216'] = report(STORM, 22126.36, 22126.36)
+    result = prices(now=EVENING)
+    assert result.close[STORM] == 22126.36 and result.attrs['index_repairs'] == {'2026-12-16': 'HKEX'} and calendar.unplanned() == []
+
+
 def test_two_cancelled_days_in_a_row(feed):  # noqa: F811
     friday = pd.Timestamp('2026-12-18')
     feed.raw = feed.raw.rename(index={AFTER: friday})

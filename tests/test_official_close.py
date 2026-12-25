@@ -91,6 +91,27 @@ def test_an_evening_row_that_lacks_the_last_trades_is_completed(night):
         pd.testing.assert_frame_equal(scan.features[t], complete.features[t], check_exact=True)
 
 
+@pytest.mark.parametrize('night', [DAY, EVE], indirect=True)
+def test_an_early_snapshot_is_read_again_once_the_report_disagrees(night, monkeypatch):
+    """The desktop version reads its cache unless told to refresh. A snapshot stored before the last trades were in it
+    then contradicted the report for every stock, that evening and until somebody ticked the box."""
+    last = night.full['0700.HK'].index[-1]
+    scan = lambda refresh=False: scanner.scan_market('live', STOCKS, refresh=refresh)
+    asked, ticker = [], sys.modules['yfinance'].Ticker
+    monkeypatch.setattr(sys.modules['yfinance'], 'Ticker', lambda t: asked.append(t) or ticker(t))
+    night.unread = True
+    for t in STOCKS:
+        night.now[t].loc[last, 'Volume'] = np.floor(night.full[t].Volume[last] * .95)
+    assert not scan().errors and len(asked) == 4
+    night.unread, night.now = False, {t: f.copy() for t, f in night.full.items()}
+    late = scan()
+    assert not late.errors and late.official['checked'] == 3 and len(asked) == 7
+    again = scan()                                                # now final: served from the cache
+    assert not again.errors and len(asked) == 7
+    for t in STOCKS:
+        pd.testing.assert_frame_equal(late.features[t], scan(refresh=True).features[t], check_exact=True)
+
+
 def test_a_complete_row_stays_yahoos_own(night):
     scan = night.scan()
     assert not scan.bar_repairs and scan.official == dict(checked=3, close_only=0, unread=None)

@@ -354,6 +354,24 @@ def test_unverifiable_index_reports_one_plain_reason_and_publishes_nothing(monke
     assert out.strip().splitlines()[-1].startswith('::error title=') and '%0A原因' in out
 
 
+@pytest.mark.parametrize('defect,said', [('twice', 'duplicate trading date'), ('holiday', 'non-session bar'), ('factor', '复权因子异常')])
+def test_a_malformed_index_answer_is_one_plain_line_too(feed, monkeypatch, capsys, defect, said):
+    """These ended in a traceback: the alert sends the owner to the run page for the reason, and there was none."""
+    import build_site
+    if defect == 'twice':
+        feed.raw = pd.concat([feed.raw, feed.raw.iloc[[5]]])
+    elif defect == 'holiday':
+        feed.raw.loc[pd.Timestamp('2026-12-13')] = feed.raw.iloc[0]
+    else:
+        feed.raw.loc[feed.raw.index[5], 'Adj Close'] = 99999.
+    get = data.get_prices
+    monkeypatch.setattr(scanner, 'get_prices', lambda t, m, r, **kw: get(t, m, r, **{**kw, 'now': NOW}))
+    monkeypatch.setattr(sys, 'argv', ['build_site.py', '--mode', 'live'])
+    assert build_site.main() == 1
+    out = capsys.readouterr().out
+    assert out.startswith('NOT PUBLISHED | 恒指行情有问题，这次不扫描') and said in out
+
+
 def test_offline_install_does_not_need_requests():
     # requirements-core.txt (offline demo) installs neither requests nor yfinance.
     code = "import sys; sys.modules['requests'] = None; from edge.data import get_prices; print(len(get_prices('^HSI')))"
