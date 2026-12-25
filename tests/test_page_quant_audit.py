@@ -48,7 +48,7 @@ def test_the_t_of_a_ranking_study_is_not_shown_as_the_t_of_the_average(live, pho
 
 
 def test_the_direction_of_the_survivorship_bias_is_said(live, phone):  # noqa: F811
-    """No-edge prices, today's 95 against the real list: buys read 0.075R too good, shorts 0.077R too bad, together about 0."""
+    """No-edge prices, today's 95 against the real list: buys read about 0.07R too good, shorts about 0.07R too bad, together 0."""
     said = phone(live, "go('#about');return seen('caveats')")
     assert '做多的成绩会偏好看，做空的会偏难看' in said
 
