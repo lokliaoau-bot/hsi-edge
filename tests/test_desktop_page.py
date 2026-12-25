@@ -73,3 +73,11 @@ def test_every_failure_is_said_in_chinese():
         for(const [act,out] of [[detail,'stockstatus'],[bt,'btstatus'],[()=>exportScan({preventDefault(){}}),'status']]){
           await act();assert.match($(out).textContent,say);assert.doesNotMatch($(out).textContent,/fetch|token|Input|\\[object/);assert(!busy)}}
       $('codes').value='';reply=cases[0][0];await scan();assert.match($('status').textContent,/^扫描失败：连不上/)""")
+
+
+def test_codes_are_read_the_way_people_type_them():
+    page("""reply=()=>json(400,{detail:'-'});
+      for(const typed of ['0700、9988','700.hk，09988.HK','0700;9988,',' ０７００　9988 ']){
+        calls.length=0;$('codes').value=typed;await scan();assert.deepEqual(calls[0]?.[1].tickers,['0700.HK','9988.HK'],typed+$('status').textContent)}
+      for(const typed of ['',' ',',']){calls.length=0;$('codes').value=typed;await scan();assert.equal(calls[0]?.[1].tickers,null)}
+      calls.length=0;$('codes').value='0700, 腾讯';await scan();assert.equal(calls.length,0);assert.match($('status').textContent,/腾讯.*不是港股代码/)""")
