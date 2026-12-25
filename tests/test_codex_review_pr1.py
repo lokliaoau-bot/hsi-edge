@@ -216,11 +216,6 @@ def test_comment_opener_in_a_string_still_parses(monkeypatch, tmp_path):
     assert json.loads(body)['meta']['note'] == note                                   # what JSON.parse sees, no un-escaping
 
 
-def test_old_escape_was_invalid_json():
-    with pytest.raises(json.JSONDecodeError):
-        json.loads('{"a":"<\\!--"}')                                                  # what v0.3 wrote
-
-
 # ---------- P1-4: one entry month is not evidence ----------
 
 def test_single_cluster_has_no_standard_error():
