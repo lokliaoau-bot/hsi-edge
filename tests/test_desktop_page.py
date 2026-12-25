@@ -24,7 +24,7 @@ const drawn=[],calls=[],els={},on={};let reply;
 global.document={getElementById:id=>els[id]??=new El(FIELDS[id]),createElement:()=>new El()};
 global.addEventListener=(name,f)=>on[name]=f;global.devicePixelRatio=1;
 const json=(status,data)=>({ok:status<400,status,json:async()=>data});
-global.fetch=async(path,opts)=>{calls.push([path,opts&&JSON.parse(opts.body)]);return reply(path)};
+global.fetch=async(path,opts)=>{calls.push([path,opts?.body&&JSON.parse(opts.body)]);return reply(path)};
 """
 
 
@@ -61,3 +61,15 @@ def test_a_result_does_not_stay_under_other_settings():
         assert.equal($('btmetrics').textContent+$('trades').textContent+$('audit').textContent,'');assert.match($('btstatus').textContent,/重新运行/)}}
       let answer;reply=()=>new Promise(r=>answer=r);const running=bt();
       assert(['horizon','reward','fee','slip','carry','explore'].every(id=>$(id).disabled));answer(json(200,{TESTED}));await running;assert(!$('fee').disabled)""")
+
+
+def test_every_failure_is_said_in_chinese():
+    """A stopped server read "Failed to fetch"; a crash "Unexpected token 'I'..."; a refused field was a list in JSON."""
+    page("""const broken=async()=>{throw new SyntaxError('Unexpected token I')};
+      const cases=[[()=>{throw new TypeError('Failed to fetch')},/连不上电脑上的程序/],[()=>({ok:false,status:500,json:broken}),/HTTP 500/],
+        [()=>({ok:true,status:200,json:broken,blob:broken}),/连不上电脑上的程序/],[()=>json(422,{detail:[{loc:['body','fee'],msg:'Input should be'}]}),/HTTP 422/],
+        [()=>json(400,{detail:'没有选择股票'}),/没有选择股票/]];
+      for(const [answer,say] of cases){reply=answer;
+        for(const [act,out] of [[detail,'stockstatus'],[bt,'btstatus'],[()=>exportScan({preventDefault(){}}),'status']]){
+          await act();assert.match($(out).textContent,say);assert.doesNotMatch($(out).textContent,/fetch|token|Input|\\[object/);assert(!busy)}}
+      $('codes').value='';reply=cases[0][0];await scan();assert.match($('status').textContent,/^扫描失败：连不上/)""")
