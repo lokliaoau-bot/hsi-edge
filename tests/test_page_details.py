@@ -394,11 +394,15 @@ def test_half_cent_prices_are_shown_as_they_are(live, phone):
     for close, stop, target in ((4.275, 4.167, 4.599), (.255, .247, .279)):
         for r in live['rank'][:2]:
             r.update(candidate(r['ticker'], 'LONG', 'READY', close=close, stop=stop, target=target, anchor=close - .005, open_range=build_site.open_range(close, stop, 'LONG')))
-        live['stocks']['0700.HK']['follow'] = [dict(HELD, side='LONG', entry=close, stop=stop, target=target)]
+        position = dict(HELD, side='LONG', entry=close, stop=stop, target=target)
+        live['stocks']['0700.HK']['follow'] = [dict(position, **more) for more in (
+            {}, dict(until='2026-12-22'), dict(status='UNSETTLED', gap='2026-12-22'), dict(status='UNSETTLED', reason='UNKNOWN_EXIT_OPEN', exit_date='2026-12-22'),
+            dict(status='CLOSED', reason='STOP', exit_date='2026-12-22', exit=stop), dict(status='REVISED'))]
+        live['rank'][2].update(state='NO_SETUP', dropped=dict(date='2026-12-15', side='LONG', level=close))
         b = live['stocks']['0700.HK']['bars']
         b.update({k: [close] * 120 for k in ('o', 'h', 'l', 'c', 'raw')})
         card, page, row, *labels = phone(live, """go('#stock-0700');const labels=id=>$(id).all(e=>e.attrs['aria-label']).map(e=>e.attrs['aria-label']).join();
-            return[$('ready').kids[0].seen,seen('v-stock'),seen('follow'),labels('ready'),labels('v-stock')]""")
+            return[$('ready').kids[0].seen,seen('v-stock'),seen('follow'),labels('ready'),labels('v-stock'),gaveUp(D.rank[2].dropped)]""")
         for text in (card, page, row, *labels):                       # any price: the plan, its range, the ladder read aloud, the calculator, the tables
             assert not (cents := re.search(r'(?<![\d.])\d\.\d\d(?!\d)', text)), text[max(0, cents.start() - 40):cents.end()]
         for text, times in ((card, 3), (page, 8), (row, 1)):
