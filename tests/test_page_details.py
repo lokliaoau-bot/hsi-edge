@@ -10,7 +10,7 @@ import pytest
 
 import build_site
 
-from test_phone_page import DAY, candidate, demo, live, phone  # noqa: F401  (fixtures)
+from test_phone_page import DAY, OPEN, candidate, demo, live, phone  # noqa: F401  (fixtures)
 
 BASE = dict(signal_date='2026-12-02', entry_date='2026-12-03', entry=100., stop=95., target=115.)
 HELD = dict(BASE, status='HELD', sessions=3, ret=.021)
@@ -402,3 +402,13 @@ def test_half_cent_prices_are_shown_as_they_are(live, phone):
             assert text.count(f'{close:.3f}') >= times and not re.search(rf'(?<![\d.]){close:.2f}(?!\d)', text), text
         assert f'跌到 {stop:.3f}' in card and f'放量涨破 {close - .005:.3f}' in card and f'涨到 {target:.3f}' in row
     assert phone(live, "return[9.995,10,10.5,99.999,null].map(price)") == ['9.995', '10.00', '10.50', '100.00', '—']
+
+
+def test_an_explanation_works_without_a_finger_and_goes_away_with_a_scroll(live, phone):
+    """It stayed over the text while the page moved under it, and neither a keyboard nor a screen reader could find the words with one."""
+    got = phone(live, """const on={},tip=$('tip'),out=[];addEventListener=(k,f)=>on[k]=f;tipSetup();const words=[...$('aboutText').all(e=>e.classList.contains('term')),...$('v-sector').all(e=>e.classList.contains('term'))];
+        words[0].click=()=>document.body.fire('click',{target:words[0]});
+        for(const go of[()=>document.body.fire('keydown',{key:'Enter',target:words[0]}),()=>on.scroll(),()=>document.body.fire('keydown',{key:' ',target:words[0]}),()=>document.body.fire('keydown',{key:'Escape',target:words[0]}),
+          ()=>document.body.fire('keydown',{key:'Enter',target:$('headline')})]){go();out.push(tip.style.display)}
+        return[out,words.map(w=>[w.attrs.role,String(w.attrs.tabindex)])]""")
+    assert got[0] == ['block', 'none', 'block', 'none', 'none'] and len(got[1]) > 5 and all(w == ['button', '0'] for w in got[1])
