@@ -81,3 +81,13 @@ def test_codes_are_read_the_way_people_type_them():
         calls.length=0;$('codes').value=typed;await scan();assert.deepEqual(calls[0]?.[1].tickers,['0700.HK','9988.HK'],typed+$('status').textContent)}
       for(const typed of ['',' ',',']){calls.length=0;$('codes').value=typed;await scan();assert.equal(calls[0]?.[1].tickers,null)}
       calls.length=0;$('codes').value='0700, 腾讯';await scan();assert.equal(calls.length,0);assert.match($('status').textContent,/腾讯.*不是港股代码/)""")
+
+
+def test_the_chart_is_drawn_again_at_a_new_width():
+    """The old picture was squeezed to the new width; the price scale of a 4-dollar stock read 4.1 twice."""
+    page("""const bar=(low,high)=>({date:'2026-12-11',open:low,close:high,low,high,ma20:low});
+      Object.assign($('chart'),{clientWidth:1200,clientHeight:320});reply=()=>json(200,{mode:'demo',date:'2026-12-11',bars:[bar(4.05,4.1),bar(4.1,4.21)],signals:[]});
+      await detail();const scale=drawn.filter(d=>d[0]==='fillText').slice(0,5).map(d=>d[1]);assert.equal(new Set(scale).size,5,scale.join());
+      Object.assign($('chart'),{clientWidth:340,clientHeight:240});drawn.length=0;on.resize?.();
+      assert.deepEqual([$('chart').width,$('chart').height],[340,240]);assert(drawn.length>10);
+      clearDetails();drawn.length=0;on.resize();assert.equal(drawn.length,0)""")

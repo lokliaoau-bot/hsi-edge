@@ -112,6 +112,7 @@ global.document={getElementById(id){
         removeAttribute(name){delete this[name]}, getContext(){return {clearRect(){}}}});
     return elements.get(id);
 }};
+global.addEventListener=()=>{};
 global.fetch=async(path,opts)=>{calls.push([path,opts]);return {ok:false,status:409,
     json:async()=>({detail:'扫描快照已失效，请重新扫描'})}};
 """
