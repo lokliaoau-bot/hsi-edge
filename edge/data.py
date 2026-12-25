@@ -1,6 +1,7 @@
 from pathlib import Path
 import sqlite3
 from contextlib import closing
+from functools import lru_cache
 import hashlib
 import json
 import logging
@@ -406,10 +407,18 @@ def _check_concurrent_snapshot(conn, ticker, expected):
         raise ValueError(f'{ticker}：下载期间已有更新快照，拒绝覆盖较新缓存')
 
 
-def _is_damaged(exc):
-    """True only when SQLite says the file itself is broken, not when it is locked, full or read-only."""
+DAMAGED = (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)  # the file itself is broken, not locked, full or read-only
+UNWRITABLE = (sqlite3.SQLITE_READONLY, sqlite3.SQLITE_FULL, sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_IOERR)
+
+
+def _sqlite_code(exc):
     cause = exc if isinstance(exc, sqlite3.Error) else exc.__cause__  # pandas wraps SQLite errors
-    return getattr(cause, 'sqlite_errorcode', 0) & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+    return getattr(cause, 'sqlite_errorcode', 0) & 0xFF
+
+
+@lru_cache(maxsize=None)
+def _warn_once(text):                    # a scan reads 96 series
+    logging.getLogger(__name__).warning(text)
 
 
 def _file_id(path):
@@ -446,7 +455,8 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None, of
     whose close Yahoo has emptied is completed from HKEX's report (`official`, see _official_bars).
 
     A repaired frame is never stored as Yahoo OHLCV or reused in get_history.
-    A damaged cache file is set aside once and the prices are downloaded again.
+    A damaged cache file is set aside once and the prices are downloaded again. A cache that cannot be written (full
+    disk, read-only folder) is no reason to refuse prices: they are downloaded and not stored.
     """
     if mode=='demo': return demo(ticker)
     if mode!='live': raise ValueError('Unknown data mode')
@@ -458,8 +468,11 @@ def get_prices(ticker, mode='demo', refresh=False, *, now=None, db_path=None, of
     try:
         return _live_prices(ticker, refresh, expected, db, official)
     except (sqlite3.Error, pd.errors.DatabaseError) as exc:
-        if not _is_damaged(exc): raise
-        _set_aside(db, opened, exc)
+        if _sqlite_code(exc) in DAMAGED: _set_aside(db, opened, exc)
+        elif _sqlite_code(exc) in UNWRITABLE:
+            _warn_once(f'行情缓存 {db} 写不进去（{exc}），这次下载的行情不保存')
+            db=':memory:'
+        else: raise
     return _live_prices(ticker, refresh, expected, db, official)
 
 
