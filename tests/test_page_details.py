@@ -412,3 +412,9 @@ def test_an_explanation_works_without_a_finger_and_goes_away_with_a_scroll(live,
           ()=>document.body.fire('keydown',{key:'Enter',target:$('headline')})]){go();out.push(tip.style.display)}
         return[out,words.map(w=>[w.attrs.role,String(w.attrs.tabindex)])]""")
     assert got[0] == ['block', 'none', 'block', 'none', 'none'] and len(got[1]) > 5 and all(w == ['button', '0'] for w in got[1])
+
+
+def test_the_opening_does_not_wipe_a_half_typed_name(live, phone):
+    """The page redraws the stock by itself when its state changes; that emptied the field somebody was typing in."""
+    got = phone(live, f"go('#stock-0700');$('stockSearch').value='华';at('{OPEN}');const a=[snapshotState,$('stockSearch').value];go('#stock-9988');return[...a,$('stockSearch').value]")
+    assert got == ['historical', '华', '']

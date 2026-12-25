@@ -491,7 +491,7 @@ const stockPart=keep=>{put($('stockHead'));part('setup',()=>stock(keep),'',()=>s
 function stock(keep){const t=S.ticker||(D.rank.find(r=>r.state==='READY')||D.rank.find(r=>r.state==='WATCH')||D.rank[0]||{}).ticker;S.ticker=t;
  const rank={READY:0,WATCH:1,NO_SETUP:2},rows=D.rank.filter(x=>x.ticker===t).sort((a,b)=>rank[a.state]-rank[b.state]||b.score-a.score);
  const r=rows[0],st=D.stocks[t],show=stockCards;
- $('stockSearch').value='';put($('stockMiss'));
+ if(!keep){$('stockSearch').value='';put($('stockMiss'))}   // kept: the page only redraws itself, at an opening or a close
  if(!r||!st){const why=t&&D.quality.errors[t];put($('stockHead'),h('p',{class:'muted'},why?`${(D.quality.error_names||{})[t]||t}这次没法检查：${why}`:'没有这只股票的数据。只收录恒生指数的 95 只成分股。'));put($('setup'),pastCard(followOf(t)));show(false);return}
  show(true);
  const b=st.bars,i=b.c.length-1,held=followOf(t),open=held.find(x=>x.status==='HELD');
