@@ -73,6 +73,7 @@ th.wrap,td.wrap{white-space:normal}
 .scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 canvas{width:100%;height:320px;display:block;background:#111b2b;border-radius:10px;touch-action:pan-y;margin-top:6px}
 .plan{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;font-size:14px}.plan label span{color:var(--muted);font-size:13px;display:block;margin-bottom:3px}
+.own{margin-top:8px;padding:10px 12px;border-radius:10px;background:var(--panel2)}.own label span{display:block;font-size:13.5px;margin-bottom:4px}.own p{margin:6px 0 0}
 ul.checks{list-style:none;margin:6px 0 0;padding:0;font-size:14px}ul.checks li{margin:5px 0;padding-left:22px;text-indent:-22px}ul.checks li:before{content:"✓";display:inline-block;width:22px;text-indent:0;color:var(--up);font-weight:700}ul.checks li.no:before{content:"✗";color:var(--warn)}
 nav.tabs{position:fixed;bottom:0;left:0;right:0;display:flex;background:rgba(15,23,36,.97);border-top:1px solid var(--line);padding:0 max(0px,env(safe-area-inset-right),calc(50% - 430px)) env(safe-area-inset-bottom) max(0px,env(safe-area-inset-left),calc(50% - 430px));z-index:6}
 nav.tabs a{flex:1;text-align:center;padding:8px 0 7px;color:var(--muted);text-decoration:none;font-size:12.5px}
@@ -183,7 +184,7 @@ const more=(v,up='强',down='弱')=>(v>=0?up:down)+' '+pct(Math.abs(v));
 const STATE={READY:'信号出现',WATCH:'还在等',NO_SETUP:'没有信号'};
 const SIDE={LONG:'买入',SHORT:'卖出'};
 const EXIT={UNKNOWN_EXIT_OPEN:'该离场了，但价格没法确认',STOP:'碰到止损价',STOP_GAP:'开盘直接跳过止损价',STOP_CLOSE:'只有收盘价，已经过了止损价',TARGET:'到了目标价',TIME:'拿满天数',DEFERRED_TIME:'拿满天数（停牌后）'};
-const AUDIT={OVERLAP:'已有持仓，跳过',STOP_DISTANCE:'按开盘价算，止损太近或太远（要在 1.5–6%）',ENTRY_GAP:'开盘价跳得太多（超过 3%）',SUSPENDED_ENTRY:'进场日停牌',ESTIMATED_ENTRY_BAR:'进场日是半日市，没有真实开盘价',UNKNOWN_ENTRY_OPEN:'数据源给的进场日开盘价不对，没法算成交价',UNKNOWN_EXIT_OPEN:'该离场那天的开盘价不对，没法结算',MISSING_ENTRY_BAR:'进场日缺行情',MISSING_HELD_BAR:'持仓中缺行情，无法结算',INVALID_ENTRY_BAR:'进场日行情数据异常，无法确认成交',INVALID_HELD_BAR:'持仓中行情数据异常，无法可靠结算',END_OF_DATA:'还在持仓中（未平仓）',UNRESOLVED_POSITION:'前一笔未了结，暂停',AWAITING_NEXT_SESSION:'等下一个交易日开盘',BEFORE_START:'早于起始日',INVALID_SIGNAL:'信号无效',INVALID_PRICE:'价格无效',INVALID_TARGET:'目标无效',NO_NEXT_SESSION:'没有下一交易日'};
+const AUDIT={OVERLAP:'已有持仓，跳过',STOP_DISTANCE:'按开盘价算，止损太近或太远（要在 1.5–6%）',ENTRY_GAP:'开盘价跳得太多（超过 3%）',SUSPENDED_ENTRY:'进场日停牌',ESTIMATED_ENTRY_BAR:'进场日是半日市，没有真实开盘价',UNKNOWN_ENTRY_OPEN:'进场日没有可信的开盘价（只开半天，或数据源给错），没法算成交价',UNKNOWN_EXIT_OPEN:'该离场那天没有可信的开盘价，没法结算',MISSING_ENTRY_BAR:'进场日缺行情',MISSING_HELD_BAR:'持仓中缺行情，无法结算',INVALID_ENTRY_BAR:'进场日行情数据异常，无法确认成交',INVALID_HELD_BAR:'持仓中行情数据异常，无法可靠结算',END_OF_DATA:'还在持仓中（未平仓）',UNRESOLVED_POSITION:'前一笔未了结，暂停',AWAITING_NEXT_SESSION:'等下一个交易日开盘',BEFORE_START:'早于起始日',INVALID_SIGNAL:'信号无效',INVALID_PRICE:'价格无效',INVALID_TARGET:'目标无效',NO_NEXT_SESSION:'没有下一交易日'};
 const STATUS={SKIPPED:'跳过',UNRESOLVED:'未了结',PENDING:'待执行'};
 // The conditions of the rule: [met (buy), met (sell), missing (buy), missing (sell)]. Thresholds are in gates_zh.
 const CHECK={
@@ -313,7 +314,9 @@ const seenUntil=()=>planIsDated()?null:h('p',{class:'small warn'},`只算到 ${z
 const nameAt=t=>nameOf([...D.rank,...noData()].find(r=>r.ticker===t)||{code:t.replace('.HK','')});
 
 // Yahoo sends recent half-days as one price without an open. Then no stock can close above its open, the rule's last condition.
-const lastEst=s=>s.bars.est[s.bars.est.length-1],lastOpen=s=>s.bars.o[s.bars.o.length-1],noOpens=()=>{const all=Object.values(D.stocks);return all.filter(lastEst).length>all.length*.9};
+const lastEst=s=>s.bars.est[s.bars.est.length-1],lastOpen=s=>s.bars.o[s.bars.o.length-1],noOpen=s=>!!lastEst(s)||lastOpen(s)==null,noOpens=()=>{const all=Object.values(D.stocks);return all.filter(noOpen).length>all.length*.9};
+// Stocks that wait for nothing but an opening price nobody gave: the reader can fill it in (openBox).
+const onlyOpen=()=>D.rank.filter(r=>r.if_open&&!r.if_open.gates.length);
 
 function headline(){const rk=D.rank,ready=rk.filter(r=>r.state==='READY'),q=D.quality;
  // One stock can be watched on both sides: count stocks, not rows. A stock already READY is not also counted as waiting.
@@ -325,7 +328,8 @@ function headline(){const rk=D.rank,ready=rk.filter(r=>r.state==='READY'),q=D.qu
  put($('headline'),
   D.meta.mode!=='live'?h('p',{class:'warn'},'⚠ 现在显示的是合成的假数据，不是真实行情，不能用来判断买卖。'):null,
   h('div',{class:'answer'},planIsDated()?'':zhDay(D.meta.data_date)+'：',ready.length?`${readySet.size} 只股票出现${buy&&sell?'买入或卖出':buy?'买入':'卖出'}信号`:'没有买入信号，也没有卖出信号'),
-  ready.length?null:h('p',{class:'muted'},noOpens()?`${zhDay(D.meta.data_date)}只开半天，数据源没有真实的开盘价，规则的最后一个条件没法判断，所以这天不会有新信号。下个交易日再看。`:bad.length>=10?null:'没有信号很正常，不用硬找。'),
+  ready.length?null:h('p',{class:'muted'},noOpens()?`${zhDay(D.meta.data_date)}只开半天，数据源过后不留真实的开盘价，规则的最后一个条件没法判断，所以这里不会显示新信号。${onlyOpen().length?'':'不过就算知道开盘价，这天也没有新信号：要么收盘的方向不对，要么还差别的条件。'}下个交易日再看。`:bad.length>=10?null:'没有信号很正常，不用硬找。'),
+  onlyOpen().length?h('p',{},h('b',{class:'warn'},'只差开盘价：'),onlyOpen().flatMap((r,k)=>[k?'、':null,h('a',{href:link(r.ticker)},nameOf(r))]),'。点进去，可以自己填那天的开盘价，马上试算。'):null,
   bad.length>=10?h('p',{},h('b',{class:'warn'},`这次只检查了 ${q.covered} 只，另外 ${bad.length} 只没法检查。`),'它们有没有信号，这里看不出来。原因在说明页。'):null,
   h('div',{class:'tiles'},tile(buy,'▲ 买入信号','up'),tile(sell,'▼ 卖出信号','down'),tile(watchN,'还在等','')),
   exits.length?h('p',{},h('b',{class:'warn'},'旧信号该离场了：'),exits.map(x=>`${nameAt(x.ticker)}（${missedExit(x)?zhDay(x.exit_date):''}${EXIT[x.reason]||x.reason}）`).join('、')+'，看下面。'):null,
@@ -389,7 +393,7 @@ function followRow(x,named){const L=x.side==='LONG',P=D.meta.plan,did=L?'买入'
   :unsure(x)?`${zhDay(x.entry_date)}开盘 ${price(x.entry)} ${did}，${zhDay(x.until)}收盘时还拿着（第 ${x.sessions} 天）。`+(x.split?`后来多半拆股、合股或派送过，数据源还没有把以前的价格换算过来，所以没法继续跟踪。这里的进场价、止损价 ${price(x.stop)}、目标价 ${price(x.target)} 都是那以前的价，不能和现在的价比。请看公司公告，或者券商里的持仓。`:`${zhDay(D.meta.data_date)}的价格没法确认，有没有${L?'跌到':'涨到'} ${price(x.stop)} 或${L?'涨到':'跌到'} ${price(x.target)} 还不知道，请自己看一眼行情。`)+(nth(x)>P.days?`照规则最多拿 ${P.days} 个交易日，现在已经过了，该${undo}了。`:nth(x)===P.days?`照规则，这天收盘前也该${undo}。`:'')
   :x.status==='HELD'?`${zhDay(x.entry_date)}开盘 ${price(x.entry)} ${did}，已经第 ${x.sessions} 天（最多 ${P.days} 天）。`+(overdue(x)?`${zhDay(D.meta.data_date)}看不出有没有成交（停牌，或者只开半天），所以改成下次有成交时一开盘就${undo}，不管赚亏。`:`${L?'跌到':'涨到'} ${price(x.stop)} 或${L?'涨到':'跌到'} ${price(x.target)} 就${undo}。`)+(lastDay(x)?`都没碰到，${zhDay(nextDay())}${nextIsHalf()?'（只开半天）':''}收盘前也要${undo}，不管赚亏。`:'')+(shown?`${shown}的行情现在只有收盘价，看不出盘中有没有碰到这两个价；要是那天的页面说过该${undo}，以那天为准。`:'')
   :x.gap?`${zhDay(x.entry_date)}开盘 ${price(x.entry)} ${did}。${zhDay(x.gap)}缺行情，不知道那天有没有${L?'跌到':'涨到'} ${price(x.stop)}（止损）或${L?'涨到':'跌到'} ${price(x.target)}（目标），所以这一次不算进战绩，之后也不再跟踪。请自己看一眼行情。`
-  :x.status==='UNSETTLED'?`${zhDay(x.entry_date)}开盘 ${price(x.entry)} ${did}。${zhDay(x.exit_date)}照规则该${undo}了（止损价 ${price(x.stop)}），但数据源给的开盘价不对，没法确认是什么价，所以这一次不算进战绩。`
+  :x.status==='UNSETTLED'?`${zhDay(x.entry_date)}开盘 ${price(x.entry)} ${did}。${zhDay(x.exit_date)}照规则该${undo}了（止损价 ${price(x.stop)}），但那天没有可信的开盘价（只开半天，或数据源给错），没法确认是什么价，所以这一次不算进战绩。`
   :x.status==='SKIPPED'?`${zhDay(x.signal_date)}的${SIDE[x.side]}信号，${zhDay(x.entry_date)}没${did}：${AUDIT[x.reason]||x.reason}。`
   :`${zhDay(x.entry_date)}开盘 ${price(x.entry)} ${did}，${zhDay(x.exit_date)}${EXIT[x.reason]||x.reason}，按 ${price(x.exit)} ${undo}。`;
  return h('div',{class:'past'},h('div',{class:'line'},h('div',{},h('span',{class:L?'up':'down'},L?'▲ ':'▼ '),named?h('a',{href:link(x.ticker),style:'color:inherit'},h('b',{},nameAt(x.ticker)),nameAt(x.ticker)===code?null:h('span',{class:'cd'},code)):h('b',{},SIDE[x.side]+'信号')),
@@ -477,14 +481,36 @@ function spanChips(){put($('spanChips'),[[60,'3 个月'],[120,'6 个月']].map((
 
 // A breakout of the last days that no longer counts. The reader may remember it, and the chart still shows it.
 const gaveUp=x=>{const L=x.side==='LONG';return `${zhDay(x.date)}放量${L?'涨':'跌'}破过 ${price(x.level)}，但后来${L?'跌回这个价以下':'涨回这个价以上'}太多，这一次不算了。现在没有信号，不用盯着，有信号会出现在“信号”页。`};
+const TURN=L=>`通常说明${L?'买':'卖'}的人又占上风了。`;
+// Which half of the third step is missing. if_open: only the opening price is (only_the_open in build_site.py).
+function notTurned(r){const L=r.side==='LONG',b=D.stocks[r.ticker].bars,n=b.c.length-1,c=b.c[n],p=b.c[n-1],o=b.o[n],day=zhDay(D.meta.data_date),than=v=>`${price(v)} ${c>v?'高':'低'}`;
+ return(r.if_open?`${day}收盘 ${price(c)}，比前一天的 ${than(p)}，这一半做到了。另一半要看开盘价，但${D.meta.half_day?'这天只开半天，数据源过后不留真实的开盘价':'数据源给的开盘价不对'}，所以程序没法判断。`
+  :c===p?`还没有：${day}收盘 ${price(c)}，和前一天一样。`:c>p!==L?`还没有：${day}收盘 ${price(c)}，比前一天的 ${than(p)}。`
+  :noOpen(D.stocks[r.ticker])?`${day}的开盘价不明，没法判断。`:`还没有：${day}收盘 ${price(c)}，比前一天的 ${than(p)}，但没有${L?'高':'低'}过当天的开盘价 ${price(o)}。`)
+  +`要等一天${L?'收涨，而且收盘高于开盘':'收跌，而且收盘低于开盘'}，${TURN(L)}`}
+// The reader's own opening price of the data date. Like the closing price below: on this phone only, in no signal or record.
+// The rule only asks on which side of the close the open was; r.if_open is the program's own answer for the right side.
+function openBox(r){const L=r.side==='LONG',did=L?'买入':'做空',t=r.ticker,b=D.stocks[t].bars,n=b.c.length-1,C=b.raw[n],k=C/b.c[n],lo=b.l[n]*k,hi=b.h[n]*k,day=zhDay(D.meta.data_date),out=h('div',{role:'status'}),was=ownPrices('hsi-open',D.meta.data_date)[t];
+ const say=o=>{if(lastEst(D.stocks[t])?Math.abs(o/C-1)>.25:o<lo-.0011||o>hi+.0011)return h('p',{class:'warn'},lastEst(D.stocks[t])?`和收盘价 ${price(C)} 差太多，请看有没有打错。`:`不在这天的最低价 ${price(lo)} 和最高价 ${price(hi)} 之间，请看有没有打错。`);
+  const said=`按你填的 ${price(o)} 算：收盘 ${price(C)} `;if((L?1:-1)*(C-o)<=0)return h('p',{class:'plain'},said+`没有${L?'高':'低'}过开盘价，这一步没完成，所以没有信号。`);
+  const g=r.if_open.gates,done=said+`${L?'高':'低'}过开盘价，这一步完成了。`;
+  if(g.includes('waiting_pullback'))return h('p',{class:'plain'},done+`不过这样一来，这天本身又是一次放量${L?'突破':'跌破'}，规则要从头再等 3 天，所以还没有信号。`);
+  if(g.length)return h('p',{class:'plain'},done+`不过还差 ${g.length} 项：${g.map(x=>CHECK[x]?CHECK[x][L?2:3]:x).join('、')}，所以还是没有信号。`);
+  const[a,z]=r.if_open.open_range,held=followOf(t).some(x=>x.status==='HELD');
+  return h('div',{},h('p',{class:'plain'},done+`${TOTAL} 项都满足，照规则，${day}收盘后就是${SIDE[r.side]}信号。`+(held?`不过规则手上还有之前那笔，那笔结束以前不会再${did}。`:`规则会在 ${zhDay(nextDay())}开盘时${did}：开盘价要在 ${price(a)} 到 ${price(z)} 之间，超出就放弃；止损价 ${price(r.stop)}。`)+'程序自己没有这个开盘价，所以不会放到“信号”页，也不算进战绩。'),caution(r.side,'以上只是按你填的价试算，不是买卖建议。'))};
+ const en=h('input',{id:'myOpen',type:'text',inputmode:'decimal',autocomplete:'off',value:was?String(was):'',placeholder:'例如 '+price(C)});
+ const show=()=>{const typed=en.value.normalize('NFKC').trim(),o=Number(typed),good=o>0&&isFinite(o);keepPrice('hsi-open',D.meta.data_date,t,typed&&good?o:0);
+  put(out,!typed?null:good?say(o):h('p',{class:'warn'},'请只填数字，例如 '+price(C)+'，小数点用“.”。'))};
+ en.addEventListener('input',show);if(was)show();
+ return h('div',{class:'own'},h('label',{},h('span',{},`自己填：${day}的开盘价（港元）`),en),h('p',{class:'small muted'},`在行情软件的日 K 线上点 ${day}那一根，看“开”。要港股正股的价，CFD 平台的报价会有一点不同。只存在这部手机里。`),out)}
 // Four steps a beginner can follow; every gate belongs to exactly one step.
 function story(r){const L=r.side==='LONG',w=waiting(r),miss=ks=>ks.filter(g=>r.gates.includes(g)),lack=ks=>'还差：'+ks.map(g=>CHECK[g][L?2:3]).join('、')+'。';
  const back=miss(['retrace','quiet','anchor_near','ma_near','structure']),turn=miss(['trigger']),rest=miss(['trend','rs20','liquid_calendar','stop_range','score']);
- const li=(ok,title,text)=>h('li',{class:ok?'ok':'todo'},h('b',{},title),h('div',{class:'muted'},text));
+ const li=(ok,title,text,more)=>h('li',{class:ok?'ok':'todo'},h('b',{},title),h('div',{class:'muted'},text),more);
  return h('ol',{class:'steps'},
   li(true,L?'放量突破':'放量跌破',`${zhDay(r.break_date)}成交量是平时的 ${fmt(r.rvol,1)} 倍，收盘${L?'涨破':'跌破'} ${price(r.anchor)}（之前 20 天的最${L?'高':'低'}价）。通常说明${L?'买':'卖'}的人突然变多。`),
   li(!w&&!back.length,L?'缩量回落':'缩量反弹',w?`还早：规则要先等 3 天，看${L?'回落':'反弹'}后站不站得住。`:back.length?lack(back):`价格回到${L?'突破':'跌破'}价和均线附近，最近 3 天的成交量平均只有${L?'突破':'跌破'}那天的 ${pct(r.quiet,0)}。通常说明${L?'急着卖':'抢着买'}的人不多。`),
-  li(!w&&!turn.length,L?'重新转强':'重新转弱',w?'等上一步完成再看。':turn.length?(lastEst(D.stocks[r.ticker])?`${zhDay(D.meta.data_date)}只开半天，没有真实的开盘价，没法判断。`:lastOpen(D.stocks[r.ticker])==null?'数据源给的开盘价不对，没法判断。':'还没有。')+`要等一天${L?'收涨，而且收盘高于开盘':'收跌，而且收盘低于开盘'}。`:`${zhDay(D.meta.data_date)}收${L?'涨':'跌'}，收盘${L?'高':'低'}于开盘。`),
+  li(!w&&!turn.length,L?'重新转强':'重新转弱',w?'等上一步完成再看。':turn.length?notTurned(r):`${zhDay(D.meta.data_date)}收${L?'涨':'跌'}，收盘${L?'高':'低'}于开盘。${TURN(L)}`,!w&&turn.length&&r.if_open?openBox(r):null),
   li(!w&&!rest.length,'大方向和风险',w?'等上面几步完成再检查。':rest.length?lack(rest):`20 日均线往${L?'上':'下'}走，近 20 天比恒指${more(r.rs20)}，止损距离 ${pct(toStop(r))}，合适。`))}
 function checks(r){const L=r.side==='LONG';return h('details',{class:'small'},h('summary',{},`逐条看 ${TOTAL} 项条件`),h('ul',{class:'checks'},Object.entries(CHECK).map(([g,t])=>r.gates.includes(g)?h('li',{class:'no'},t[L?2:3],h('span',{class:'muted'},'：'+(D.gates_zh[g]||g))):h('li',{},t[L?0:1]))),h('p',{class:'muted'},term('分数',TIP.score),` ${r.score}/100。新闻、财报和券商能不能做空，都没有检查。`))}
 
@@ -500,7 +526,7 @@ function stock(keep){const t=S.ticker||(D.rank.find(r=>r.state==='READY')||D.ran
  put($('stockHead'),h('div',{class:'line'},h('div',{},h('span',{class:'nm'},nameOf(r)),h('span',{class:'cd'},r.code+' · '+r.sector)),h('span',{class:'px'},price(b.raw[i]),i?h('span',{class:'small '+(b.c[i]>=b.c[i-1]?'up':'down')},' '+change(b.c[i]/b.c[i-1]-1)):null)),
   h('div',{class:'small muted'},`近 20 天比恒指${more(r.rs20)} · 一手 ${r.board_lot??'—'} 股`,r.name_hk&&r.name_hk!==r.name?` · 港交所名称 ${r.name_hk}`:null,r.short_designated==='Y'?[' · ',term('可以做空',TIP.short)]:null));
  manual(t,rows,keep);
- put($('setup'),rows.map(r=>{const L=r.side==='LONG';
+ if(!(keep&&(document.activeElement||{}).id==='myOpen'))put($('setup'),rows.map(r=>{const L=r.side==='LONG';   // not while an opening price is being typed
   if(r.state==='NO_SETUP')return h('div',{class:'card lvl-none'},sigBadge(r),h('p',{class:'plain'},open?'没有新的信号。之前那次还没结束，看下面。':r.dropped?gaveUp(r.dropped):'最近 15 个交易日没有“放量突破”，也没有“放量跌破”，规则对它没有看法。不用盯着，有信号会出现在“信号”页。'),
    h('p',{class:'small muted'},b.ma20&&b.ma20[i]!=null?`现在股价在 20 日均线${b.c[i]>=b.ma20[i]?'上面':'下面'}。`:null));
   return h('div',{class:'card lvl-'+(r.state==='READY'?(L?'good':'bad'):'mixed')},h('div',{class:'line'},sigBadge(r),h('span',{class:'small muted'},waiting(r)?`刚${L?'突破':'跌破'}`:r.gates.length?`满足 ${TOTAL-r.gates.length} / ${TOTAL} 项`:`${TOTAL} 项全部满足`)),
@@ -513,9 +539,10 @@ function stock(keep){const t=S.ticker||(D.rank.find(r=>r.state==='READY')||D.ran
 
 // The reader's own closing price of the session after the data date. It stays on this phone, enters no signal, record or
 // statistic, and is gone as soon as the official price is here (nextDay() is another day then).
-let mine=null;
-function myCloses(){if(!mine||mine.day!==nextDay()){try{mine=JSON.parse(localStorage.getItem('hsi-close'))}catch(e){}if(!mine||mine.day!==nextDay()||!mine.v)mine={day:nextDay(),v:{}}}return mine.v}
-function keepClose(t,v){const m=myCloses();if(v>0)m[t]=v;else delete m[t];try{localStorage.setItem('hsi-close',JSON.stringify(mine))}catch(e){}}
+const own={};   // key in localStorage -> the prices typed for one day
+function ownPrices(key,day){if(!own[key]||own[key].day!==day){let m=null;try{m=JSON.parse(localStorage.getItem(key))}catch(e){}own[key]=m&&m.day===day&&m.v?m:{day,v:{}}}return own[key].v}
+function keepPrice(key,day,t,v){const m=ownPrices(key,day);if(v>0)m[t]=v;else delete m[t];try{localStorage.setItem(key,JSON.stringify(own[key]))}catch(e){}}
+const myCloses=()=>ownPrices('hsi-close',nextDay()),keepClose=(t,v)=>keepPrice('hsi-close',nextDay(),t,v);
 // What one closing price settles by itself: the open, high, low and volume of that day and the index are not known.
 // exit: how the rule ends the open position; plan: the same for yesterday's signal, if it was bought at the open;
 // signal: why a signal is impossible that day, or MAYBE. tests/test_manual_close.py compares all of it with the program.

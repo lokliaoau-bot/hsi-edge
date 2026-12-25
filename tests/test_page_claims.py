@@ -230,12 +230,12 @@ def test_an_unconfirmed_price_does_not_hide_an_open_position(phone, monkeypatch,
 
 def test_an_unknown_open_is_named_as_the_reason(live, phone):
     row = next(r for r in live['rank'] if r['ticker'] == '0700.HK')
-    row.update(state='WATCH', gates=['trigger'])
+    row.update(state='WATCH', gates=['trigger'], if_open=dict(gates=[], open_range=[99., 101.]))
     stock = live['stocks']['0700.HK']
     stock['bars']['o'][-1] = None
     stock['follow'] = [dict(status='SKIPPED', side='LONG', signal_date='2026-12-21', entry_date='2026-12-22', reason='UNKNOWN_ENTRY_OPEN')]
     text = phone(live, "go('#stock-0700');return seen('v-stock')")
-    assert '数据源给的开盘价不对，没法判断' in text and '数据源给的进场日开盘价不对，没法算成交价' in text and '开 不明 高' in text
+    assert '数据源给的开盘价不对，所以程序没法判断' in text and '进场日没有可信的开盘价（只开半天，或数据源给错），没法算成交价' in text and '开 不明 高' in text
 
 
 def test_a_trade_that_ended_at_an_unknown_price_is_still_announced(live, phone):

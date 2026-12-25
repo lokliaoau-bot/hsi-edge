@@ -32,7 +32,7 @@ from edge.data import BASIS, ROOT, StaleDataError, next_review, universe, univer
 from edge.research import CAVEATS, COSTS, pooled, verdict
 from edge import h07, journal, x01
 from edge.scanner import scan_market
-from edge.strategy import STRATEGY_ID, STRATEGY_NAME_ZH, STRATEGY_VERSION, Config, signals
+from edge.strategy import STRATEGY_ID, STRATEGY_NAME_ZH, STRATEGY_VERSION, Config, if_opened, signals
 
 APP_VERSION = '0.4'
 BARS = 120
@@ -113,6 +113,21 @@ def open_range(close, stop, side) -> list[float]:
     steps = lambda price: 1000 if price <= .25 else 200 if price <= 10 else 100                   # per dollar
     low, high = entry_range(close, stop, 1 if side == 'LONG' else -1, slippage_bps=COSTS['slippage_bps'])
     return [math.ceil(round(low * steps(low), 6)) / steps(low), math.floor(round(high * steps(high), 6)) / steps(high)]
+
+
+def only_the_open(f: pd.DataFrame, r) -> dict | None:
+    """What the rule would say of a waiting stock if its unknown opening price was on the right side of the close.
+    None: the open is known, or it decides nothing, because the close was not beyond the one of the day before."""
+    last, up = f.iloc[-1], 1 if r.side == 'LONG' else -1
+    if r.state != 'WATCH' or not (last.get('open_unknown', False) or last.get('est_bar', False)):
+        return None
+    if 'trigger' not in str(r.failed_gates).split('; ') or not up * (last.close - f.close.iloc[-2]) > 0:
+        return None
+    then = if_opened(f, r.side)
+    if then is None:
+        return None
+    gates = [g for g in then.failed_gates.split('; ') if g]
+    return dict(gates=gates, open_range=None if gates else open_range(then.close, then.stop, r.side))
 
 
 def exit_reason(f: pd.DataFrame, r) -> str:
@@ -403,6 +418,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
                          rvol=num(getattr(r, 'rvol_break', None), 1), quiet=num(getattr(r, 'pullback_ratio', None), 2),
                          dropped=dropped(scan.features[r.ticker], scan.signals[r.ticker]) if r.state == 'NO_SETUP' else None,
                          open_range=open_range(r.close, r.stop, r.side) if r.state == 'READY' else None,
+                         if_open=only_the_open(scan.features[r.ticker], r),
                          board_lot=None if info is None else int(info.board_lot),
                          short_designated=None if info is None else info.short_designated))
     research, runs = {}, {}
@@ -416,7 +432,7 @@ def build(mode: str, refresh: bool, reps: int) -> dict:
     now = pd.Timestamp.now(tz='UTC')
     upcoming = [day(d) for d in half_days() if scan.date < d <= scan.date + pd.Timedelta(120, 'D')]
     payload = dict(
-        meta=dict(app=APP_VERSION, mode=mode, data_date=day(scan.date), built_utc=now.isoformat(timespec='seconds'),
+        meta=dict(app=APP_VERSION, mode=mode, data_date=day(scan.date), half_day=scan.date in half_days(), built_utc=now.isoformat(timespec='seconds'),
                   built_hkt=now.tz_convert('Asia/Hong_Kong').strftime('%Y-%m-%d %H:%M'), code=git_sha(),
                   source=scan.source,
                   basis=BASIS if mode == 'live' else 'synthetic', universe_asof=(listed := universe().effective_date.max()),
