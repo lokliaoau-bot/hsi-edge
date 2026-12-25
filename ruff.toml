@@ -11,7 +11,6 @@ select = ["F", "E9", "PLE", "B002", "B003", "B005", "B006", "B012", "B015", "B01
 [lint.per-file-ignores]
 "tests/*" = ["F811"]                       # a fixture imported from another test file; tests/test_lint.py looks for repeated test names
 # Harmless today, each checked by hand. Remove a line when its file is changed anyway.
-"app.py" = ["F401"]                        # lines 1, 4, 5: unused imports
 "edge/accuracy.py" = ["F401"]              # line 12: reconcile, imported from here by research/accuracy_demo.py and a test
 "edge/backtest.py" = ["B023"]              # line 159: record() is called in the same turn of the loop
 "edge/x01.py" = ["B023"]                   # lines 56 and 384: flag() and raw() are called in the same turn of the loop
