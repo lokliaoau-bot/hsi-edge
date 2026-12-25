@@ -1,4 +1,6 @@
 """Small rules that no other test would miss: each one was broken on purpose (qa/mutate.py) and every test still passed."""
+import inspect
+import sqlite3
 import sys
 from types import SimpleNamespace
 
@@ -6,15 +8,16 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from edge import data, journal
-from edge.backtest import metrics, simulate, size_position
+from edge import data, hkex, journal
+from edge.backtest import entry_range, metrics, simulate, size_position
 from edge.calendar import journal_window, last_completed, sessions, snapshot_window
 from edge.data import demo
-from edge.research import verdict
+from edge.research import COSTS, verdict
 from edge.scanner import scan_market
 from edge.strategy import Config, repair_volume_defects
 from test_edge import sample
-from test_ops_journal import add
+from test_hsi_close import DAY, REPORT
+from test_ops_journal import CANDIDATE, add, inp
 
 
 @pytest.mark.parametrize('field, allowed, refused', [
@@ -70,6 +73,19 @@ def test_the_sizing_default_is_the_registered_risk():
     assert size_position(1_000_000, 100, 90) == int(1_000_000 * Config().risk_fraction / 10) == 300
 
 
+def test_costs_left_out_of_a_call_are_the_registered_ones():
+    for call in (simulate, entry_range):
+        given = inspect.signature(call).parameters
+        assert {k: v for k, v in COSTS.items() if k in given} == {k: given[k].default for k in COSTS if k in given}
+
+
+def test_a_calendar_that_repeats_or_goes_back_is_refused():
+    f, s = sample()
+    for index in (f.index[[0, 1, 1, 2]], f.index[::-1]):
+        with pytest.raises(ValueError, match='Invalid session index'):
+            simulate(f, s, session_index=index)
+
+
 def test_only_a_flat_bar_without_any_trade_is_repaired():
     f = demo('0700.HK').iloc[:40].astype(float)
     flat = f.copy()
@@ -91,6 +107,19 @@ def short_scan(ticker, bars, bench=None):
 def test_a_newly_listed_stock_is_called_new_not_incomplete():
     assert short_scan('0700.HK', 64).errors == {'0700.HK': '历史不足（64 根日线，至少需要 65 根）'}
     assert short_scan('0700.HK', 65).errors == {}
+
+
+def test_a_suspended_stock_is_named_with_its_days():
+    full = demo('0700.HK').astype(float)
+
+    def without_trade(*days):
+        f = full.copy()
+        f.iloc[list(days), 4] = 0
+        return scan_market(tickers=['0700.HK'], loader=lambda t, *a: f if t == '0700.HK' else demo(t)).errors.get('0700.HK')
+    date = lambda i: str(full.index[i].date())
+    assert without_trade(-1) == f'{date(-1)} 成交量为 0（疑似停牌）'
+    assert without_trade(-70, -40, -7) == f'近 61 个交易日有 2 天零成交（疑似停牌）：{date(-40)}、{date(-7)}'     # 70 days ago is over
+    assert without_trade(-62) is None and without_trade(-61) == f'近 61 个交易日有 1 天零成交（疑似停牌）：{date(-61)}'
 
 
 def test_a_scan_needs_an_index_history_and_a_stock():
@@ -139,6 +168,39 @@ def test_the_hourly_close_asks_for_the_day_itself(monkeypatch):
     monkeypatch.setitem(sys.modules, 'yfinance', SimpleNamespace(Ticker=lambda t: SimpleNamespace(history=history)))
     known = pd.Series(22000. + days[:-1].day, index=days[:-1])
     assert data._hourly_close(day, known) == 22015. and asked['start'] <= day - pd.Timedelta(days=7)      # a week, even over a holiday
+
+
+def test_research_does_not_read_a_cache_on_another_price_basis(monkeypatch, tmp_path):
+    f = demo('0700.HK').iloc[:80].round(2)
+    asked = []
+
+    def history(**_):
+        asked.append(1)
+        return f.assign(**{'Adj Close': f.close})
+    monkeypatch.setitem(sys.modules, 'yfinance', SimpleNamespace(Ticker=lambda t: SimpleNamespace(history=history)))
+    db, end = tmp_path / 'p.sqlite', f.index[-1]
+    data.get_prices('0700.HK', 'live', now=f'{end.date()}T18:00:00+08:00', db_path=db)
+    data.get_history('0700.HK', end, db_path=db)
+    assert len(asked) == 1                                             # the same basis: nothing is downloaded again
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE cache_metadata SET basis='unadjusted'")
+    data.get_history('0700.HK', end, db_path=db)
+    assert len(asked) == 2
+
+
+def test_an_empty_row_of_a_cancelled_day_is_dropped_whatever_its_volume_says(monkeypatch):
+    days = sessions('2026-12-14', '2026-12-18')
+    monkeypatch.setattr(data, 'unplanned', lambda: [days[2]])
+    for volume, kept in ((0., 4), (np.nan, 4), (5., 5)):
+        raw = pd.DataFrame(dict(close=100., volume=[1., 1., volume, 1., 1.]), index=days)
+        assert len(data._opened(raw)) == kept
+
+
+@pytest.mark.parametrize('line', ['0.00 0.00 22332.37 -22332.37 -100.000', '22126.36 22126.36 0.00 +22126.36 +100.000', '0.00 0.00 0.00 +0.00 +0.000'])
+def test_an_index_level_of_zero_is_a_contradiction(line):
+    text = REPORT.replace('22056.41 22126.36 22332.37   -206.01  -0.922', line)
+    with pytest.raises(hkex.ReportMismatch):
+        hkex._parse_close(text, DAY)
 
 
 # ---------- the calendar and the journal ----------
@@ -199,3 +261,16 @@ def test_an_open_result_forbids_only_a_favourable_verdict():
     good, bad = stat(mean=.2, t=3.), stat(t=-3.)
     assert verdict({'all': good, 'signal_minus_random': good, 'unresolved': 1})['title'] == '还不能判断'
     assert verdict({'all': bad, 'signal_minus_random': bad, 'unresolved': 1})['title'] == '过去不赚钱'
+
+
+def test_one_stock_cannot_be_recorded_twice_on_a_side(tmp_path):
+    day = inp()
+    for more, fine in ((dict(CANDIDATE, ticker='0001.HK', side='SHORT'), True), (dict(CANDIDATE, ticker='0001.HK', score=71), False)):
+        data_ = dict(day, candidates=[*day['candidates'], more])
+        folder = tmp_path / str(fine)
+        if fine:
+            assert journal.append(data_, folder, now=pd.Timestamp(day['built_utc']).to_pydatetime()) == 'recorded'
+        else:
+            with pytest.raises(ValueError, match='duplicate journal candidate'):
+                journal.append(data_, folder, now=pd.Timestamp(day['built_utc']).to_pydatetime())
+            assert not (folder / 'signals.csv').exists()
