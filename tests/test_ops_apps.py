@@ -1,12 +1,14 @@
 """The Streamlit page must describe the prices the scanner actually uses (edge.data.BASIS)."""
 import ast
+import json
 from pathlib import Path
 import sys
 
 from packaging.requirements import Requirement
 import pytest
 
-from edge.data import BASIS
+from edge.data import BASIS, StaleDataError
+import scan_cli
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -55,6 +57,20 @@ def test_the_core_list_has_every_package_the_code_and_the_tests_import():
     assert {names.get(n, n) for n in used - own - apart} <= set(core)
     locked = dict(line.rstrip(' \\').split('==') for line in listed('requirements-lock.txt') if '==' in line)
     assert all(locked[name] in versions for name, versions in core.items())
+
+
+def test_the_command_line_creates_the_folder_and_says_why_a_scan_failed(monkeypatch, capsys, tmp_path):
+    """A missing folder was only noticed after the whole download, and a failed download ended in a traceback."""
+    scan, out = scan_cli.scan_market, tmp_path / 'new' / 'scan.csv'
+    monkeypatch.setattr(scan_cli, 'scan_market', lambda mode, refresh: scan(mode, ['0700.HK', '9988.HK'], refresh))
+    monkeypatch.setattr(sys, 'argv', ['scan_cli.py', '--out', str(out)])
+    assert scan_cli.main() == 0 and out.read_text(encoding='utf-8-sig').count('.HK') == 2
+    assert json.loads(Path(f'{out}.quality.json').read_text(encoding='utf-8'))['covered'] == 2
+
+    def offline(*_, **__):
+        raise StaleDataError('读取恒指行情失败')
+    monkeypatch.setattr(scan_cli, 'scan_market', offline)
+    assert scan_cli.main() == 1 and capsys.readouterr().err == '扫描失败：读取恒指行情失败\n'
 
 
 def listed(name):
