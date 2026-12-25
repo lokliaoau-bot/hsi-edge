@@ -77,3 +77,15 @@ def test_template_wording_is_honest():
     html = build_site.TEMPLATE.read_text(encoding='utf-8')
     assert '可进场' not in html                      # baseline B3 is not an entry signal
     assert '技术条件满足' in html and 'B3' in html
+
+
+def test_a_fault_in_the_program_is_one_plain_line_and_a_traceback(monkeypatch, capsys, tmp_path):
+    """GitHub's run page showed only "exit code 1" for anything but missing prices."""
+    monkeypatch.setattr(build_site, 'build', lambda *a: {}['quality'])
+    monkeypatch.setattr(build_site, 'OUT', tmp_path / 'site')
+    monkeypatch.setattr('sys.argv', ['build_site.py', '--mode', 'live'])
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
+    assert build_site.main() == 1 and not (tmp_path / 'site').exists()
+    out, err = capsys.readouterr()
+    assert out.count("程序出错，请把这次运行的网址交给 AI 修：KeyError：'quality'") == 2 and '::error title=' in out
+    assert 'Traceback' in err and 'test_site.py' in err

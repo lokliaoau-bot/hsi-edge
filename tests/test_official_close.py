@@ -258,6 +258,26 @@ def test_one_price_without_a_report_or_outside_it_is_treated_as_before(night):
     assert '不采用' in scan.errors['0700.HK'] and '0700.HK' not in scan.bar_repairs and len(scan.bar_repairs) == 2
 
 
+@pytest.mark.parametrize('row', ['empty', 'absent'])
+def test_a_suspended_stock_is_no_gap_in_the_data_at_night_either(night, row):
+    """In the evening its row has the old price and no volume; after midnight nothing. Counted as missing, it used up one
+    of the two stocks that may be missing before the whole page stops."""
+    for f in (night.full['0700.HK'], night.now['0700.HK']):
+        f.loc[DAY, ['Open', 'High', 'Low', 'Close', 'Adj Close']] = f.Close.iloc[-2]
+        f.loc[DAY, 'Volume'] = 0
+    good = night.quotes
+    night.quotes = lambda day, codes: {**good(day, codes), 700: None}
+    evening = night.scan()
+    night.blank(DAY)
+    if row == 'absent':
+        night.now['0700.HK'] = night.now['0700.HK'].iloc[:-1]
+    late = night.scan()
+    for scan in (evening, late):
+        assert not scan.stale and scan.no_volume == ['0700.HK'] and '停牌' in scan.errors['0700.HK'] and list(scan.features) == ['0005.HK', '9988.HK']
+    night.unread = True                                                 # without the report nothing proves it
+    assert '0700.HK' in night.scan().stale
+
+
 def test_one_price_without_volume_on_a_full_day_is_not_completed(night):
     """There it means that Yahoo has no quote, or that the stock did not trade."""
     f = night.now['0700.HK']

@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 import time
 import numpy as np
 import pandas as pd
-from .data import universe,get_prices,no_answer,forget_answers,BENCHMARK,INDEX_SOURCES,StaleDataError
+from .data import universe,get_prices,no_answer,forget_answers,BENCHMARK,INDEX_SOURCES,StaleDataError,Suspended
 from .calendar import half_days,sessions
 from .hkex import disagreement,hsi_close,stock_quotes,ReportMismatch,ReportUnavailable
 from .strategy import clean,features_from_closes,signals,sector_context,Config
@@ -160,7 +160,7 @@ def scan_market(mode='demo',tickers=None,refresh=False,progress=None,loader=None
                     raise StaleDataError(f'{t}：无法确认 {date.date()} 的最新行情')
             except Exception as e:
                 errors[t]=str(e) or type(e).__name__
-                stale.append(t)
+                (no_volume if isinstance(e,Suspended) else stale).append(t)
                 continue
             if not bars.index.isin(sessions(bars.index[0],date)).all():
                 raise ValueError('股票行情含非交易日记录')

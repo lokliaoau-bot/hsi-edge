@@ -18,6 +18,10 @@ class StaleDataError(ValueError):
     """The source has no bar for the latest completed session (never filled from old data)."""
 
 
+class Suspended(StaleDataError):
+    """No bar because the stock did not trade: HKEX's report says that it was suspended."""
+
+
 def no_answer(exc):
     """A timeout, a rate limit, a dropped connection, or an error page where JSON was expected: asking again may help.
     Any other ValueError is about the data itself, and so is Yahoo's reply for a stock that was not listed yet in
@@ -497,6 +501,9 @@ def _live_prices(ticker, refresh, expected, db, official=None):
             reason = f'{ticker}：数据源还没有 {expected.date()} 的行情，不用旧数据代替（missing latest completed session）'
             if ticker == BENCHMARK:
                 raise StaleDataError(reason)
+            # After midnight a suspended stock has no close either. In the evening it has the old one without a volume.
+            if official is not None and official(expected).get(int(ticker[:-3]), 0) is None and not raw.volume.get(expected, 0) > 0:
+                raise Suspended(f'{expected.date()} 停牌（港交所官方日报写明）')
             try:
                 raw, f, daily_retry = _retry_stock_daily(history, raw, f, expected)
             except Exception as exc:

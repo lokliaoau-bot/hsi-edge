@@ -18,6 +18,7 @@ import os
 import shutil
 import subprocess
 import sys
+import traceback
 import unicodedata
 from dataclasses import replace
 from pathlib import Path
@@ -500,9 +501,16 @@ def main() -> int:
     p.add_argument('--reps', type=int, default=5, help='random-control replicates per trade (0 = skip)')
     a = p.parse_args()
     try:
-        payload = build(a.mode, a.refresh, a.reps)
+        return publish(a)
     except StaleDataError as exc:              # the index itself cannot be verified
         return not_published(str(exc))
+    except Exception as exc:                   # a fault in the program: the details for whoever repairs it, one line for the owner
+        traceback.print_exc()
+        return not_published(f'程序出错，请把这次运行的网址交给 AI 修：{type(exc).__name__}：{exc}')
+
+
+def publish(a) -> int:
+    payload = build(a.mode, a.refresh, a.reps)
     q = payload['quality']
     if q.get('index_repairs'):
         print(payload['meta']['source'])
