@@ -91,3 +91,11 @@ def test_the_chart_is_drawn_again_at_a_new_width():
       Object.assign($('chart'),{clientWidth:340,clientHeight:240});drawn.length=0;on.resize?.();
       assert.deepEqual([$('chart').width,$('chart').height],[340,240]);assert(drawn.length>10);
       clearDetails();drawn.length=0;on.resize();assert.equal(drawn.length,0)""")
+
+
+def test_a_ready_stock_never_stands_without_the_losing_record():
+    """AGENTS.md rule 8, and what the phone page corrected on 25 December: the direction of the survivorship bias, dividends."""
+    text = re.sub(r'<[^>]+>', '', HTML.split('<script>')[0])
+    for said in ('不是买卖建议', '不是 J Law 的规则', '过去是亏钱的', '做多的成绩会偏好看，做空的会偏难看', '价格已按分红复权'):
+        assert said in text, said
+    assert '未处理完整公司行动' not in text and 'v0.2' not in text and '数据失败' not in HTML     # a suspended stock is no failure
