@@ -208,6 +208,9 @@ def _index_closes(raw, validated, expected):
     planned = sessions(raw.index[0], expected)
     if not raw.index.isin(planned).all():
         raise ValueError('Unexpected non-session bar in ^HSI')
+    # To the cent, an index never closes where it closed the day before: without any volume, that is no session yet.
+    again = validated.index[validated.close.eq(validated.close.shift()) & validated.volume.le(0)].intersection(planned[-MAX_INDEX_GAPS:])
+    raw, validated = raw.drop(again), validated.drop(again)
     gaps = planned.difference(validated.index)
     if not len(gaps):
         return None  # Unchanged, complete Yahoo OHLCV snapshot.
@@ -460,6 +463,7 @@ def _live_prices(ticker, refresh, expected, db, official=None):
             if closes is not None:
                 _check_concurrent_snapshot(conn, ticker, expected)
                 return closes
+            raw=_opened(raw); f=f.loc[f.index.isin(raw.index)]      # a day may just have proved to be no session
         daily_retry = []
         if f.empty or f.index[-1] != expected:
             reason = f'{ticker}：数据源还没有 {expected.date()} 的行情，不用旧数据代替（missing latest completed session）'
