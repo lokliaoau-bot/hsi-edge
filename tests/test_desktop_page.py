@@ -1,0 +1,53 @@
+"""What the reader of the desktop page (web/index.html) sees. The page's own script runs in Node on a small stand-in for the browser."""
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+HTML = (ROOT / 'web' / 'index.html').read_text(encoding='utf-8')
+# The numbers a browser would enforce, taken from the page itself.
+FIELDS = {m['id']: dict(re.findall(r'(\w+)="([^"]*)"', m[0])) for m in re.finditer(r'<input id="(?P<id>\w+)"[^>]*>', HTML)}
+
+BROWSER = """
+const assert=require('node:assert/strict');
+class El{constructor(a={}){this.children=[];this.own='';this.value='';Object.assign(this,a)}
+ get textContent(){return this.own+this.children.map(c=>c.textContent).join(' ')} set textContent(v){this.children=[];this.own=String(v)}
+ get valueAsNumber(){return this.value===''?NaN:Number(this.value)}
+ replaceChildren(){this.children=[];this.own=''} append(...c){this.children.push(...c)} removeAttribute(k){delete this[k]}
+ make(){let e=new El();this.append(e);return e} createTHead(){return this.make()} createTBody(){return this.make()} insertRow(){return this.make()} insertCell(){return this.make()}
+ getContext(){return new Proxy({},{get:(t,k)=>k in t?t[k]:(...a)=>drawn.push([k,...a]),set:(t,k,v)=>{t[k]=v;return true}})}}
+const drawn=[],calls=[],els={},on={};let reply;
+global.document={getElementById:id=>els[id]??=new El(FIELDS[id]),createElement:()=>new El()};
+global.addEventListener=(name,f)=>on[name]=f;global.devicePixelRatio=1;
+const json=(status,data)=>({ok:status<400,status,json:async()=>data});
+global.fetch=async(path,opts)=>{calls.push([path,opts&&JSON.parse(opts.body)]);return reply(path)};
+"""
+
+
+def page(check):
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node is optional outside CI')
+    script = HTML.split('<script>', 1)[1].split('</script>', 1)[0]
+    # A scanned stock, ready for the buttons below the scan.
+    start = "result={snapshot_id:'a',rank:[]};$('ticker').value='0700.HK';$('horizon').value='20';$('reward').value='3';"
+    done = subprocess.run([node, '-e', f'const FIELDS={json.dumps(FIELDS)};{BROWSER}{script}\n;{start}(async()=>{{{check}\n}})()'
+                           '.catch(e=>{console.error(e);process.exitCode=1})'], capture_output=True, text=True, timeout=20)
+    assert done.returncode == 0, done.stderr
+
+
+TESTED = "{mode:'demo',exploratory:false,metrics:{trades:1,skipped:0,unresolved:0,win_rate:1,mean_r:2.5},trades:[],audit:[]}"
+
+
+def test_an_empty_cost_is_not_a_cost_of_zero():
+    """An emptied box counted as 0 without a word: 0700 showed +2.85R instead of +2.72R."""
+    page(f"""reply=()=>json(200,{TESTED});
+      await bt();assert.deepEqual([calls[0][1].fee,calls[0][1].slip,calls[0][1].carry],[15,10,5]);assert.match($('btmetrics').textContent,/2\\.50/);
+      for(const [id,v,name] of [['fee','','单边费'],['slip','-1','滑点'],['carry','101','年持仓费']]){{
+        const old=$(id).value;$(id).value=v;await bt();$(id).value=old;
+        assert.equal(calls.length,1);assert(!busy);assert.equal($('btmetrics').textContent,'');
+        assert.match($('btstatus').textContent,new RegExp(name+'要填 0 到 1000? 之间的数字'))}}""")
